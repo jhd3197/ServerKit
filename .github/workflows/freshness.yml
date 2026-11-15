@@ -1,0 +1,116 @@
+name: Freshness
+
+# Once a day, measure the working branch against scripts/freshness-policy.yml
+# and keep one pinned issue current with the result.
+#
+# Dependency PRs sat red for a week, a release run failed and nothing shipped,
+# and it took a user's bug report to learn that new sites were created on a
+# database line its vendor had stopped supporting. Each was easy to fix and
+# invisible until someone tripped on it. This is the thing that looks.
+#
+# The job never fails because something is behind: a red X every morning gets
+# muted within a week. The issue is the report; Discord hears about it only
+# when something that was fine yesterday is behind today.
+
+on:
+  schedule:
+    - cron: '41 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+  actions: read
+
+concurrency:
+  group: freshness
+  cancel-in-progress: false
+
+jobs:
+  report:
+    name: Freshness report
+    runs-on: ubuntu-latest
+    steps:
+      # Scheduled runs start from the default branch, but updates land on dev
+      # first; measuring main would report yesterday's fixes as still missing.
+      - name: Checkout the working branch
+        uses: actions/checkout@v7
+        with:
+          ref: dev
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install PyYAML
+        run: pip install PyYAML==6.0.3
+
+      - name: Find the report issue
+        id: issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          number=$(gh issue list --label freshness --state open --limit 1 --json number --jq '.[0].number // empty')
+          if [ -n "$number" ]; then
+            gh issue view "$number" --json body --jq .body > previous.md
+          else
+            : > previous.md
+          fi
+          echo "number=$number" >> "$GITHUB_OUTPUT"
+
+      - name: Measure against the policy
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python scripts/check-freshness.py --exit-zero \
+            --previous previous.md --markdown report.md --json report.json
+
+      - name: Update the report issue
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ steps.issue.outputs.number }}
+        run: |
+          set -euo pipefail
+          if [ -n "$NUMBER" ]; then
+            gh issue edit "$NUMBER" --body-file report.md
+            url=$(gh issue view "$NUMBER" --json url --jq .url)
+          else
+            gh label create freshness --color 0e8a16 \
+              --description "The daily freshness report" 2>/dev/null || true
+            url=$(gh issue create --title "Freshness report" --label freshness --body-file report.md)
+            gh issue pin "$url" || true
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - name: Tell Discord what is newly behind
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          ISSUE_URL: ${{ steps.publish.outputs.url }}
+        run: |
+          set -euo pipefail
+          new=$(jq '.new_behind | length' report.json)
+          if [ "$new" -eq 0 ]; then
+            echo "Nothing newly behind."
+            exit 0
+          fi
+          if [ -z "${DISCORD_WEBHOOK_URL:-}" ]; then
+            echo "$new newly behind, but DISCORD_WEBHOOK_URL is not set - skipping the notification."
+            exit 0
+          fi
+          # Item names come from registries and template files; build the
+          # payload with jq so none of it is ever interpolated into the shell.
+          jq -n --arg url "$ISSUE_URL" --slurpfile report report.json '
+            $report[0] as $r
+            | ($r.new_behind | map(sub("^[a-z]+:"; "")) ) as $names
+            | {content: (
+                "**Freshness: \($names | length) newly behind** (\($r.behind) behind in total)\n"
+                + ($names[:10] | map("- " + .) | join("\n"))
+                + (if ($names | length) > 10 then "\n- and \(($names | length) - 10) more" else "" end)
+                + "\n" + $url
+              )[:1900],
+              allowed_mentions: {parse: []}}' > payload.json
+          curl -fsS -H 'Content-Type: application/json' -d @payload.json "$DISCORD_WEBHOOK_URL"
