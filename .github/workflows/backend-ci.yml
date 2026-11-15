@@ -15,6 +15,8 @@ on:
       - 'backend/**'
       - 'docs/MIGRATION_INVENTORY.md'
       - 'scripts/generate-migration-inventory.py'
+      - 'scripts/check-freshness.py'
+      - 'scripts/freshness-policy.yml'
       - '.github/workflows/backend-ci.yml'
   pull_request:
     branches: [main, dev]
@@ -22,6 +24,8 @@ on:
       - 'backend/**'
       - 'docs/MIGRATION_INVENTORY.md'
       - 'scripts/generate-migration-inventory.py'
+      - 'scripts/check-freshness.py'
+      - 'scripts/freshness-policy.yml'
       - '.github/workflows/backend-ci.yml'
   workflow_call:
 
