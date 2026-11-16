@@ -10,7 +10,7 @@ Flask-SQLAlchemy==3.1.1
 # attributes and SQLAlchemy's TypingOnly guard rejected them. Debian 13 ships
 # only 3.13, so this pin is what lets the panel install there at all.
 # Verified: 3542 passed / 0 failed on 3.11 with 2.0.52, identical to 2.0.23.
-SQLAlchemy==2.0.57
+SQLAlchemy==2.1.8
 Flask-Migrate==4.1.0
 
 # Authentication
@@ -26,7 +26,7 @@ python-socketio==5.18.1
 python-engineio==4.15.1
 # WebSocket CLIENT for the ServerKit Cloud relay (see
 # app/services/connect_client.py). The server-side stack above cannot dial out.
-websockets==16.1.1
+websockets==17.4
 
 # System monitoring
 psutil==7.2.2
@@ -35,7 +35,7 @@ psutil==7.2.2
 # threading driver) under a plain threaded gunicorn worker — do NOT deploy
 # with the gevent-websocket worker class; it double-answers the WS handshake
 # against async_mode='threading' (browser: "Invalid frame header").
-gunicorn==26.2.0
+gunicorn==27.0.1
 simple-websocket==1.1.0
 
 # Environment variables
@@ -51,7 +51,7 @@ Flask-Limiter==4.1.1
 # CLI
 click==8.5.1
 
-croniter==6.2.4
+croniter==7.0.0
 bcrypt==5.0.0
 
 # Encryption for env vars
@@ -59,16 +59,16 @@ cryptography==50.0.2
 
 # Two-Factor Authentication
 pyotp==2.10.0
-qrcode[pil]==7.4.2
+qrcode[pil]==8.2
 
 # WebAuthn / Passkeys
-webauthn==2.5.0
+webauthn==3.0.1
 
 # HTTP Requests (for webhooks & notifications)
 requests==2.34.2
 
 # S3-compatible storage (AWS S3, Backblaze B2, MinIO, Wasabi)
-boto3==1.44.0
+boto3==1.44.3
 
 # SSO / OAuth
 Authlib==1.9.5
