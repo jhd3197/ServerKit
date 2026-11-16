@@ -1,6 +1,6 @@
 id: meilisearch
 name: Meilisearch
-version: "1.12"
+version: "1.56"
 description: Lightning-fast, typo-tolerant search engine that many apps rely on for instant full-text search.
 icon: https://serverkit.ai/imgs/template-icons/meilisearch.svg
 website: https://www.meilisearch.com
@@ -27,12 +27,12 @@ engine:
   data_path: /meili_data
   version_var: IMAGE_TAG
   versions:
-    - "1.12"
+    - "1.56"
 
 variables:
   - name: IMAGE_TAG
     type: string
-    default: "1.12"
+    default: "1.56"
     hidden: true
     description: Image tag; constrained to engine.versions by the installer
   - name: HTTP_PORT

@@ -1,6 +1,6 @@
 id: rabbitmq
 name: RabbitMQ
-version: "4.1"
+version: "4.4"
 description: Message broker for background jobs and queues (AMQP), used by Celery, Sidekiq-style workers and most job libraries
 icon: https://serverkit.ai/imgs/template-icons/rabbitmq.svg
 website: https://www.rabbitmq.com
@@ -58,7 +58,7 @@ requirements:
 compose:
   services:
     rabbitmq:
-      image: rabbitmq:4.1-alpine
+      image: rabbitmq:4.4-alpine
       container_name: ${APP_NAME}
       # The data directory is keyed by node name, which derives from the
       # hostname: a stable hostname keeps queues across container recreates.

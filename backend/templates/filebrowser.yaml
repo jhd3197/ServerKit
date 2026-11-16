@@ -1,6 +1,6 @@
 id: filebrowser
 name: File Browser
-version: "2.27"
+version: "2.63"
 description: Web-based file manager with upload, download, and file sharing features
 icon: https://serverkit.ai/imgs/template-icons/filebrowser.svg
 website: https://filebrowser.org
@@ -38,7 +38,7 @@ requirements:
 compose:
   services:
     filebrowser:
-      image: filebrowser/filebrowser:v${VERSION:-2.27.0}
+      image: filebrowser/filebrowser:v${VERSION:-2.63.23}
       container_name: ${APP_NAME}
       restart: unless-stopped
       user: "1000:1000"

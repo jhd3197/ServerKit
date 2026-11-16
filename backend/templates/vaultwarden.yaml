@@ -1,6 +1,6 @@
 id: vaultwarden
 name: Vaultwarden
-version: "1.30"
+version: "1.37"
 description: Lightweight Bitwarden-compatible password manager server
 icon: https://serverkit.ai/imgs/template-icons/vaultwarden.svg
 website: https://github.com/dani-garcia/vaultwarden
@@ -44,7 +44,7 @@ requirements:
 compose:
   services:
     vaultwarden:
-      image: vaultwarden/server:${VERSION:-1.30.1}
+      image: vaultwarden/server:${VERSION:-1.37.5}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

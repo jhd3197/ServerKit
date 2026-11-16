@@ -1,6 +1,6 @@
 id: navidrome
 name: Navidrome
-version: "0.50"
+version: "0.64"
 description: Modern music server and streamer compatible with Subsonic/Airsonic
 icon: https://serverkit.ai/imgs/template-icons/navidrome.png
 website: https://www.navidrome.org
@@ -38,10 +38,9 @@ requirements:
 compose:
   services:
     navidrome:
-      image: deluan/navidrome:${VERSION:-0.50.2}
+      image: deluan/navidrome:${VERSION:-0.64.2}
       container_name: ${APP_NAME}
       restart: unless-stopped
-      user: "1000:1000"
       environment:
         - ND_SCANSCHEDULE=1h
         - ND_LOGLEVEL=info

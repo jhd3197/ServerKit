@@ -1,6 +1,6 @@
 id: drone
 name: Drone CI
-version: "2.22"
+version: "2.28"
 description: Container-native continuous integration platform with simple pipeline configuration
 icon: https://serverkit.ai/imgs/template-icons/drone.svg
 website: https://www.drone.io
@@ -51,7 +51,7 @@ requirements:
 compose:
   services:
     drone:
-      image: drone/drone:${VERSION:-2.22}
+      image: drone/drone:${VERSION:-2.28}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

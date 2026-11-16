@@ -36,7 +36,7 @@ requirements:
 compose:
   services:
     gotify:
-      image: gotify/server:2.7.3
+      image: gotify/server:3.1.1
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

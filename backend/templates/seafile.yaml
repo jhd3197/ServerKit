@@ -1,6 +1,6 @@
 id: seafile
 name: Seafile
-version: "11.0"
+version: "14.0"
 description: Open-source file sync and share platform with built-in collaboration
 icon: https://serverkit.ai/imgs/template-icons/seafile.png
 website: https://www.seafile.com
@@ -31,6 +31,11 @@ variables:
     description: MariaDB password
     type: password
     generate: password
+  - name: JWT_PRIVATE_KEY
+    description: Key Seafile signs its internal tokens with (auto-generated)
+    type: password
+    length: 40
+    hidden: true
 
 ports:
   - port: 8080
@@ -49,22 +54,45 @@ requirements:
 compose:
   services:
     seafile:
-      image: seafileltd/seafile-mc:${VERSION:-11.0-latest}
+      image: seafileltd/seafile-mc:${VERSION:-14.0-latest}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:
-        - DB_HOST=db
-        - DB_ROOT_PASSWD=${DB_PASSWORD}
+        - SEAFILE_MYSQL_DB_HOST=db
+        - SEAFILE_MYSQL_DB_PORT=3306
+        - SEAFILE_MYSQL_DB_USER=seafile
+        - SEAFILE_MYSQL_DB_PASSWORD=${DB_PASSWORD}
+        - INIT_SEAFILE_MYSQL_ROOT_PASSWORD=${DB_PASSWORD}
+        - SEAFILE_MYSQL_DB_CCNET_DB_NAME=ccnet_db
+        - SEAFILE_MYSQL_DB_SEAFILE_DB_NAME=seafile_db
+        - SEAFILE_MYSQL_DB_SEAHUB_DB_NAME=seahub_db
         - SEAFILE_SERVER_HOSTNAME=${SEAFILE_SERVER_HOSTNAME}
-        - SEAFILE_ADMIN_EMAIL=${ADMIN_EMAIL}
-        - SEAFILE_ADMIN_PASSWORD=${ADMIN_PASSWORD}
+        - SEAFILE_SERVER_PROTOCOL=http
+        - INIT_SEAFILE_ADMIN_EMAIL=${ADMIN_EMAIL}
+        - INIT_SEAFILE_ADMIN_PASSWORD=${ADMIN_PASSWORD}
+        - JWT_PRIVATE_KEY=${JWT_PRIVATE_KEY}
+        - CACHE_PROVIDER=redis
+        - REDIS_HOST=redis
+        - REDIS_PORT=6379
+        # SeaDoc is a separate server this template does not deploy.
+        - ENABLE_SEADOC=false
       volumes:
         - seafile_data:/shared
       ports:
         - "${HTTP_PORT}:80"
+      # The container keeps running (nginx answers 502) when first-run setup
+      # fails, so only this check shows whether Seafile itself came up.
+      healthcheck:
+        test: ["CMD-SHELL", "curl -f http://localhost:80 || exit 1"]
+        interval: 30s
+        timeout: 10s
+        retries: 3
+        start_period: 120s
       depends_on:
-        - db
-        - memcached
+        db:
+          condition: service_healthy
+        redis:
+          condition: service_started
 
     db:
       image: mariadb:10.11
@@ -73,14 +101,21 @@ compose:
       environment:
         - MYSQL_ROOT_PASSWORD=${DB_PASSWORD}
         - MYSQL_LOG_CONSOLE=true
+        - MARIADB_AUTO_UPGRADE=1
       volumes:
         - seafile_db:/var/lib/mysql
+      healthcheck:
+        test: ["CMD", "/usr/local/bin/healthcheck.sh", "--connect", "--mariadbupgrade", "--innodb_initialized"]
+        interval: 20s
+        start_period: 30s
+        timeout: 5s
+        retries: 10
 
-    memcached:
-      image: memcached:1.6-alpine
-      container_name: ${APP_NAME}-memcached
+    redis:
+      image: redis:8-alpine
+      container_name: ${APP_NAME}-redis
       restart: unless-stopped
-      entrypoint: memcached -m 256
+      command: redis-server --save "" --appendonly no
 
   volumes:
     seafile_data:
