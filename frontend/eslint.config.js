@@ -33,7 +33,11 @@ export default [
       ...js.configs.recommended.rules,
       ...reactPlugin.configs.flat.recommended.rules,
       ...reactPlugin.configs.flat['jsx-runtime'].rules,
-      ...reactHooks.configs['recommended-latest'].rules,
+      // Named here rather than spread from a preset: the plugin's presets
+      // changed shape in v6 (arrays, no `.rules`), which silently turned both
+      // rules off. Its newer compiler-era rules are a separate adoption.
+      'react-hooks/rules-of-hooks': 'error',
+      'react-hooks/exhaustive-deps': 'warn',
       'react-refresh/only-export-components': ['warn', { allowConstantExport: true }],
       'react/prop-types': 'off',
       'no-unused-vars': ['warn', { argsIgnorePattern: '^_', varsIgnorePattern: '^_' }],
