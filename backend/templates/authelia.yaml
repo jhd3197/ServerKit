@@ -1,6 +1,6 @@
 id: authelia
 name: Authelia
-version: "4.37"
+version: "4.39"
 description: Authentication and authorization server providing 2FA and SSO
 icon: https://serverkit.ai/imgs/template-icons/authelia.png
 website: https://www.authelia.com
@@ -46,14 +46,44 @@ requirements:
   memory: 256MB
   storage: 1GB
 
+# Authelia does not start without a configuration file. Secrets are passed
+# through the environment below rather than written here.
+files:
+  - path: /config/configuration.yml
+    content: |
+      theme: dark
+      server:
+        address: 'tcp://0.0.0.0:9091'
+      log:
+        level: info
+      authentication_backend:
+        file:
+          path: /config/users_database.yml
+      access_control:
+        default_policy: one_factor
+      session:
+        name: authelia_session
+        expiration: 1h
+        inactivity: 5m
+        cookies:
+          - domain: '${DOMAIN}'
+            authelia_url: 'https://auth.${DOMAIN}'
+            default_redirection_url: 'https://${DOMAIN}'
+      storage:
+        local:
+          path: /config/db.sqlite3
+      notifier:
+        filesystem:
+          filename: /config/notification.txt
+
 compose:
   services:
     authelia:
-      image: authelia/authelia:${VERSION:-4.37}
+      image: authelia/authelia:${VERSION:-4.39}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:
-        - AUTHELIA_JWT_SECRET=${JWT_SECRET}
+        - AUTHELIA_IDENTITY_VALIDATION_RESET_PASSWORD_JWT_SECRET=${JWT_SECRET}
         - AUTHELIA_SESSION_SECRET=${SESSION_SECRET}
         - AUTHELIA_STORAGE_ENCRYPTION_KEY=${STORAGE_ENCRYPTION_KEY}
       volumes:
@@ -65,29 +95,11 @@ compose:
     authelia_config:
 
 post_install: |
-  # Create basic configuration
-  cat > /var/serverkit/apps/${APP_NAME}/config/configuration.yml << 'EOF'
-  theme: dark
-  default_redirection_url: https://${DOMAIN}
-  server:
-    host: 0.0.0.0
-    port: 9091
-  log:
-    level: info
-  authentication_backend:
-    file:
-      path: /config/users_database.yml
-  access_control:
-    default_policy: deny
-  session:
-    name: authelia_session
-    domain: ${DOMAIN}
-    expiration: 1h
-    inactivity: 5m
-  storage:
-    local:
-      path: /config/db.sqlite3
-  notifier:
-    filesystem:
-      filename: /config/notification.txt
-  EOF
+  Authelia starts with the configuration ServerKit wrote for ${DOMAIN}; the
+  portal expects to be reached at https://auth.${DOMAIN}.
+
+  On its first start Authelia writes a sample user file to
+  /config/users_database.yml in the data volume and stops; the restart that
+  follows brings it up with that sample user. Replace it with your own users
+  before exposing the portal:
+  https://www.authelia.com/reference/guides/passwords/

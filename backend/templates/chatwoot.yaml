@@ -44,7 +44,7 @@ requirements:
 compose:
   services:
     rails:
-      image: chatwoot/chatwoot:v3.16.0
+      image: chatwoot/chatwoot:v4.19.1
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:
@@ -76,7 +76,7 @@ compose:
         start_period: 120s
 
     sidekiq:
-      image: chatwoot/chatwoot:v3.16.0
+      image: chatwoot/chatwoot:v4.19.1
       container_name: ${APP_NAME}-sidekiq
       restart: unless-stopped
       environment:

@@ -58,7 +58,7 @@ requirements:
 compose:
   services:
     proxy:
-      image: makeplane/plane-proxy:v1.3.0
+      image: makeplane/plane-proxy:v1.4.3
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:
@@ -86,7 +86,7 @@ compose:
         start_period: 30s
 
     web:
-      image: makeplane/plane-frontend:v1.3.0
+      image: makeplane/plane-frontend:v1.4.3
       container_name: ${APP_NAME}-web
       restart: unless-stopped
       depends_on:
@@ -94,7 +94,7 @@ compose:
         - worker
 
     space:
-      image: makeplane/plane-space:v1.3.0
+      image: makeplane/plane-space:v1.4.3
       container_name: ${APP_NAME}-space
       restart: unless-stopped
       depends_on:
@@ -103,7 +103,7 @@ compose:
         - web
 
     admin:
-      image: makeplane/plane-admin:v1.3.0
+      image: makeplane/plane-admin:v1.4.3
       container_name: ${APP_NAME}-admin
       restart: unless-stopped
       depends_on:
@@ -111,7 +111,7 @@ compose:
         - web
 
     live:
-      image: makeplane/plane-live:v1.3.0
+      image: makeplane/plane-live:v1.4.3
       container_name: ${APP_NAME}-live
       restart: unless-stopped
       environment:
@@ -125,7 +125,7 @@ compose:
         - web
 
     api:
-      image: makeplane/plane-backend:v1.3.0
+      image: makeplane/plane-backend:v1.4.3
       container_name: ${APP_NAME}-api
       restart: unless-stopped
       command: ./bin/docker-entrypoint-api.sh
@@ -164,7 +164,7 @@ compose:
         - migrator
 
     worker:
-      image: makeplane/plane-backend:v1.3.0
+      image: makeplane/plane-backend:v1.4.3
       container_name: ${APP_NAME}-worker
       restart: unless-stopped
       command: ./bin/docker-entrypoint-worker.sh
@@ -202,7 +202,7 @@ compose:
         - plane-mq
 
     beat-worker:
-      image: makeplane/plane-backend:v1.3.0
+      image: makeplane/plane-backend:v1.4.3
       container_name: ${APP_NAME}-beat-worker
       restart: unless-stopped
       command: ./bin/docker-entrypoint-beat.sh
@@ -240,7 +240,7 @@ compose:
         - plane-mq
 
     migrator:
-      image: makeplane/plane-backend:v1.3.0
+      image: makeplane/plane-backend:v1.4.3
       container_name: ${APP_NAME}-migrator
       restart: "no"
       command: ./bin/docker-entrypoint-migrator.sh
@@ -290,7 +290,7 @@ compose:
         retries: 10
 
     plane-redis:
-      image: valkey/valkey:7.2.11-alpine
+      image: valkey/valkey:7.2.15-alpine
       container_name: ${APP_NAME}-redis
       restart: unless-stopped
       volumes:
@@ -302,13 +302,20 @@ compose:
         retries: 10
 
     plane-mq:
-      image: rabbitmq:3.13.6-management-alpine
+      image: rabbitmq:4.4.0-management-alpine
       container_name: ${APP_NAME}-mq
       restart: unless-stopped
       environment:
         RABBITMQ_DEFAULT_USER: plane
         RABBITMQ_DEFAULT_PASS: "${AMQP_PASSWORD}"
         RABBITMQ_DEFAULT_VHOST: plane
+        # RabbitMQ 4.3+ refuses two deprecated features by default that Plane's
+        # Celery worker still relies on: its control/event queues are
+        # non-durable non-exclusive, and it sets a global prefetch. Without
+        # these permits the worker loops on "Queue.declare: (541)
+        # INTERNAL_ERROR" and no background job ever runs. Same effect as
+        # `deprecated_features.permit.<name> = true` in rabbitmq.conf.
+        RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit permit_deprecated_features #{transient_nonexcl_queues=>true,global_qos=>true}"
       volumes:
         - plane-rabbitmq:/var/lib/rabbitmq
       healthcheck:
@@ -318,7 +325,7 @@ compose:
         retries: 5
 
     plane-minio:
-      image: minio/minio:RELEASE.2025-04-22T22-12-26Z
+      image: pgsty/silo:RELEASE.2026-09-16T00-00-00Z
       container_name: ${APP_NAME}-minio
       restart: unless-stopped
       command: server /export --console-address ":9090"

@@ -1,6 +1,6 @@
 id: garage
 name: Garage
-version: "2.1.0"
+version: "2.5.0"
 description: Lightweight S3-compatible object storage. Give each app its own bucket and a key that can only reach it.
 icon: https://serverkit.ai/imgs/template-icons/garage.svg
 website: https://garagehq.deuxfleurs.fr
@@ -81,7 +81,7 @@ requirements:
 compose:
   services:
     garage:
-      image: dxflrs/garage:v2.1.0
+      image: dxflrs/garage:v2.5.0
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

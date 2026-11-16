@@ -1,6 +1,6 @@
 id: registry
 name: Docker Registry
-version: "2.8"
+version: "3.1"
 description: Private Docker container image registry for storing and distributing container images
 icon: https://serverkit.ai/imgs/template-icons/registry.png
 website: https://docs.docker.com/registry/
@@ -50,7 +50,7 @@ requirements:
 compose:
   services:
     registry:
-      image: registry:${VERSION:-2.8}
+      image: registry:${VERSION:-3.1}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

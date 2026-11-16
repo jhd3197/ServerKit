@@ -1,6 +1,6 @@
 id: syncthing
 name: Syncthing
-version: "1.27"
+version: "2.1"
 description: Continuous file synchronization for decentralized, peer-to-peer sync
 icon: https://serverkit.ai/imgs/template-icons/syncthing.svg
 website: https://syncthing.net
@@ -49,7 +49,7 @@ requirements:
 compose:
   services:
     syncthing:
-      image: syncthing/syncthing:${VERSION:-1.27}
+      image: syncthing/syncthing:${VERSION:-2.1}
       container_name: ${APP_NAME}
       restart: unless-stopped
       hostname: ${APP_NAME}

@@ -1,6 +1,6 @@
 id: plausible
 name: Plausible Analytics
-version: "2.0"
+version: "3.2.1"
 description: Privacy-friendly, lightweight alternative to Google Analytics
 icon: https://serverkit.ai/imgs/template-icons/plausible.svg
 website: https://plausible.io
@@ -22,6 +22,7 @@ variables:
   - name: SECRET_KEY_BASE
     description: Secret key for encryption
     type: password
+    length: 64
     generate: password
   - name: DB_PASSWORD
     description: PostgreSQL password
@@ -45,7 +46,7 @@ requirements:
 compose:
   services:
     plausible:
-      image: plausible/analytics:v${VERSION:-2.0}
+      image: ghcr.io/plausible/community-edition:v${VERSION:-3.2.1}
       container_name: ${APP_NAME}
       restart: unless-stopped
       command: sh -c "sleep 10 && /entrypoint.sh db createdb && /entrypoint.sh db migrate && /entrypoint.sh run"
@@ -61,7 +62,7 @@ compose:
         - plausible_events_db
 
     plausible_db:
-      image: postgres:14-alpine
+      image: postgres:16-alpine
       container_name: ${APP_NAME}-db
       restart: unless-stopped
       environment:
@@ -72,9 +73,11 @@ compose:
         - plausible_db:/var/lib/postgresql/data
 
     plausible_events_db:
-      image: clickhouse/clickhouse-server:23.3-alpine
+      image: clickhouse/clickhouse-server:24.12-alpine
       container_name: ${APP_NAME}-events
       restart: unless-stopped
+      environment:
+        - CLICKHOUSE_SKIP_USER_SETUP=1
       volumes:
         - plausible_events:/var/lib/clickhouse
       ulimits:

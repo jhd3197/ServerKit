@@ -41,7 +41,7 @@ requirements:
 compose:
   services:
     miniflux:
-      image: miniflux/miniflux:2.2.5
+      image: miniflux/miniflux:2.3.5
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

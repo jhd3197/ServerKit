@@ -1,6 +1,6 @@
 id: prometheus
 name: Prometheus
-version: "2.48"
+version: "3.13"
 description: Open-source monitoring and alerting toolkit designed for reliability and scalability
 icon: https://serverkit.ai/imgs/template-icons/prometheus.svg
 website: https://prometheus.io
@@ -73,7 +73,7 @@ requirements:
 compose:
   services:
     prometheus:
-      image: prom/prometheus:v${VERSION:-2.48.0}
+      image: prom/prometheus:v${VERSION:-3.13.5}
       container_name: ${APP_NAME}
       restart: unless-stopped
       command:

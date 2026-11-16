@@ -1,6 +1,6 @@
 id: clickhouse
 name: ClickHouse
-version: "24.3"
+version: "26.8"
 description: Columnar OLAP database for event data and analytical queries over billions of rows
 icon: https://serverkit.ai/imgs/template-icons/clickhouse.svg
 categories:
@@ -23,13 +23,12 @@ engine:
   data_path: /var/lib/clickhouse
   version_var: IMAGE_TAG
   versions:
-    - "24.3"
-    - "23.8"
+    - "26.8"
 
 variables:
   - name: IMAGE_TAG
     type: string
-    default: "24.3"
+    default: "26.8"
     hidden: true
     description: Image tag; constrained to engine.versions by the installer
   - name: PORT

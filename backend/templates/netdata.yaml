@@ -1,6 +1,6 @@
 id: netdata
 name: Netdata
-version: "1.44"
+version: "2.12"
 description: Real-time performance and health monitoring for systems and applications
 icon: https://serverkit.ai/imgs/template-icons/netdata.ico
 website: https://netdata.cloud
@@ -40,7 +40,7 @@ requirements:
 compose:
   services:
     netdata:
-      image: netdata/netdata:v${VERSION:-1.44.0}
+      image: netdata/netdata:v${VERSION:-2.12.3}
       container_name: ${APP_NAME}
       restart: unless-stopped
       hostname: ${APP_NAME}

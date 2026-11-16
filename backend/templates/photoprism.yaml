@@ -1,6 +1,6 @@
 id: photoprism
 name: PhotoPrism
-version: "231128"
+version: "261029"
 description: AI-powered photo management application with face recognition and auto-tagging
 icon: https://serverkit.ai/imgs/template-icons/photoprism.svg
 website: https://photoprism.app
@@ -46,7 +46,7 @@ requirements:
 compose:
   services:
     photoprism:
-      image: photoprism/photoprism:${VERSION:-231128}
+      image: photoprism/photoprism:${VERSION:-261029}
       container_name: ${APP_NAME}
       restart: unless-stopped
       security_opt:

@@ -1,6 +1,6 @@
 id: node-app
 name: Node.js Application
-version: "20"
+version: "24"
 description: Custom Node.js application. Supports Node 18-21. Perfect for Express, Next.js, or any Node.js project.
 icon: https://serverkit.ai/imgs/template-icons/node-app.svg
 website: https://nodejs.org
@@ -17,9 +17,9 @@ variables:
     default: "8300"
     hidden: true
   - name: NODE_VERSION
-    description: Node.js version (18, 20, 21)
+    description: Node.js version (22, 24, 26)
     type: string
-    default: "20"
+    default: "24"
 
 ports:
   - port: "${HTTP_PORT}"
@@ -38,7 +38,7 @@ requirements:
 compose:
   services:
     app:
-      image: node:${NODE_VERSION:-20}-alpine
+      image: node:${NODE_VERSION:-24}-alpine
       container_name: ${APP_NAME}
       restart: unless-stopped
       working_dir: /app

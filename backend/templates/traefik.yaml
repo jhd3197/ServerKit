@@ -1,6 +1,6 @@
 id: traefik
 name: Traefik
-version: "3.0"
+version: "3.7"
 description: Modern HTTP reverse proxy and load balancer with automatic HTTPS
 icon: https://serverkit.ai/imgs/template-icons/traefik.png
 website: https://traefik.io
@@ -53,7 +53,7 @@ requirements:
 compose:
   services:
     traefik:
-      image: traefik:v${VERSION:-3.0}
+      image: traefik:v${VERSION:-3.7}
       container_name: ${APP_NAME}
       restart: unless-stopped
       command:
