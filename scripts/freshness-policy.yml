@@ -37,6 +37,9 @@ packages:
 images:
   templates: backend/templates
   dockerfiles: [Dockerfile]
+  # Compose stacks that code writes out itself, read for their `image:` lines.
+  sources:
+    - backend/app/services/environment_docker_service.py
   # Flag a release line this long before its vendor stops supporting it.
   eol_warning_days: 120
   # A fully pinned tag (x.y.z) may trail its line's newest patch this long.
@@ -74,7 +77,35 @@ images:
       product: php
     - pattern: '^pg(\d+)'
       product: postgresql
-  hold: []
+  hold:
+    - name: getmeili/meilisearch:v1.35
+      reason: >-
+        LibreChat's own compose pins Meilisearch 1.35, and its search sync is
+        only exercised against that; a newer Meilisearch starts fine but a
+        mismatch would fail quietly, not at boot.
+      review_by: 2027-02-15
+    # These two ship the ClickHouse their application's own compose pins.
+    # ClickHouse supports a line for months, the applications certify one for
+    # longer, and a schema migration that meets an untested server fails with
+    # the user's data in it.
+    - name: clickhouse/clickhouse-server:24.12-alpine
+      reason: Plausible Community Edition 3.2 pins ClickHouse 24.12 in its compose.
+      review_by: 2027-02-15
+    - name: clickhouse/clickhouse-server:25.12.5-alpine
+      reason: SigNoz 0.150 pins ClickHouse 25.12.5 in its compose.
+      review_by: 2027-02-15
+    # The PostHog template cannot be installed at all today: its object-store
+    # image is gone from the registry, and upstream's self-hosted stack has
+    # grown to dozens of services that this template does not carry. Bumping
+    # four tags would not change that; it needs a decision (port the full
+    # stack, or retire the template), so the date here is short.
+    - name: postgres:12-alpine
+      also:
+        - redis:6.2.7-alpine
+        - zookeeper:3.7.0
+        - clickhouse/clickhouse-server:23.11.2.11-alpine
+      reason: PostHog template is not installable; port upstream's full stack or retire it.
+      review_by: 2026-12-15
 
 # Shipping. A fix that never reaches a release is as stale as an old package.
 releases:
