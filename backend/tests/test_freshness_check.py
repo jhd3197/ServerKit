@@ -218,6 +218,23 @@ class TestImages:
         assert fresh.template_images(template) == [
             'mysql:8.4', 'redis:7-alpine', 'wordpress:7.1.3-php8.3-apache']
 
+    def test_images_in_a_stack_written_out_by_code_are_collected(self, tmp_path):
+        # A compose stack built from a string in a service module pins images
+        # no template lists; it went out of support unseen for that reason.
+        source = tmp_path / 'stack_service.py'
+        source.write_text(
+            'COMPOSE = """services:\n'
+            '  web:\n    image: wordpress:latest\n'
+            '  db:\n    image: "mysql:8.4"  # pinned\n'
+            '  job:\n    image: {registry}/job:{tag}\n'
+            '  app:\n    image: ${APP_IMAGE}\n"""\n', encoding='utf-8')
+        assert fresh.embedded_images(source.read_text(encoding='utf-8')) == [
+            'wordpress:latest', 'mysql:8.4']
+        (tmp_path / 'templates').mkdir()
+        policy = {'images': {'templates': 'templates', 'sources': ['stack_service.py', 'gone.py']}}
+        assert fresh.collect_images(policy, tmp_path) == {
+            'mysql:8.4': ['stack_service.py'], 'wordpress:latest': ['stack_service.py']}
+
     CYCLES = [
         {'cycle': '9.7', 'lts': True, 'eol': '2034-04-30', 'latest': '9.7.4',
          'latestReleaseDate': str(days_ago(26))},

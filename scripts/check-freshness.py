@@ -330,6 +330,16 @@ def template_images(template):
     return [image for image in images if '$' not in image]
 
 
+_IMAGE_LINE = re.compile(r'''^[ \t]*image:[ \t]*["']?([^\s"'#]+)''', re.M)
+
+
+def embedded_images(text):
+    """Images named on compose ``image:`` lines inside any text file, for the
+    stacks that are written out by code rather than shipped as a template."""
+    return [image for image in _IMAGE_LINE.findall(text)
+            if '$' not in image and '{' not in image]
+
+
 def parse_image(reference):
     """'ghcr.io/org/app:v1.2@sha256:..' -> ('ghcr.io', 'org/app', 'v1.2')."""
     reference = reference.split('@', 1)[0]
@@ -363,6 +373,11 @@ def collect_images(policy, root):
         if path.is_file():
             for image in dockerfile_bases(path.read_text(encoding='utf-8')):
                 used.setdefault(image, set()).add(name)
+    for name in rules.get('sources') or []:
+        path = root / name
+        if path.is_file():
+            for image in embedded_images(path.read_text(encoding='utf-8')):
+                used.setdefault(image, set()).add(path.name)
     return {image: sorted(where) for image, where in used.items()}
 
 
