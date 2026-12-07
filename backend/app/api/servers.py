@@ -25,10 +25,10 @@ from app.services import connection_string as connection_string_codec
 from app.middleware.rbac import admin_required, auth_required, developer_required, get_current_user
 from app.middleware.api_scope_middleware import require_scope
 from app.exceptions import (
-    PermissionDeniedError, ValidationError, agent_offline, field_required, not_found,
+    NotFoundError, PermissionDeniedError, ValidationError, agent_offline, field_required,
+    not_found,
 )
 from app.utils.ip_utils import validate_ip_pattern
-from app.models.security_alert import SecurityAlert
 from app.services.anomaly_detection_service import anomaly_detection_service
 from app.services.server_metrics_service import ServerMetricsService
 
@@ -111,6 +111,25 @@ def _get_operable_server(server_id):
             and not WorkspaceService.can_write_in_workspace(user, server.workspace_id)):
         raise PermissionDeniedError('You have read-only access to this workspace')
     return server
+
+
+def _get_operable_alert(alert_id):
+    """The security alert, if the current user may act on it; 404 otherwise.
+
+    An alert follows its server, so it goes through the same door: a foreign
+    workspace's alert reads as missing, and a workspace viewer may not change
+    one. An alert tied to no server is panel-wide and for admins only."""
+    alert = anomaly_detection_service.get_alert(alert_id)
+    if alert is None:
+        raise NotFoundError('Alert not found')
+    if alert.server_id:
+        try:
+            _get_operable_server(alert.server_id)
+        except NotFoundError:
+            raise NotFoundError('Alert not found') from None
+    elif not get_current_user().is_admin:
+        raise NotFoundError('Alert not found')
+    return alert
 
 
 def _group_dict(group, include_servers=False):
@@ -1247,7 +1266,8 @@ def get_all_security_alerts():
         status=status,
         severity=severity,
         alert_type=alert_type,
-        limit=limit
+        limit=limit,
+        visible_to=get_current_user()
     )
 
     return jsonify([a.to_dict() for a in alerts])
@@ -1258,7 +1278,8 @@ def get_all_security_alerts():
 def get_security_alert_counts():
     """Get counts of security alerts by status and severity"""
     server_id = request.args.get('server_id')
-    counts = anomaly_detection_service.get_alert_counts(server_id=server_id)
+    counts = anomaly_detection_service.get_alert_counts(
+        server_id=server_id, visible_to=get_current_user())
     return jsonify(counts)
 
 
@@ -1266,9 +1287,7 @@ def get_security_alert_counts():
 @developer_required
 def acknowledge_alert(alert_id):
     """Acknowledge a security alert"""
-    alert = SecurityAlert.query.get(alert_id)
-    if not alert:
-        return jsonify({'error': 'Alert not found'}), 404
+    alert = _get_operable_alert(alert_id)
 
     user_id = get_jwt_identity()
     alert.acknowledge(user_id=user_id)
@@ -1280,9 +1299,7 @@ def acknowledge_alert(alert_id):
 @developer_required
 def resolve_alert(alert_id):
     """Resolve a security alert"""
-    alert = SecurityAlert.query.get(alert_id)
-    if not alert:
-        return jsonify({'error': 'Alert not found'}), 404
+    alert = _get_operable_alert(alert_id)
 
     user_id = get_jwt_identity()
     alert.resolve(user_id=user_id)
