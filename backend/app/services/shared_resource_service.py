@@ -441,6 +441,21 @@ class SharedResourceService:
         return SharedResourceService._REF_RE.sub(_sub, value)
 
     @staticmethod
+    def _references_secret(value, plaintext_by_key, secret_keys, _depth=0):
+        """Whether interpolating *value* would pull in a secret's plaintext,
+        directly or through a chain of references. Walks the same references,
+        to the same depth, as :meth:`_interpolate`."""
+        if not isinstance(value, str) or '{{' not in value or _depth > 8:
+            return False
+        for ref_key in SharedResourceService._REF_RE.findall(value):
+            if ref_key not in plaintext_by_key:
+                continue
+            if ref_key in secret_keys or SharedResourceService._references_secret(
+                    plaintext_by_key[ref_key], plaintext_by_key, secret_keys, _depth + 1):
+                return True
+        return False
+
+    @staticmethod
     def resolve_hierarchical_from_layers(layers, direct_vars=None,
                                          mask_secrets=True, interpolate=True,
                                          service=None):
@@ -458,6 +473,10 @@ class SharedResourceService:
         ``mask_secrets`` is set, but ``{{group.KEY}}`` interpolation runs on the
         decrypted plaintext first so references resolve correctly regardless of
         masking.
+
+        A value that interpolates a secret is masked like one: otherwise anyone
+        able to add a plain variable holding ``{{group.SOME_SECRET}}`` reads
+        that secret back in the clear (GHSA-893r-j92f-5q9x).
         """
         # First pass (lowest → highest): accumulate the winning entry per key
         # along with its decrypted plaintext, so interpolation can see the
@@ -499,16 +518,19 @@ class SharedResourceService:
         # Second pass: interpolate references against the final plaintext map,
         # then mask. Two passes keep references stable even when the referenced
         # value is overridden by a more specific scope.
+        secret_keys = {key for key, entry in resolved.items() if entry['is_secret']}
         out = []
         for key in sorted(resolved.keys()):
             entry = resolved[key]
             plaintext = entry.pop('plaintext')
+            hide = mask_secrets and entry['is_secret']
             if interpolate:
+                hide = hide or (mask_secrets and SharedResourceService._references_secret(
+                    plaintext, plaintext_by_key, secret_keys))
                 plaintext = SharedResourceService._interpolate(
                     plaintext, plaintext_by_key
                 )
-            entry['value'] = ('••••••••' if (mask_secrets and entry['is_secret'])
-                              else plaintext)
+            entry['value'] = '••••••••' if hide else plaintext
             out.append(entry)
         return out
 
