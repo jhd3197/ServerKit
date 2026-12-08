@@ -142,17 +142,16 @@ def get_members(workspace_id):
 @jwt_required()
 def add_member(workspace_id):
     user = get_current_user()
-    role = WorkspaceService.get_user_role(workspace_id, user.id)
-    if role not in ['owner', 'admin'] and not user.is_admin:
-        return jsonify({'error': 'Insufficient permissions'}), 403
-
     data = json_object()
+    role = data.get('role', 'member')
+    WorkspaceService.authorize_member_change(user, workspace_id, new_role=role)
+
     user_id = data.get('user_id')
     if not user_id:
         return jsonify({'error': 'user_id required'}), 400
 
     try:
-        member = WorkspaceService.add_member(workspace_id, user_id, data.get('role', 'member'))
+        member = WorkspaceService.add_member(workspace_id, user_id, role)
         return jsonify(member.to_dict()), 201
     except ValueError as e:
         return jsonify({'error': str(e)}), 400
@@ -165,14 +164,18 @@ def update_member_role(member_id):
     member = WorkspaceService.get_member(member_id)
     if not member:
         return jsonify({'error': 'Member not found'}), 404
-    denied = require_workspace_role(member.workspace_id, user, ['owner', 'admin'])
-    if denied:
-        return denied
     data = json_object()
     role = data.get('role')
+    # Being an owner or admin is not enough: the caller must outrank both the
+    # member being changed and the role being handed out.
+    WorkspaceService.authorize_member_change(
+        user, member.workspace_id, target=member, new_role=role)
     if not role:
         return jsonify({'error': 'role required'}), 400
-    member = WorkspaceService.update_member_role(member_id, role)
+    try:
+        member = WorkspaceService.update_member_role(member_id, role)
+    except ValueError as e:
+        return jsonify({'error': str(e)}), 400
     if not member:
         return jsonify({'error': 'Member not found'}), 404
     return jsonify(member.to_dict())
@@ -185,9 +188,7 @@ def remove_member(member_id):
     member = WorkspaceService.get_member(member_id)
     if not member:
         return jsonify({'error': 'Member not found'}), 404
-    denied = require_workspace_role(member.workspace_id, user, ['owner', 'admin'])
-    if denied:
-        return denied
+    WorkspaceService.authorize_member_change(user, member.workspace_id, target=member)
     try:
         result = WorkspaceService.remove_member(member_id)
         if not result:

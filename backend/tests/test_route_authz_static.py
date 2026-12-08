@@ -58,6 +58,7 @@ AUTHORIZATION_PRIMITIVES = frozenset({
     'require_workspace_role',
     # workspace / app / server access checks
     'get_user_role',
+    'authorize_member_change',  # WorkspaceService: ranks caller vs. target and role
     'require_app',  # app/api/_access.py
     'get_app_for',
     'can_access_app',

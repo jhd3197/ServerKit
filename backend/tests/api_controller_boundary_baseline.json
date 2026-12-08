@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 443
+    "persistence": 441
   },
   "owners": {
     "api/admin.py": {
@@ -543,7 +543,6 @@
     "api/recipes.py::start_recipe_run::persistence::db.session.commit()::2",
     "api/recipes.py::submit_recipe_handoff::persistence::DeploymentJob.query.get(job_id)::1",
     "api/secrets_webhooks.py::create_vault::persistence::Workspace.query.get(explicit_ws)::1",
-    "api/servers.py::acknowledge_alert::persistence::SecurityAlert.query.get(alert_id)::1",
     "api/servers.py::compare_server_metrics::persistence::ServerMetrics.query.filter_by(server_id=server_id).order_by(ServerMetrics.timestamp.desc()).limit(limit).all()::1",
     "api/servers.py::create_group::persistence::db.session.add(group)::1",
     "api/servers.py::create_group::persistence::db.session.commit()::1",
@@ -565,7 +564,6 @@
     "api/servers.py::list_groups::persistence::ServerGroup.query.all()::1",
     "api/servers.py::regenerate_token::persistence::db.session.commit()::1",
     "api/servers.py::register_agent::persistence::db.session.commit()::1",
-    "api/servers.py::resolve_alert::persistence::SecurityAlert.query.get(alert_id)::1",
     "api/servers.py::rotate_api_key::persistence::db.session.commit()::1",
     "api/servers.py::set_server_workspace::persistence::Server.query.filter_by(workspace_id=ws.id).count()::1",
     "api/servers.py::set_server_workspace::persistence::Workspace.query.get(target)::1",
