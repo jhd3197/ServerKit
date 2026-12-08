@@ -25,10 +25,10 @@ from app.services import connection_string as connection_string_codec
 from app.middleware.rbac import admin_required, auth_required, developer_required, get_current_user
 from app.middleware.api_scope_middleware import require_scope
 from app.exceptions import (
-    PermissionDeniedError, ValidationError, agent_offline, field_required, not_found,
+    NotFoundError, PermissionDeniedError, ValidationError, agent_offline, field_required,
+    not_found,
 )
 from app.utils.ip_utils import validate_ip_pattern
-from app.models.security_alert import SecurityAlert
 from app.services.anomaly_detection_service import anomaly_detection_service
 from app.services.server_metrics_service import ServerMetricsService
 
@@ -90,14 +90,60 @@ def _agent_failure_status(result):
     return {'AGENT_OFFLINE': 503, 'PERMISSION_DENIED': 403}.get(result.get('code'), 500)
 
 
+_READ_METHODS = ('GET', 'HEAD', 'OPTIONS')
+
+
 def _get_operable_server(server_id):
     """The server, if the current user may operate it; 404 otherwise, so a
-    non-member can't tell a foreign workspace's server from a missing one."""
+    non-member can't tell a foreign workspace's server from a missing one.
+
+    On a mutating request the caller must also be able to WRITE in the
+    server's workspace: a member whose workspace role is `viewer` reads its
+    servers but may not change them, whatever their global role
+    (GHSA-m72h-hc66-5jwx). Checked here, at the one door every server route
+    goes through, so a new mutating route cannot forget it."""
     from app.services.workspace_service import WorkspaceService
-    server = WorkspaceService.get_accessible_server(get_current_user(), server_id)
+    user = get_current_user()
+    server = WorkspaceService.get_accessible_server(user, server_id)
     if server is None:
         raise not_found('server')
+    if (request.method not in _READ_METHODS and server.workspace_id
+            and not WorkspaceService.can_write_in_workspace(user, server.workspace_id)):
+        raise PermissionDeniedError('You have read-only access to this workspace')
     return server
+
+
+def _get_operable_alert(alert_id):
+    """The security alert, if the current user may act on it; 404 otherwise.
+
+    An alert follows its server, so it goes through the same door: a foreign
+    workspace's alert reads as missing, and a workspace viewer may not change
+    one. An alert tied to no server is panel-wide and for admins only."""
+    alert = anomaly_detection_service.get_alert(alert_id)
+    if alert is None:
+        raise NotFoundError('Alert not found')
+    if alert.server_id:
+        try:
+            _get_operable_server(alert.server_id)
+        except NotFoundError:
+            raise NotFoundError('Alert not found') from None
+    elif not get_current_user().is_admin:
+        raise NotFoundError('Alert not found')
+    return alert
+
+
+def _group_dict(group, include_servers=False):
+    """A server group as the current user sees it: a group is a fleet-wide
+    label, but its members and their count stop at the servers the caller
+    can access, so a group never lists a foreign workspace's servers."""
+    from app.services.workspace_service import WorkspaceService
+    user = get_current_user()
+    servers = [s for s in group.servers if WorkspaceService.can_access_server(user, s)]
+    result = group.to_dict()
+    result['server_count'] = len(servers)
+    if include_servers:
+        result['servers'] = [s.to_dict() for s in servers]
+    return result
 
 
 def _ip_pattern_errors(allowed_ips):
@@ -217,9 +263,10 @@ PERMISSION_PROFILES = {
 @servers_bp.route('/groups', methods=['GET'])
 @jwt_required()
 def list_groups():
-    """List all server groups"""
+    """List all server groups. Groups are fleet-wide labels; the member
+    count is of the servers the caller can access."""
     groups = ServerGroup.query.all()
-    return jsonify([g.to_dict() for g in groups])
+    return jsonify([_group_dict(g) for g in groups])
 
 
 @servers_bp.route('/groups', methods=['POST'])
@@ -253,7 +300,7 @@ def get_group(group_id):
     if not group:
         return jsonify({'error': 'Group not found'}), 404
 
-    return jsonify(group.to_dict(include_servers=True))
+    return jsonify(_group_dict(group, include_servers=True))
 
 
 @servers_bp.route('/groups/<group_id>', methods=['PUT'])
@@ -1219,7 +1266,8 @@ def get_all_security_alerts():
         status=status,
         severity=severity,
         alert_type=alert_type,
-        limit=limit
+        limit=limit,
+        visible_to=get_current_user()
     )
 
     return jsonify([a.to_dict() for a in alerts])
@@ -1230,7 +1278,8 @@ def get_all_security_alerts():
 def get_security_alert_counts():
     """Get counts of security alerts by status and severity"""
     server_id = request.args.get('server_id')
-    counts = anomaly_detection_service.get_alert_counts(server_id=server_id)
+    counts = anomaly_detection_service.get_alert_counts(
+        server_id=server_id, visible_to=get_current_user())
     return jsonify(counts)
 
 
@@ -1238,9 +1287,7 @@ def get_security_alert_counts():
 @developer_required
 def acknowledge_alert(alert_id):
     """Acknowledge a security alert"""
-    alert = SecurityAlert.query.get(alert_id)
-    if not alert:
-        return jsonify({'error': 'Alert not found'}), 404
+    alert = _get_operable_alert(alert_id)
 
     user_id = get_jwt_identity()
     alert.acknowledge(user_id=user_id)
@@ -1252,9 +1299,7 @@ def acknowledge_alert(alert_id):
 @developer_required
 def resolve_alert(alert_id):
     """Resolve a security alert"""
-    alert = SecurityAlert.query.get(alert_id)
-    if not alert:
-        return jsonify({'error': 'Alert not found'}), 404
+    alert = _get_operable_alert(alert_id)
 
     user_id = get_jwt_identity()
     alert.resolve(user_id=user_id)
@@ -1300,7 +1345,7 @@ def get_server_metrics_aggregated(server_id):
 @developer_required
 def get_metrics_retention_stats():
     """Get metrics retention statistics."""
-    result = ServerMetricsService.get_retention_stats()
+    result = ServerMetricsService.get_retention_stats(get_current_user())
     return jsonify(result)
 
 
