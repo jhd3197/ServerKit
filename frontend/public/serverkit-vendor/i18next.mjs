@@ -13,6 +13,7 @@ export const exists = m.exists;
 export const getFixedT = m.getFixedT;
 export const hasLoadedNamespace = m.hasLoadedNamespace;
 export const init = m.init;
+export const isSafeLanguageCode = m.isSafeLanguageCode;
 export const keyFromSelector = m.keyFromSelector;
 export const loadLanguages = m.loadLanguages;
 export const loadNamespaces = m.loadNamespaces;
