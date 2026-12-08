@@ -85,6 +85,23 @@ needs a host-adjacent effect, it goes through a **member action template**
 (Phase 5) — a curated, parameterized, audit-logged action — never through role
 inflation or free-text shell input.
 
+### Membership changes
+
+Adding a member, changing a role and removing a member all go through
+`WorkspaceService.authorize_member_change`, which ranks the caller against both
+the member being changed and the role being handed out:
+
+| Caller | May manage |
+|---|---|
+| panel admin, workspace **owner** | every role |
+| workspace **admin** | `member` and `viewer` only; may also step down or leave themselves |
+| `member`, `viewer`, non-member | nothing |
+
+A workspace admin can therefore never grant `admin` or `owner`, nor change or
+remove another admin or an owner. Roles outside `viewer < member < admin <
+owner` are rejected, and a workspace never loses its last owner, by removal or
+by demotion.
+
 ## 5. The System bucket
 
 Resources with **no** app association are "System": global DNS zones, the SSL

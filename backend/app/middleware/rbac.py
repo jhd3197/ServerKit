@@ -249,7 +249,8 @@ def app_access_tier(user, application):
     ws_id = getattr(application, 'workspace_id', None)
     if ws_id is not None:
         ws_role = WorkspaceService.get_user_role(ws_id, user.id)
-        if ws_role:
+        # A role this ladder does not know confers nothing.
+        if ws_role in _APP_ROLE_RANK:
             if best is None or _APP_ROLE_RANK[ws_role] > _APP_ROLE_RANK[best]:
                 best = ws_role
     return best
