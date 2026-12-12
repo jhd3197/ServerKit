@@ -30,8 +30,9 @@ def days_ago(n):
 class FakeFetcher:
     """Answers scripted URLs; anything else fails the way a dead source does."""
 
-    def __init__(self, answers=None):
+    def __init__(self, answers=None, tag_lists=None):
         self.answers = answers or {}
+        self.tag_lists = tag_lists or {}
         self.asked = []
 
     def json(self, url):
@@ -39,6 +40,13 @@ class FakeFetcher:
         for prefix, data in self.answers.items():
             if url.startswith(prefix):
                 return data
+        raise fresh.FetchError('HTTP 503')
+
+    def tags(self, registry, repository):
+        key = f'{registry}/{repository}'
+        self.asked.append(key)
+        if key in self.tag_lists:
+            return self.tag_lists[key]
         raise fresh.FetchError('HTTP 503')
 
 
@@ -49,6 +57,7 @@ POLICY = {
          'review_by': dt.date(2027, 2, 15)}]},
     'images': {'templates': 'templates', 'dockerfiles': ['Dockerfile'],
                'eol_warning_days': 120, 'grace_days': 14, 'major_grace_days': 90,
+               'majors_behind': 2, 'calver_max_months': 6,
                'products': {'mysql': 'mysql', 'mongo': 'mongodb'},
                'embedded': [{'pattern': r'php(\d+\.\d+)', 'product': 'php'}], 'hold': []},
     'releases': {'workflow': 'release.yml', 'max_unreleased_days': 14},
@@ -324,10 +333,99 @@ class TestImages:
         # Docker Hub did not answer for these: unknown, never current.
         assert by_name['python:3.11-slim'].status == fresh.UNKNOWN
         assert by_name['wordpress:7.1.3-php8.3-apache'].status == fresh.UNKNOWN
-        assert {(u['image'], u['reason']) for u in unwatched} == {
-            ('acme/tool:latest', 'floating tag'), ('ghcr.io/acme/side:2.0', 'ghcr.io is not listed')}
+        # ghcr.io is read from its tag list; that did not answer either.
+        assert by_name['ghcr.io/acme/side:2.0'].status == fresh.UNKNOWN
+        assert {(u['image'], u['reason']) for u in unwatched} == {('acme/tool:latest', 'floating tag')}
         # One request per source, however many templates share an image.
         assert sum(1 for url in fetcher.asked if 'mysql.json' in url) == 1
+
+
+class TestTagLists:
+    RULES = POLICY['images']
+
+    def distance(self, tag, tags):
+        return fresh.assess_distance(tag, tags, self.RULES)
+
+    def test_two_majors_behind_is_behind_without_any_dates(self):
+        tags = ['1.22.0', '1.123.0', '2.0.0', '2.11.3', '3.5.6', '3.6.0-beta', '3.5', 'stable']
+        status, latest, why = self.distance('1.22.0', tags)
+        assert (status, latest) == (fresh.BEHIND, '3.5.6') and '2 newer majors (2, 3)' in why
+
+    def test_one_major_behind_is_left_to_the_dated_check(self):
+        assert self.distance('2.11.3', ['2.11.3', '3.5.6'])[0] == fresh.OK
+        assert self.distance('3.5.6', ['3.5.6', '1.0.0']) == (fresh.OK, '', '')
+
+    def test_majors_are_counted_not_subtracted(self):
+        # Gitea went from 1.27 to 28.0 in one release.
+        assert self.distance('1.27', ['1.26', '1.27', '28.0', '28.4'])[0] == fresh.OK
+
+    def test_date_stamped_builds_are_not_majors(self):
+        status, latest, _ = self.distance('13', ['13', '14', '15', '20261208'])
+        assert (status, latest) == (fresh.BEHIND, '15')
+        assert self.distance('13', ['13', '14', '20261208'])[0] == fresh.OK
+
+    def test_only_tags_of_the_same_shape_count(self):
+        tags = ['9.0', '10.1', '8.0-alpine', '7.4-alpine', 'v10.0-alpine']
+        assert self.distance('7.2-alpine', tags) == (fresh.OK, '8.0', '')
+
+    def test_calendar_versions_are_judged_by_the_date_they_carry(self):
+        tags = ['2024.1', '2026.11', '2026.12', '2026.12.2', '2026.12.0b1']
+        status, latest, why = self.distance('2024.1', tags)
+        assert (status, latest) == (fresh.BEHIND, '2026.12') and '35 months newer' in why
+        assert self.distance('2026.8', tags)[0] == fresh.OK
+
+    def test_fetcher_follows_registry_pagination_with_a_pull_token(self):
+        pages = {
+            'https://ghcr.io/token?scope=repository:org/app:pull': ({'token': 't'}, None),
+            'https://ghcr.io/v2/org/app/tags/list?n=1000': (
+                {'tags': ['1.0']}, '</v2/org/app/tags/list?last=1.0&n=1000>; rel="next"'),
+            'https://ghcr.io/v2/org/app/tags/list?last=1.0&n=1000': ({'tags': ['2.0']}, None),
+        }
+
+        class Scripted(fresh.Fetcher):
+            def _get(self, url, extra_headers):
+                if '/tags/list' in url:
+                    assert extra_headers == {'Authorization': 'Bearer t'}
+                return pages[url]
+
+        assert Scripted().tags('ghcr.io', 'org/app') == ['1.0', '2.0']
+
+    def test_full_tag_lists_catch_what_recent_pushes_hide(self, tmp_path):
+        (tmp_path / 'templates').mkdir()
+        (tmp_path / 'templates/flows.yaml').write_text(yaml.safe_dump({'compose': {'services': {
+            'app': {'image': 'acme/flows:1.22.0'},
+            'home': {'image': 'ghcr.io/acme/home:2024.1'},
+            'gone': {'image': 'ghcr.io/acme/gone:2.0'},
+            'far': {'image': 'quay.io/acme/far:1.0'}}}}), encoding='utf-8')
+        fetcher = FakeFetcher({
+            # Docker Hub's recent page holds only fresh 3.x pushes, so the dated
+            # check finds nothing older than its grace period.
+            'https://hub.docker.com/v2/repositories/acme/flows/tags': {'results': [
+                {'name': '3.5.6', 'tag_last_pushed': f'{days_ago(5)}T00:00:00Z'}]},
+        }, tag_lists={
+            'docker.io/acme/flows': ['1.22.0', '2.0.0', '3.5.6'],
+            'ghcr.io/acme/home': ['2024.1', '2026.10'],
+        })
+        findings, unwatched = fresh.check_images(POLICY, tmp_path, fetcher, TODAY)
+        by_name = {f.name: f for f in findings}
+
+        flows = by_name['acme/flows:1.22.0']
+        assert (flows.status, flows.latest, flows.kind) == (fresh.BEHIND, '3.5.6', 'major')
+        assert by_name['ghcr.io/acme/home:2024.1'].status == fresh.BEHIND
+        # No other source for it, so a list that did not load is unknown.
+        assert by_name['ghcr.io/acme/gone:2.0'].status == fresh.UNKNOWN
+        assert [u['image'] for u in unwatched] == ['quay.io/acme/far:1.0']
+
+    def test_a_hold_covers_a_tag_list_verdict(self, tmp_path):
+        (tmp_path / 'templates').mkdir()
+        (tmp_path / 'templates/home.yaml').write_text(yaml.safe_dump({'compose': {'services': {
+            'home': {'image': 'ghcr.io/acme/home:2024.1'}}}}), encoding='utf-8')
+        policy = {**POLICY, 'images': {**POLICY['images'], 'hold': [
+            {'name': 'ghcr.io/acme/home:2024.1', 'reason': 'waits on a migration',
+             'review_by': dt.date(2027, 1, 1)}]}}
+        fetcher = FakeFetcher(tag_lists={'ghcr.io/acme/home': ['2024.1', '2026.10']})
+        findings, _ = fresh.check_images(policy, tmp_path, fetcher, TODAY)
+        assert [f.status for f in findings] == [fresh.HELD]
 
 
 class TestShipping:

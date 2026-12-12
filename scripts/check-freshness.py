@@ -45,6 +45,14 @@ USER_AGENT = 'serverkit-freshness-check'
 BEHIND, ENDING, HELD, UNKNOWN, OK = 'behind', 'ending', 'held', 'unknown', 'ok'
 AREAS = ('python', 'npm', 'images', 'releases', 'pulls')
 
+# Registries that hand out anonymous pull tokens, so their full tag lists can
+# be read without an account: registry -> (token URL, API base).
+REGISTRIES = {
+    'docker.io': ('https://auth.docker.io/token?service=registry.docker.io'
+                  '&scope=repository:{repository}:pull', 'https://registry-1.docker.io'),
+    'ghcr.io': ('https://ghcr.io/token?scope=repository:{repository}:pull', 'https://ghcr.io'),
+}
+
 
 @dataclass
 class Finding:
@@ -72,15 +80,38 @@ class Fetcher:
         self.timeout = timeout
 
     def json(self, url):
-        headers = {'User-Agent': USER_AGENT, 'Accept': 'application/json'}
+        headers = {}
         if self.token and url.startswith('https://api.github.com/'):
             headers['Authorization'] = f'Bearer {self.token}'
+        return self._get(url, headers)[0]
+
+    def tags(self, registry, repository):
+        """Every tag of an image, from the registry's own v2 API with an
+        anonymous pull token, following its pagination. Docker Hub's web API
+        lists only the most recent pushes, so an old pin looks current there."""
+        auth, base = REGISTRIES[registry]
+        token = self.json(auth.format(repository=repository)).get('token')
+        if not token:
+            raise FetchError('no pull token')
+        url, tags = f'{base}/v2/{repository}/tags/list?n=1000', []
+        for _ in range(100):
+            data, link = self._get(url, {'Authorization': f'Bearer {token}'})
+            tags.extend(data.get('tags') or [])
+            following = re.search(r'<([^>]+)>\s*;\s*rel="next"', link or '')
+            if not following:
+                return tags
+            url = urllib.parse.urljoin(base, following.group(1))
+        raise FetchError('tag list runs past 100 pages')
+
+    def _get(self, url, extra_headers):
+        """``(parsed JSON, Link header)``."""
+        headers = {'User-Agent': USER_AGENT, 'Accept': 'application/json', **extra_headers}
         last = None
         for attempt in range(2):
             try:
                 request = urllib.request.Request(url, headers=headers)
                 with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                    return json.load(response)
+                    return json.load(response), response.headers.get('Link')
             except urllib.error.HTTPError as exc:
                 last = f'HTTP {exc.code}'
                 if exc.code not in (429, 500, 502, 503, 504):
@@ -458,6 +489,56 @@ def assess_cycle(cycles, version, today, rules):
     return OK, latest or str(cycle.get('cycle')), ''
 
 
+def _tag_shape(tag):
+    """Tags shaped like ``tag``: same ``v`` prefix, suffix and number of
+    version parts. ``7.2.11-alpine`` matches ``7.2.15-alpine``, not ``7.2.15``."""
+    match = _TAG_VERSION.match(tag)
+    prefix = 'v' if tag.startswith('v') else ''
+    parts, suffix = match.group(1).count('.'), tag[match.end():]
+    return re.compile(re.escape(prefix) + r'(\d+(?:\.\d+){%d})' % parts + re.escape(suffix))
+
+
+def assess_distance(tag, tags, rules):
+    """``(status, latest, why)`` for a pin against a registry's full tag list.
+
+    The list has no dates, and the dated check above only sees recent pushes:
+    a pin two majors back still looks young there when the old line keeps
+    getting patches. Two things need no dates. A pin ``majors_behind`` majors
+    back is behind. A calendar-versioned tag (``2024.1``) carries its own
+    date, so it is behind once the newest is ``calver_max_months`` past it.
+    """
+    shape = _tag_shape(tag)
+    have = parse_version(shape.fullmatch(tag).group(1))
+    if have[0] >= 10000:
+        return OK, '', ''   # a date stamp; every later stamp is just a build
+    newer = {}
+    for name in tags:
+        found = shape.fullmatch(name)
+        parsed = parse_version(found.group(1)) if found else None
+        # A date-stamped build (20261208.1) next to real versions is no release.
+        if parsed and parsed > have and parsed[0] < 10000:
+            newer[parsed] = found.group(1)
+    if not newer:
+        return OK, '', ''
+    newest = max(newer)
+    latest = newer[newest]
+    if have[0] >= 2000 and len(have) >= 2 and len(newest) >= 2:
+        months = (newest[0] - have[0]) * 12 + newest[1] - have[1]
+        limit = rules.get('calver_max_months', 6)
+        if months > limit:
+            return BEHIND, latest, f'{latest} is {months} months newer (limit {limit})'
+        return OK, latest, ''
+    # Count the majors that exist, not the difference: Gitea went from 1.27
+    # to 28.0 in one release.
+    majors = sorted({k[0] for k in newer if k[0] > have[0]})
+    limit = rules.get('majors_behind', 2)
+    if len(majors) >= limit:
+        lines = ', '.join(str(m) for m in majors[:4]) + (', ...' if len(majors) > 4 else '')
+        return BEHIND, latest, (f'{len(majors)} newer majors ({lines}), newest {latest} '
+                                f'(limit {limit - 1})')
+    return OK, latest, ''
+
+
 def hub_releases(data, tag):
     """Docker Hub tags shaped like ``tag`` (same prefix, suffix and number of
     version parts), as {version: date pushed}.
@@ -467,10 +548,7 @@ def hub_releases(data, tag):
     and this errs towards "current". The images that matter most are judged
     by vendor support dates instead (the ``products`` map in the policy).
     """
-    match = _TAG_VERSION.match(tag)
-    prefix = 'v' if tag.startswith('v') else ''
-    parts, suffix = match.group(1).count('.'), tag[match.end():]
-    shape = re.compile(re.escape(prefix) + r'(\d+(?:\.\d+){%d})' % parts + re.escape(suffix))
+    shape = _tag_shape(tag)
     releases = {}
     for item in data.get('results') or []:
         found = shape.fullmatch(item.get('name') or '')
@@ -489,6 +567,7 @@ def check_images(policy, root, fetcher, today):
     used = collect_images(policy, root)
 
     jobs, unwatched = [], []   # jobs: (kind, key, image, version, where)
+    listed = {}                # image -> (registry, repository, tag, where): full tag lists
     for image, where in sorted(used.items()):
         registry, repository, tag = parse_image(image)
         match = _TAG_VERSION.match(tag)
@@ -504,9 +583,16 @@ def check_images(policy, root, fetcher, today):
                 watched = True
         if product and version:
             jobs.append(('eol', product, image, version, where))
-        elif version and registry == 'docker.io':
-            namespace = repository if '/' in repository else f'library/{repository}'
-            jobs.append(('hub', namespace, image, tag, where))
+            continue
+        if version and registry in REGISTRIES:
+            path = repository
+            if registry == 'docker.io' and '/' not in repository:
+                path = f'library/{repository}'
+            listed[image] = (registry, path, tag, where)
+        if version and registry == 'docker.io':
+            jobs.append(('hub', listed[image][1], image, tag, where))
+        elif version and registry in REGISTRIES:
+            pass   # judged by its full tag list alone, below
         elif not watched:
             reason = 'floating tag' if tag in ('', 'latest') or not version else f'{registry} is not listed'
             unwatched.append({'image': image, 'reason': reason, 'where': where})
@@ -518,15 +604,15 @@ def check_images(policy, root, fetcher, today):
                 '?page_size=100&ordering=last_updated')
 
     fetched = fetch_all(fetcher, [url(kind, key) for kind, key, *_ in jobs])
+    tag_lists = fetch_tag_lists(fetcher, {(r, p) for r, p, _, _ in listed.values()})
     findings = []
     for kind, key, image, version, where in jobs:
         data = fetched[url(kind, key)]
         if isinstance(data, FetchError):
             source = 'endoflife.date' if kind == 'eol' else 'Docker Hub'
-            findings.append(Finding('images', image, UNKNOWN, version, why=f'{source}: {data}',
-                                    where=where))
-            continue
-        if kind == 'eol':
+            finding = Finding('images', image, UNKNOWN, version, why=f'{source}: {data}',
+                              where=where)
+        elif kind == 'eol':
             status, latest, why = assess_cycle(data, version, today, rules)
             finding = Finding('images', image, status, version, latest, why, where)
         else:
@@ -535,9 +621,54 @@ def check_images(policy, root, fetcher, today):
                 have, hub_releases(data, version), today,
                 rules.get('grace_days', 14), rules.get('major_grace_days', 90))
             finding = Finding('images', image, status, have, latest, why, where, change)
+        if kind == 'hub':
+            finding = judge_by_tag_list(finding, listed[image], tag_lists, rules)
+        hold = find_hold(rules.get('hold'), image)
+        findings.append(apply_hold(finding, hold, today, majors_only=False))
+
+    # Registries other than Docker Hub: their full tag list is the only source.
+    for image, (registry, path, tag, where) in sorted(listed.items()):
+        if registry == 'docker.io':
+            continue
+        have = _TAG_VERSION.match(tag).group(1)
+        finding = judge_by_tag_list(Finding('images', image, OK, have, where=where),
+                                    listed[image], tag_lists, rules, alone=True)
         hold = find_hold(rules.get('hold'), image)
         findings.append(apply_hold(finding, hold, today, majors_only=False))
     return findings, unwatched
+
+
+def fetch_tag_lists(fetcher, keys):
+    """{(registry, repository): [tags], or the FetchError that stopped it}."""
+    keys = sorted(keys)
+
+    def one(key):
+        try:
+            return fetcher.tags(*key)
+        except FetchError as exc:
+            return exc
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        return dict(zip(keys, pool.map(one, keys)))
+
+
+def judge_by_tag_list(finding, entry, tag_lists, rules, alone=False):
+    """Fold the full-tag-list verdict into a finding. It can only make a
+    finding worse: the list has no dates, so it never vouches for a pin the
+    dated check could not judge. ``alone`` is for images that have no other
+    source, where a list that did not load means "unknown"."""
+    registry, path, tag, _ = entry
+    tags = tag_lists.get((registry, path))
+    if isinstance(tags, FetchError) or tags is None:
+        if alone:
+            finding.status, finding.why = UNKNOWN, f'{registry}: {tags or "no tag list"}'
+        return finding
+    status, latest, why = assess_distance(tag, tags, rules)
+    if status == BEHIND and finding.status != BEHIND:
+        finding.status, finding.latest, finding.why, finding.kind = BEHIND, latest, why, 'major'
+    elif alone:
+        finding.latest = latest or finding.have
+    return finding
 
 
 # ---- shipping -------------------------------------------------------------

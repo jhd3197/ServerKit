@@ -45,6 +45,12 @@ images:
   # A fully pinned tag (x.y.z) may trail its line's newest patch this long.
   grace_days: 14
   major_grace_days: 90
+  # Judged from each registry's full tag list, which has no dates: a pin this
+  # many majors behind the newest release, or a calendar-versioned tag
+  # (2024.1) this many months behind it, is behind however recent the pushes
+  # look. Home Assistant (2024.1) and n8n (1.22) shipped for two years that way.
+  majors_behind: 2
+  calver_max_months: 6
   # Image repository -> product on endoflife.date, which knows when each
   # release line loses vendor support. These are the images users' data lives
   # in, so "still supported" is the question that matters; a newer tag merely
