@@ -1,7 +1,7 @@
 {
   "name": "serverkit-official",
   "schema_version": "1.0",
-  "generated_at": "2026-11-15T21:02:00.453754",
+  "generated_at": "2026-12-12T18:53:10.558792",
   "count": 121,
   "templates": [
     {
@@ -462,7 +462,7 @@
     {
       "id": "homeassistant",
       "name": "Home Assistant",
-      "version": "2024.1",
+      "version": "2026.12",
       "description": "Open-source home automation platform with focus on local control and privacy",
       "icon": "https://serverkit.ai/imgs/template-icons/homeassistant.png",
       "categories": [
@@ -867,7 +867,7 @@
     {
       "id": "n8n",
       "name": "n8n",
-      "version": "1.22",
+      "version": "3.5",
       "description": "Extendable workflow automation tool for connecting apps and services",
       "icon": "https://serverkit.ai/imgs/template-icons/n8n.ico",
       "categories": [
