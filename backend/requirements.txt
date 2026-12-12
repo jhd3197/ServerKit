@@ -55,7 +55,7 @@ croniter==7.0.0
 bcrypt==5.1.0
 
 # Encryption for env vars
-cryptography==50.0.2
+cryptography==51.0.1
 
 # Two-Factor Authentication
 pyotp==2.12.2
