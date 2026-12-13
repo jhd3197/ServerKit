@@ -123,8 +123,8 @@ def test_a_span_reaches_jaeger_through_the_collector(app, tmp_path, monkeypatch)
         probe = ('import json,urllib.request,time\n'
                  'for _ in range(45):\n'
                  '    try:\n'
-                 f'        d=json.load(urllib.request.urlopen("http://{jaeger.name}:16686/api/services"))\n'
-                 f'        if "{service}" in (d.get("data") or []): print("FOUND"); break\n'
+                 f'        d=json.load(urllib.request.urlopen("http://{jaeger.name}:16686/api/v3/services"))\n'
+                 f'        if "{service}" in (d.get("services") or []): print("FOUND"); break\n'
                  '    except OSError: pass\n'
                  '    time.sleep(2)\n')
         found = subprocess.run(['docker', 'run', '--rm', '--network', 'serverkit-services',
