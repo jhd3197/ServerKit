@@ -49,6 +49,11 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Fixed
 
+- Auto deploy can be turned on or off on a connected service (Settings → Git
+  and deploy) without disconnecting the repository. Saving a connected
+  service's Git settings also keeps its webhook token and deploy history; it
+  used to issue a new token, which silently broke every webhook URL already
+  registered with the Git provider.
 - The Docker tab on a server's detail page lists that server's images by
   name and tag again, with readable sizes and dates. The agent reports
   images as `repo_tags`, byte counts and epoch seconds, but the tab read

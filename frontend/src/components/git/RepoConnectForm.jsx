@@ -30,6 +30,8 @@ import { formatDateTime } from '@/utils/intl';
 //   gitStatus   { connected, repo_url, branch, auto_deploy, last_deploy_* }
 //   onConnect   async ({ repo_url, branch, paths, auto_deploy }) => void
 //   onDisconnect async () => void
+//   onAutoDeployChange async (enabled) => void — optional; when set, the
+//               connected summary shows an Auto deploy switch instead of text
 //   intro       { title, subtitle }
 //   showPaths   render the tracked-path selector (WordPress)
 //   defaultPaths / pathsLabel / pathsHint
@@ -39,6 +41,7 @@ const RepoConnectForm = ({
     gitStatus,
     onConnect,
     onDisconnect,
+    onAutoDeployChange,
     intro = {
         titleKey: 'app.repoConnectForm.connectAGitRepository', title: 'Connect a Git repository',
         subtitleKey: 'app.repoConnectForm.trackThisServiceInVersionControl', subtitle: 'Track this service in version control. Push to deploy.',
@@ -119,6 +122,18 @@ const RepoConnectForm = ({
         }
     }
 
+    async function handleAutoDeployToggle(enabled) {
+        setError('');
+        setLoading(true);
+        try {
+            await onAutoDeployChange(enabled);
+        } catch (err) {
+            setError(err.message || t('app.repoConnectForm.couldntChangeAutoDeploy', "Couldn't change auto deploy."));
+        } finally {
+            setLoading(false);
+        }
+    }
+
     async function handleDisconnect() {
         if (!await confirm({
             title: t('app.repoConnectForm.disconnectRepository', 'Disconnect repository'),
@@ -162,7 +177,16 @@ const RepoConnectForm = ({
                     </div>
                     <div className="git-connect-status__meta-item">
                         <span>{t('app.repoConnectForm.autoDeploy', 'Auto deploy')}</span>
-                        <strong>{gitStatus.auto_deploy ? t('app.repoConnectForm.enabled', 'Enabled') : t('app.repoConnectForm.disabled', 'Disabled')}</strong>
+                        {onAutoDeployChange ? (
+                            <Switch
+                                checked={Boolean(gitStatus.auto_deploy)}
+                                onCheckedChange={handleAutoDeployToggle}
+                                disabled={loading}
+                                aria-label={t('app.repoConnectForm.autoDeployOnPush', 'Auto-deploy on push')}
+                            />
+                        ) : (
+                            <strong>{gitStatus.auto_deploy ? t('app.repoConnectForm.enabled', 'Enabled') : t('app.repoConnectForm.disabled', 'Disabled')}</strong>
+                        )}
                     </div>
                     {gitStatus.last_deploy_commit && (
                         <div className="git-connect-status__meta-item">
@@ -177,6 +201,8 @@ const RepoConnectForm = ({
                         </div>
                     )}
                 </div>
+
+                {error && <div className="error-message">{error}</div>}
 
                 <div className="git-connect-status__actions">
                     <Button variant="destructive" onClick={handleDisconnect} disabled={loading}>
