@@ -49,6 +49,16 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Fixed
 
+- Auto deploy can be turned on or off on a connected service (Settings → Git
+  and deploy) without disconnecting the repository. Saving a connected
+  service's Git settings also keeps its webhook token and deploy history; it
+  used to issue a new token, which silently broke every webhook URL already
+  registered with the Git provider.
+- Database backups and restores use the database's port. A managed database
+  on a non-default port (for example a second PostgreSQL on 5433) was always
+  dumped and restored on 5432/3306: the wrong server, or none at all. The
+  port now reaches `pg_dump`, `psql`, `mysqldump` and `mysql` for scheduled
+  backups, pre-release snapshots, their restores and the backup API.
 - The Docker tab on a server's detail page lists that server's images by
   name and tag again, with readable sizes and dates. The agent reports
   images as `repo_tags`, byte counts and epoch seconds, but the tab read
