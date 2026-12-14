@@ -34,7 +34,7 @@ requirements:
 compose:
   services:
     metabase:
-      image: metabase/metabase:v0.51.6
+      image: metabase/metabase:v0.65.4
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

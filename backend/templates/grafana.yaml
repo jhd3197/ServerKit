@@ -1,6 +1,6 @@
 id: grafana
 name: Grafana
-version: "10.2"
+version: "13.3"
 description: Open-source analytics and interactive visualization platform for metrics, logs, and traces
 icon: https://serverkit.ai/imgs/template-icons/grafana.svg
 website: https://grafana.com
@@ -43,7 +43,7 @@ requirements:
 compose:
   services:
     grafana:
-      image: grafana/grafana:${VERSION:-10.2.0}
+      image: grafana/grafana:${VERSION:-13.3.1}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

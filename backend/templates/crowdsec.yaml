@@ -1,6 +1,6 @@
 id: crowdsec
 name: CrowdSec
-version: "1.6"
+version: "1.8"
 description: Collaborative security engine for detecting and blocking threats
 icon: https://serverkit.ai/imgs/template-icons/crowdsec.png
 website: https://www.crowdsec.net
@@ -40,7 +40,7 @@ requirements:
 compose:
   services:
     crowdsec:
-      image: crowdsecurity/crowdsec:v${VERSION:-1.6.0}
+      image: crowdsecurity/crowdsec:v${VERSION:-1.8.2}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

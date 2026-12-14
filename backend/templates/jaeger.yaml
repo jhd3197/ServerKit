@@ -1,6 +1,6 @@
 id: jaeger
 name: Jaeger
-version: "1.52"
+version: "2.23"
 description: Open-source distributed tracing system for monitoring and troubleshooting microservices
 icon: https://serverkit.ai/imgs/template-icons/jaeger.png
 website: https://www.jaegertracing.io
@@ -31,6 +31,54 @@ connection:
     otlpGrpc: "{host}:4317"
     url: "http://{host}:16686"
 
+files:
+  - path: /etc/jaeger/config.yaml
+    content: |
+      # Written by ServerKit at install. Jaeger v2 is configured by this file
+      # (it ignores v1's SPAN_STORAGE_TYPE / BADGER_* environment): the v2
+      # all-in-one pipeline, storing traces in badger on the /badger volume.
+      service:
+        extensions: [jaeger_storage, jaeger_query]
+        pipelines:
+          traces:
+            receivers: [otlp, jaeger]
+            processors: [batch]
+            exporters: [jaeger_storage_exporter]
+
+      extensions:
+        jaeger_query:
+          storage:
+            traces: badger_store
+        jaeger_storage:
+          backends:
+            badger_store:
+              badger:
+                directories:
+                  keys: /badger/key
+                  values: /badger/data
+                ephemeral: false
+
+      receivers:
+        otlp:
+          protocols:
+            grpc:
+              endpoint: 0.0.0.0:4317
+            http:
+              endpoint: 0.0.0.0:4318
+        jaeger:
+          protocols:
+            thrift_http:
+              endpoint: 0.0.0.0:14268
+            thrift_compact:
+              endpoint: 0.0.0.0:6831
+
+      processors:
+        batch:
+
+      exporters:
+        jaeger_storage_exporter:
+          trace_storage: badger_store
+
 ports:
   - port: 16686
     protocol: tcp
@@ -54,19 +102,15 @@ requirements:
 compose:
   services:
     jaeger:
-      image: jaegertracing/all-in-one:${VERSION:-1.52}
+      image: jaegertracing/jaeger:${VERSION:-2.23.0}
       container_name: ${APP_NAME}
       restart: unless-stopped
+      command: ["--config=/etc/jaeger/config.yaml"]
       # The image runs as an unprivileged user, and a fresh named volume at
       # /badger is root-owned, so badger could not create its key/data
       # directories and Jaeger exited at start ("mkdir /badger/key:
       # permission denied"). The volume is private to this container.
       user: "0"
-      environment:
-        - SPAN_STORAGE_TYPE=badger
-        - BADGER_EPHEMERAL=false
-        - BADGER_DIRECTORY_VALUE=/badger/data
-        - BADGER_DIRECTORY_KEY=/badger/key
       volumes:
         - jaeger_data:/badger
       ports:

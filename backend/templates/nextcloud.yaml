@@ -1,6 +1,6 @@
 id: nextcloud
 name: Nextcloud
-version: "28.0"
+version: "35.0"
 description: Self-hosted productivity platform with file sync and collaboration
 icon: https://serverkit.ai/imgs/template-icons/nextcloud.svg
 categories:
@@ -39,7 +39,7 @@ variables:
 compose:
   services:
     app:
-      image: nextcloud:28-apache
+      image: nextcloud:35-apache
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

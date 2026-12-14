@@ -40,7 +40,7 @@ requirements:
 compose:
   services:
     init-clickhouse:
-      image: clickhouse/clickhouse-server:25.5.6-alpine
+      image: clickhouse/clickhouse-server:25.12.5-alpine
       container_name: ${APP_NAME}-init-clickhouse
       restart: on-failure
       command:
@@ -54,7 +54,7 @@ compose:
           cd /tmp
           wget -O histogram-quantile.tar.gz "https://github.com/SigNoz/signoz/releases/download/histogram-quantile%2F$${version}/histogram-quantile_$${node_os}_$${node_arch}.tar.gz"
           tar -xvzf histogram-quantile.tar.gz
-          mkdir -p /var/lib/clickhouse/user_scripts/histogramQuantile
+          mkdir -p /var/lib/clickhouse/user_scripts
           mv histogram-quantile /var/lib/clickhouse/user_scripts/histogramQuantile
       volumes:
         - signoz-clickhouse:/var/lib/clickhouse/
@@ -78,7 +78,7 @@ compose:
         retries: 3
 
     clickhouse:
-      image: clickhouse/clickhouse-server:25.5.6-alpine
+      image: clickhouse/clickhouse-server:25.12.5-alpine
       container_name: ${APP_NAME}-clickhouse
       restart: unless-stopped
       tty: true
@@ -103,7 +103,7 @@ compose:
         retries: 3
 
     schema-migrator-sync:
-      image: signoz/signoz-schema-migrator:v0.129.7
+      image: signoz/signoz-schema-migrator:v0.144.15
       container_name: ${APP_NAME}-schema-migrator-sync
       restart: on-failure
       command:
@@ -115,7 +115,7 @@ compose:
           condition: service_healthy
 
     schema-migrator-async:
-      image: signoz/signoz-schema-migrator:v0.129.7
+      image: signoz/signoz-schema-migrator:v0.144.15
       container_name: ${APP_NAME}-schema-migrator-async
       restart: on-failure
       command:
@@ -129,11 +129,9 @@ compose:
           condition: service_completed_successfully
 
     signoz:
-      image: signoz/signoz:v0.97.1
+      image: signoz/signoz:v0.150.0
       container_name: ${APP_NAME}
       restart: unless-stopped
-      command:
-        - --config=/root/config/prometheus.yml
       depends_on:
         clickhouse:
           condition: service_healthy
@@ -162,14 +160,13 @@ compose:
         retries: 3
 
     otel-collector:
-      image: signoz/signoz-otel-collector:v0.129.7
+      image: signoz/signoz-otel-collector:v0.144.15
       container_name: ${APP_NAME}-otel-collector
       restart: unless-stopped
       command:
         - --config=/etc/otel-collector-config.yaml
         - --manager-config=/etc/manager-config.yaml
         - --copy-path=/var/tmp/collector-config.yaml
-        - --feature-gates=-pkg.translator.prometheus.NormalizeName
       depends_on:
         clickhouse:
           condition: service_healthy
@@ -184,7 +181,7 @@ compose:
         OTEL_RESOURCE_ATTRIBUTES: host.name=signoz-host,os.type=linux
         LOW_CARDINAL_EXCEPTION_GROUPING: "false"
       healthcheck:
-        test: ["CMD-SHELL", "exec 6<> /dev/tcp/localhost/13133"]
+        test: ["CMD", "bash", "-c", "exec 6<> /dev/tcp/localhost/13133"]
         interval: 30s
         timeout: 5s
         retries: 3
@@ -292,6 +289,10 @@ files:
         <custom_settings_prefixes></custom_settings_prefixes>
         <dictionaries_config>*_dictionary.xml</dictionaries_config>
         <user_defined_executable_functions_config>*function.xml</user_defined_executable_functions_config>
+        <path>/var/lib/clickhouse/</path>
+        <tmp_path>/var/lib/clickhouse/tmp/</tmp_path>
+        <user_files_path>/var/lib/clickhouse/user_files/</user_files_path>
+        <format_schema_path>/var/lib/clickhouse/format_schemas/</format_schema_path>
         <user_scripts_path>/var/lib/clickhouse/user_scripts/</user_scripts_path>
         <http_port>8123</http_port>
         <tcp_port>9000</tcp_port>
@@ -351,27 +352,15 @@ files:
           </distributed_ddl>
       </clickhouse>
 
-  - path: /root/config/prometheus.yml
-    content: |
-      global:
-        scrape_interval:     5s
-        evaluation_interval: 15s
-
-      alerting:
-        alertmanagers:
-        - static_configs:
-          - targets:
-            - alertmanager:9093
-
-      rule_files: []
-
-      scrape_configs: []
-
-      remote_read:
-        - url: tcp://clickhouse:9000/signoz_metrics
-
   - path: /etc/otel-collector-config.yaml
     content: |
+      connectors:
+        signozmeter:
+          metrics_flush_interval: 1h
+          dimensions:
+            - name: service.name
+            - name: deployment.environment
+            - name: host.name
       receivers:
         otlp:
           protocols:
@@ -395,6 +384,40 @@ files:
           send_batch_size: 10000
           send_batch_max_size: 11000
           timeout: 10s
+        batch/meter:
+          send_batch_size: 20000
+          send_batch_max_size: 25000
+          timeout: 5s
+        signozspanmapper:
+          groups: []
+        signozllmpricing:
+          attrs:
+            model: gen_ai.request.model
+            in: gen_ai.usage.input_tokens
+            out: gen_ai.usage.output_tokens
+            cache_read: gen_ai.usage.cache_read.input_tokens
+            cache_write: gen_ai.usage.cache_creation.input_tokens
+          default_pricing:
+            rules: []
+          output_attrs:
+            in: signoz.gen_ai.usage.input_tokens.cost
+            out: signoz.gen_ai.usage.output_tokens.cost
+            cache_read: signoz.gen_ai.usage.cache_read.input_tokens.cost
+            cache_write: signoz.gen_ai.usage.cache_write.input_tokens.cost
+            total: signoz.gen_ai.usage.tokens.cost
+        filter/drop_stale:
+          error_mode: ignore
+          logs:
+            log_record:
+              - time_unix_nano != 0 and time < Now() - Duration("360h")
+              - time_unix_nano == 0 and observed_time_unix_nano != 0 and observed_time < Now() - Duration("360h")
+          metrics:
+            datapoint:
+              - time_unix_nano != 0 and time < Now() - Duration("360h")
+          traces:
+            span:
+              - start_time_unix_nano != 0 and start_time < Now() - Duration("360h")
+        signozlogsnormalizer: {}
         resourcedetection:
           detectors: [env, system]
           timeout: 2s
@@ -436,6 +459,17 @@ files:
           dsn: tcp://clickhouse:9000/signoz_logs
           timeout: 10s
           use_new_schema: true
+        signozclickhousemeter:
+          dsn: tcp://clickhouse:9000/signoz_meter
+          timeout: 45s
+          sending_queue:
+            enabled: false
+        metadataexporter:
+          enabled: true
+          dsn: tcp://clickhouse:9000/signoz_metadata
+          timeout: 45s
+          cache:
+            provider: in_memory
       service:
         telemetry:
           logs:
@@ -446,20 +480,24 @@ files:
         pipelines:
           traces:
             receivers: [otlp]
-            processors: [signozspanmetrics/delta, batch]
-            exporters: [clickhousetraces]
+            processors: [signozspanmetrics/delta, signozspanmapper, signozllmpricing, filter/drop_stale, batch]
+            exporters: [clickhousetraces, signozmeter, metadataexporter]
           metrics:
             receivers: [otlp]
-            processors: [batch]
-            exporters: [signozclickhousemetrics]
+            processors: [filter/drop_stale, batch]
+            exporters: [signozclickhousemetrics, signozmeter, metadataexporter]
           metrics/prometheus:
             receivers: [prometheus]
             processors: [batch]
-            exporters: [signozclickhousemetrics]
+            exporters: [signozclickhousemetrics, signozmeter, metadataexporter]
           logs:
             receivers: [otlp]
-            processors: [batch]
-            exporters: [clickhouselogsexporter]
+            processors: [signozlogsnormalizer, filter/drop_stale, batch]
+            exporters: [clickhouselogsexporter, signozmeter, metadataexporter]
+          metrics/meter:
+            receivers: [signozmeter]
+            processors: [batch/meter]
+            exporters: [signozclickhousemeter]
 
   - path: /etc/manager-config.yaml
     content: |

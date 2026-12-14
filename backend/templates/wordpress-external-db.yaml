@@ -1,6 +1,6 @@
 id: wordpress-external-db
 name: WordPress (External Database)
-version: "7.1.3"
+version: "7.1.4"
 description: WordPress CMS connecting to an existing external MySQL database. Use this for dev/prod setups sharing the same database with different table prefixes.
 icon: https://serverkit.ai/imgs/template-icons/wordpress-external-db.png
 website: https://wordpress.org
@@ -13,9 +13,9 @@ categories:
 
 variables:
   - name: VERSION
-    description: WordPress image tag (WP core + PHP variant, e.g. 7.1.3-php8.3-apache)
+    description: WordPress image tag (WP core + PHP variant, e.g. 7.1.4-php8.3-apache)
     type: string
-    default: "7.1.3-php8.3-apache"
+    default: "7.1.4-php8.3-apache"
     hidden: true
   - name: HTTP_PORT
     description: HTTP port for WordPress

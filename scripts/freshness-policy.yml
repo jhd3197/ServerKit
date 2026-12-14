@@ -1,0 +1,125 @@
+# What "up to date" means for ServerKit.
+#
+# scripts/check-freshness.py measures the repository against this file and
+# reports everything that has fallen outside it. Nothing here is automatic:
+# the check only says what is behind. Tightening a number makes the report
+# stricter; a hold records a decision not to move yet, with a date to look
+# again, so "we know and chose to wait" is never confused with "nobody saw".
+#
+#   python scripts/check-freshness.py            # report to the terminal
+#   python scripts/check-freshness.py --markdown report.md --json report.json
+
+repository: jhd3197/ServerKit
+release_branch: main
+working_branch: dev
+
+# Python (backend/requirements.txt) and npm (frontend/package.json) packages.
+packages:
+  # A patch or minor release may be this old before the pin counts as behind.
+  # Not zero on purpose: a release from yesterday has not been tried by anyone.
+  grace_days: 14
+  # A new major gets this long: adopt it, or record a hold below.
+  major_grace_days: 60
+  hold:
+    - name: react
+      also: [react-dom, "@types/react", "@types/react-dom"]
+      reason: >-
+        Runtime extensions are published bundles that resolve React to the
+        panel's own copy, so React 19 has to be proven against every shipped
+        extension first.
+      review_by: 2027-02-15
+    - name: eslint
+      reason: eslint-plugin-react 7.x still peers on eslint <= 9.
+      review_by: 2027-01-15
+
+# Container images: the ones the bundled templates deploy for users, and the
+# ones the panel's own Dockerfile builds on.
+images:
+  templates: backend/templates
+  dockerfiles: [Dockerfile]
+  # Compose stacks that code writes out itself, read for their `image:` lines.
+  sources:
+    - backend/app/services/environment_docker_service.py
+  # Flag a release line this long before its vendor stops supporting it.
+  eol_warning_days: 120
+  # A fully pinned tag (x.y.z) may trail its line's newest patch this long.
+  grace_days: 14
+  major_grace_days: 90
+  # Judged from each registry's full tag list, which has no dates: a pin this
+  # many majors behind the newest release, or a calendar-versioned tag
+  # (2024.1) this many months behind it, is behind however recent the pushes
+  # look. Home Assistant (2024.1) and n8n (1.22) shipped for two years that way.
+  majors_behind: 2
+  calver_max_months: 6
+  # Image repository -> product on endoflife.date, which knows when each
+  # release line loses vendor support. These are the images users' data lives
+  # in, so "still supported" is the question that matters; a newer tag merely
+  # existing is not.
+  products:
+    mysql: mysql
+    mariadb: mariadb
+    postgres: postgresql
+    pgvector/pgvector: postgresql
+    redis: redis
+    valkey/valkey: valkey
+    mongo: mongodb
+    rabbitmq: rabbitmq
+    clickhouse/clickhouse-server: clickhouse
+    nginx: nginx
+    caddy: caddy
+    node: nodejs
+    python: python
+    php: php
+    wordpress: wordpress
+    nextcloud: nextcloud
+    grafana/grafana: grafana
+    prom/prometheus: prometheus
+    elasticsearch: elasticsearch
+    traefik: traefik
+    gitlab/gitlab-ce: gitlab
+  # A runtime that only shows up inside a tag, e.g. wordpress:7.1.3-php8.3-apache.
+  embedded:
+    - pattern: 'php(\d+\.\d+)'
+      product: php
+    - pattern: '^pg(\d+)'
+      product: postgresql
+  hold:
+    - name: getmeili/meilisearch:v1.35
+      reason: >-
+        LibreChat's own compose pins Meilisearch 1.35, and its search sync is
+        only exercised against that; a newer Meilisearch starts fine but a
+        mismatch would fail quietly, not at boot.
+      review_by: 2027-02-15
+    # These two ship the ClickHouse their application's own compose pins.
+    # ClickHouse supports a line for months, the applications certify one for
+    # longer, and a schema migration that meets an untested server fails with
+    # the user's data in it.
+    - name: clickhouse/clickhouse-server:24.12-alpine
+      reason: Plausible Community Edition 3.2 pins ClickHouse 24.12 in its compose.
+      review_by: 2027-02-15
+    - name: clickhouse/clickhouse-server:25.12.5-alpine
+      reason: SigNoz 0.150 pins ClickHouse 25.12.5 in its compose.
+      review_by: 2027-02-15
+    # The PostHog template cannot be installed at all today: its object-store
+    # image is gone from the registry, and upstream's self-hosted stack has
+    # grown to dozens of services that this template does not carry. Bumping
+    # four tags would not change that; it needs a decision (port the full
+    # stack, or retire the template), so the date here is short.
+    - name: postgres:12-alpine
+      also:
+        - redis:6.2.7-alpine
+        - zookeeper:3.7.0
+        - clickhouse/clickhouse-server:23.11.2.11-alpine
+      reason: PostHog template is not installable; port upstream's full stack or retire it.
+      review_by: 2026-12-15
+
+# Shipping. A fix that never reaches a release is as stale as an old package.
+releases:
+  workflow: release.yml
+  # Finished work may sit on the working branch this long before it counts
+  # as unreleased.
+  max_unreleased_days: 14
+
+pull_requests:
+  # A dependency PR open longer than this is a decision nobody made.
+  dependency_bot_max_age_days: 7

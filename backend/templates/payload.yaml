@@ -41,7 +41,7 @@ requirements:
 compose:
   services:
     payload:
-      image: node:20-alpine
+      image: node:24-alpine
       container_name: ${APP_NAME}
       restart: unless-stopped
       working_dir: /app

@@ -1,6 +1,6 @@
 id: nodered
 name: Node-RED
-version: "3.1"
+version: "5.0"
 description: Flow-based programming tool for wiring together hardware devices and APIs
 icon: https://serverkit.ai/imgs/template-icons/nodered.svg
 website: https://nodered.org
@@ -37,7 +37,7 @@ requirements:
 compose:
   services:
     nodered:
-      image: nodered/node-red:${VERSION:-3.1}
+      image: nodered/node-red:${VERSION:-5.0}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

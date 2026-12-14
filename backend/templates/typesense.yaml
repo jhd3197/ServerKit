@@ -33,7 +33,7 @@ requirements:
 compose:
   services:
     typesense:
-      image: typesense/typesense:27.1
+      image: typesense/typesense:30.2
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:
@@ -42,7 +42,8 @@ compose:
       volumes:
         - typesense-data:/data
       healthcheck:
-        test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8108/health"]
+        # The image ships neither curl nor wget, so ask over a plain socket.
+        test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8108 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q '\"ok\":true' <&3"]
         interval: 10s
         timeout: 10s
         retries: 5

@@ -47,7 +47,7 @@ class EnvironmentDockerService:
           cpus: '{cpu_limit}'
 
   db:
-    image: mysql:8.0
+    image: mysql:8.4
     container_name: {project}-{env_type}-db
     restart: unless-stopped
     environment:

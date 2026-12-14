@@ -1,6 +1,6 @@
 id: couchdb
 name: CouchDB
-version: "3.3"
+version: "3.5"
 description: Document database with an HTTP API and multi-master replication for offline-first apps
 icon: https://serverkit.ai/imgs/template-icons/couchdb.svg
 categories:
@@ -22,13 +22,13 @@ engine:
   data_path: /opt/couchdb/data
   version_var: IMAGE_TAG
   versions:
-    - "3.3"
-    - "3.2"
+    - "3.5"
+    - "3.4"
 
 variables:
   - name: IMAGE_TAG
     type: string
-    default: "3.3"
+    default: "3.5"
     hidden: true
     description: Image tag; constrained to engine.versions by the installer
   - name: PORT

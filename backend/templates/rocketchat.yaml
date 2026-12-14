@@ -1,6 +1,6 @@
 id: rocketchat
 name: Rocket.Chat
-version: "6.5"
+version: "8.9"
 description: Open-source team communication platform with chat, video, and file sharing
 icon: https://serverkit.ai/imgs/template-icons/rocketchat.svg
 website: https://rocket.chat
@@ -38,7 +38,7 @@ requirements:
 compose:
   services:
     rocketchat:
-      image: rocket.chat:${VERSION:-6.5}
+      image: rocket.chat:${VERSION:-8.9}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:
@@ -53,7 +53,7 @@ compose:
         - mongo
 
     mongo:
-      image: mongo:6.0
+      image: mongo:8.0
       container_name: ${APP_NAME}-db
       restart: unless-stopped
       command: mongod --oplogSize 128 --replSet rs0
@@ -61,7 +61,7 @@ compose:
         - rocketchat_db:/data/db
 
     mongo-init-replica:
-      image: mongo:6.0
+      image: mongo:8.0
       container_name: ${APP_NAME}-mongo-init
       command: >
         bash -c "sleep 10 && mongosh mongo/rocketchat --eval \"rs.initiate({ _id: 'rs0', members: [ { _id: 0, host: 'mongo:27017' } ]})\""

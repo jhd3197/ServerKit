@@ -1,6 +1,6 @@
 id: strapi
 name: Strapi
-version: "4.15"
+version: "5.62"
 description: Open-source headless CMS with customizable API and admin panel
 icon: https://serverkit.ai/imgs/template-icons/strapi.svg
 website: https://strapi.io
@@ -57,9 +57,21 @@ requirements:
 compose:
   services:
     strapi:
-      image: strapi/strapi:${VERSION:-4.15}
+      image: node:24-alpine
       container_name: ${APP_NAME}
       restart: unless-stopped
+      working_dir: /opt/app
+      # Strapi publishes no image (strapi/strapi is gone from Docker Hub), so
+      # the first start scaffolds a project into the volume with Strapi's own
+      # generator and installs it -- several minutes. Later starts reuse it.
+      # `develop` is what lets the admin panel create content types.
+      command:
+        - sh
+        - -ec
+        - |
+          [ -f package.json ] || npx --yes create-strapi@${VERSION:-5.62.0} /opt/app --non-interactive --skip-cloud --no-run --no-install --no-git-init --use-npm --dbclient postgres --dbhost db --dbport 5432 --dbname strapi --dbusername strapi --dbpassword "$$DATABASE_PASSWORD"
+          npm install
+          exec npm run develop
       environment:
         - DATABASE_CLIENT=postgres
         - DATABASE_HOST=db
@@ -75,6 +87,13 @@ compose:
         - strapi_app:/opt/app
       ports:
         - "${HTTP_PORT}:1337"
+      # Stays "starting" while the first start installs the project.
+      healthcheck:
+        test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:1337/_health || exit 1"]
+        interval: 30s
+        timeout: 10s
+        retries: 3
+        start_period: 900s
       depends_on:
         - db
 
@@ -92,3 +111,9 @@ compose:
   volumes:
     strapi_app:
     strapi_db:
+
+post_install: |
+  The first start downloads and installs Strapi into the app volume, which
+  takes several minutes; the port answers once that has finished.
+
+  Then create the first administrator at http://localhost:${HTTP_PORT}/admin

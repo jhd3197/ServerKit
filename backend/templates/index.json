@@ -1,7 +1,7 @@
 {
   "name": "serverkit-official",
   "schema_version": "1.0",
-  "generated_at": "2026-07-25T20:06:08.123735",
+  "generated_at": "2026-12-12T18:53:10.558792",
   "count": 121,
   "templates": [
     {
@@ -54,7 +54,7 @@
     {
       "id": "authelia",
       "name": "Authelia",
-      "version": "4.37",
+      "version": "4.39",
       "description": "Authentication and authorization server providing 2FA and SSO",
       "icon": "https://serverkit.ai/imgs/template-icons/authelia.png",
       "categories": [
@@ -148,7 +148,7 @@
     {
       "id": "clickhouse",
       "name": "ClickHouse",
-      "version": "24.3",
+      "version": "26.8",
       "description": "Columnar OLAP database for event data and analytical queries over billions of rows",
       "icon": "https://serverkit.ai/imgs/template-icons/clickhouse.svg",
       "categories": [
@@ -169,8 +169,7 @@
         "data_path": "/var/lib/clickhouse",
         "supports_extensions": false,
         "versions": [
-          "24.3",
-          "23.8"
+          "26.8"
         ]
       }
     },
@@ -207,7 +206,7 @@
     {
       "id": "code-server",
       "name": "Code Server",
-      "version": "4.20",
+      "version": "4.145",
       "description": "VS Code in the browser with full IDE features and extensions support",
       "icon": "https://serverkit.ai/imgs/template-icons/code-server.ico",
       "categories": [
@@ -219,7 +218,7 @@
     {
       "id": "couchdb",
       "name": "CouchDB",
-      "version": "3.3",
+      "version": "3.5",
       "description": "Document database with an HTTP API and multi-master replication for offline-first apps",
       "icon": "https://serverkit.ai/imgs/template-icons/couchdb.svg",
       "categories": [
@@ -240,15 +239,15 @@
         "data_path": "/opt/couchdb/data",
         "supports_extensions": false,
         "versions": [
-          "3.3",
-          "3.2"
+          "3.5",
+          "3.4"
         ]
       }
     },
     {
       "id": "crowdsec",
       "name": "CrowdSec",
-      "version": "1.6",
+      "version": "1.8",
       "description": "Collaborative security engine for detecting and blocking threats",
       "icon": "https://serverkit.ai/imgs/template-icons/crowdsec.png",
       "categories": [
@@ -260,7 +259,7 @@
     {
       "id": "directus",
       "name": "Directus",
-      "version": "10.8",
+      "version": "12.6",
       "description": "Open-source data platform with instant REST and GraphQL API for any SQL database",
       "icon": "https://serverkit.ai/imgs/template-icons/directus.ico",
       "categories": [
@@ -285,7 +284,7 @@
     {
       "id": "drone",
       "name": "Drone CI",
-      "version": "2.22",
+      "version": "2.28",
       "description": "Container-native continuous integration platform with simple pipeline configuration",
       "icon": "https://serverkit.ai/imgs/template-icons/drone.svg",
       "categories": [
@@ -321,7 +320,7 @@
     {
       "id": "filebrowser",
       "name": "File Browser",
-      "version": "2.27",
+      "version": "2.63",
       "description": "Web-based file manager with upload, download, and file sharing features",
       "icon": "https://serverkit.ai/imgs/template-icons/filebrowser.svg",
       "categories": [
@@ -381,7 +380,7 @@
     {
       "id": "garage",
       "name": "Garage",
-      "version": "2.1.0",
+      "version": "2.5.0",
       "description": "Lightweight S3-compatible object storage. Give each app its own bucket and a key that can only reach it.",
       "icon": "https://serverkit.ai/imgs/template-icons/garage.svg",
       "categories": [
@@ -439,7 +438,7 @@
     {
       "id": "grafana",
       "name": "Grafana",
-      "version": "10.2",
+      "version": "13.3",
       "description": "Open-source analytics and interactive visualization platform for metrics, logs, and traces",
       "icon": "https://serverkit.ai/imgs/template-icons/grafana.svg",
       "categories": [
@@ -463,7 +462,7 @@
     {
       "id": "homeassistant",
       "name": "Home Assistant",
-      "version": "2024.1",
+      "version": "2026.12",
       "description": "Open-source home automation platform with focus on local control and privacy",
       "icon": "https://serverkit.ai/imgs/template-icons/homeassistant.png",
       "categories": [
@@ -475,7 +474,7 @@
     {
       "id": "immich",
       "name": "Immich",
-      "version": "1.91",
+      "version": "3.4",
       "description": "High-performance self-hosted photo and video backup solution with mobile apps",
       "icon": "https://serverkit.ai/imgs/template-icons/immich.svg",
       "categories": [
@@ -517,7 +516,7 @@
     {
       "id": "jaeger",
       "name": "Jaeger",
-      "version": "1.52",
+      "version": "2.23",
       "description": "Open-source distributed tracing system for monitoring and troubleshooting microservices",
       "icon": "https://serverkit.ai/imgs/template-icons/jaeger.png",
       "categories": [
@@ -688,7 +687,7 @@
     {
       "id": "matrix-synapse",
       "name": "Matrix Synapse",
-      "version": "1.98",
+      "version": "1.165",
       "description": "Decentralized communication server for secure, federated messaging",
       "icon": "https://serverkit.ai/imgs/template-icons/matrix-synapse.svg",
       "categories": [
@@ -712,7 +711,7 @@
     {
       "id": "meilisearch",
       "name": "Meilisearch",
-      "version": "1.12",
+      "version": "1.56",
       "description": "Lightning-fast, typo-tolerant search engine that many apps rely on for instant full-text search.",
       "icon": "https://serverkit.ai/imgs/template-icons/meilisearch.svg",
       "categories": [
@@ -733,7 +732,7 @@
         "data_path": "/meili_data",
         "supports_extensions": false,
         "versions": [
-          "1.12"
+          "1.56"
         ]
       }
     },
@@ -868,7 +867,7 @@
     {
       "id": "n8n",
       "name": "n8n",
-      "version": "1.22",
+      "version": "3.5",
       "description": "Extendable workflow automation tool for connecting apps and services",
       "icon": "https://serverkit.ai/imgs/template-icons/n8n.ico",
       "categories": [
@@ -880,7 +879,7 @@
     {
       "id": "navidrome",
       "name": "Navidrome",
-      "version": "0.50",
+      "version": "0.64",
       "description": "Modern music server and streamer compatible with Subsonic/Airsonic",
       "icon": "https://serverkit.ai/imgs/template-icons/navidrome.png",
       "categories": [
@@ -921,7 +920,7 @@
     {
       "id": "netdata",
       "name": "Netdata",
-      "version": "1.44",
+      "version": "2.12",
       "description": "Real-time performance and health monitoring for systems and applications",
       "icon": "https://serverkit.ai/imgs/template-icons/netdata.ico",
       "categories": [
@@ -933,7 +932,7 @@
     {
       "id": "nextcloud",
       "name": "Nextcloud",
-      "version": "28.0",
+      "version": "35.0",
       "description": "Self-hosted productivity platform with file sync and collaboration",
       "icon": "https://serverkit.ai/imgs/template-icons/nextcloud.svg",
       "categories": [
@@ -957,7 +956,7 @@
     {
       "id": "node-app",
       "name": "Node.js Application",
-      "version": "20",
+      "version": "24",
       "description": "Custom Node.js application. Supports Node 18-21. Perfect for Express, Next.js, or any Node.js project.",
       "icon": "https://serverkit.ai/imgs/template-icons/node-app.svg",
       "categories": [
@@ -981,7 +980,7 @@
     {
       "id": "nodered",
       "name": "Node-RED",
-      "version": "3.1",
+      "version": "5.0",
       "description": "Flow-based programming tool for wiring together hardware devices and APIs",
       "icon": "https://serverkit.ai/imgs/template-icons/nodered.svg",
       "categories": [
@@ -1063,7 +1062,7 @@
     {
       "id": "pgadmin",
       "name": "pgAdmin 4",
-      "version": "8.2",
+      "version": "9.19",
       "description": "Web-based PostgreSQL administration and development platform",
       "icon": "https://serverkit.ai/imgs/template-icons/pgadmin.ico",
       "categories": [
@@ -1075,7 +1074,7 @@
     {
       "id": "photoprism",
       "name": "PhotoPrism",
-      "version": "231128",
+      "version": "261029",
       "description": "AI-powered photo management application with face recognition and auto-tagging",
       "icon": "https://serverkit.ai/imgs/template-icons/photoprism.svg",
       "categories": [
@@ -1134,7 +1133,7 @@
     {
       "id": "plausible",
       "name": "Plausible Analytics",
-      "version": "2.0",
+      "version": "3.2.1",
       "description": "Privacy-friendly, lightweight alternative to Google Analytics",
       "icon": "https://serverkit.ai/imgs/template-icons/plausible.svg",
       "categories": [
@@ -1168,19 +1167,20 @@
       ]
     },
     {
-      "id": "postgresql",
-      "name": "PostgreSQL",
+      "id": "postgresql-pgvector",
+      "name": "PostgreSQL + pgvector",
       "version": "16",
-      "description": "Standards-compliant relational database with JSONB, full-text search and a deep extension ecosystem",
-      "icon": "https://serverkit.ai/imgs/template-icons/postgresql.svg",
+      "description": "PostgreSQL on an image that ships the pgvector shared library, so vector search can be enabled without rebuilding the container",
+      "icon": "https://serverkit.ai/imgs/template-icons/postgres.svg",
       "categories": [
         "database",
-        "sql"
+        "sql",
+        "ai"
       ],
       "engine": {
         "family": "Relational",
         "protocol": "postgresql",
-        "default_port": 5433,
+        "default_port": 5434,
         "admin_user": "postgres",
         "admin_password_var": "DB_PASSWORD",
         "database_var": "DB_NAME",
@@ -1198,20 +1198,19 @@
       }
     },
     {
-      "id": "postgresql-pgvector",
-      "name": "PostgreSQL + pgvector",
+      "id": "postgresql",
+      "name": "PostgreSQL",
       "version": "16",
-      "description": "PostgreSQL on an image that ships the pgvector shared library, so vector search can be enabled without rebuilding the container",
-      "icon": "https://serverkit.ai/imgs/template-icons/postgresql.svg",
+      "description": "Standards-compliant relational database with JSONB, full-text search and a deep extension ecosystem",
+      "icon": "https://serverkit.ai/imgs/template-icons/postgres.svg",
       "categories": [
         "database",
-        "sql",
-        "ai"
+        "sql"
       ],
       "engine": {
         "family": "Relational",
         "protocol": "postgresql",
-        "default_port": 5434,
+        "default_port": 5433,
         "admin_user": "postgres",
         "admin_password_var": "DB_PASSWORD",
         "database_var": "DB_NAME",
@@ -1242,7 +1241,7 @@
     {
       "id": "prometheus",
       "name": "Prometheus",
-      "version": "2.48",
+      "version": "3.13",
       "description": "Open-source monitoring and alerting toolkit designed for reliability and scalability",
       "icon": "https://serverkit.ai/imgs/template-icons/prometheus.svg",
       "categories": [
@@ -1313,7 +1312,7 @@
     {
       "id": "rabbitmq",
       "name": "RabbitMQ",
-      "version": "4.1",
+      "version": "4.4",
       "description": "Message broker for background jobs and queues (AMQP), used by Celery, Sidekiq-style workers and most job libraries",
       "icon": "https://serverkit.ai/imgs/template-icons/rabbitmq.svg",
       "categories": [
@@ -1376,7 +1375,7 @@
     {
       "id": "registry",
       "name": "Docker Registry",
-      "version": "2.8",
+      "version": "3.1",
       "description": "Private Docker container image registry for storing and distributing container images",
       "icon": "https://serverkit.ai/imgs/template-icons/registry.png",
       "categories": [
@@ -1388,7 +1387,7 @@
     {
       "id": "rocketchat",
       "name": "Rocket.Chat",
-      "version": "6.5",
+      "version": "8.9",
       "description": "Open-source team communication platform with chat, video, and file sharing",
       "icon": "https://serverkit.ai/imgs/template-icons/rocketchat.svg",
       "categories": [
@@ -1400,7 +1399,7 @@
     {
       "id": "seafile",
       "name": "Seafile",
-      "version": "11.0",
+      "version": "14.0",
       "description": "Open-source file sync and share platform with built-in collaboration",
       "icon": "https://serverkit.ai/imgs/template-icons/seafile.png",
       "categories": [
@@ -1470,7 +1469,7 @@
     {
       "id": "strapi",
       "name": "Strapi",
-      "version": "4.15",
+      "version": "5.62",
       "description": "Open-source headless CMS with customizable API and admin panel",
       "icon": "https://serverkit.ai/imgs/template-icons/strapi.svg",
       "categories": [
@@ -1482,7 +1481,7 @@
     {
       "id": "syncthing",
       "name": "Syncthing",
-      "version": "1.27",
+      "version": "2.1",
       "description": "Continuous file synchronization for decentralized, peer-to-peer sync",
       "icon": "https://serverkit.ai/imgs/template-icons/syncthing.svg",
       "categories": [
@@ -1494,7 +1493,7 @@
     {
       "id": "traefik",
       "name": "Traefik",
-      "version": "3.0",
+      "version": "3.7",
       "description": "Modern HTTP reverse proxy and load balancer with automatic HTTPS",
       "icon": "https://serverkit.ai/imgs/template-icons/traefik.png",
       "categories": [
@@ -1569,7 +1568,7 @@
     {
       "id": "vault",
       "name": "HashiCorp Vault",
-      "version": "1.15",
+      "version": "2.2",
       "description": "Secrets management and data protection platform for securing sensitive data",
       "icon": "https://serverkit.ai/imgs/template-icons/vault.svg",
       "categories": [
@@ -1581,7 +1580,7 @@
     {
       "id": "vaultwarden",
       "name": "Vaultwarden",
-      "version": "1.30",
+      "version": "1.37",
       "description": "Lightweight Bitwarden-compatible password manager server",
       "icon": "https://serverkit.ai/imgs/template-icons/vaultwarden.svg",
       "categories": [
@@ -1628,7 +1627,7 @@
     {
       "id": "wordpress-external-db",
       "name": "WordPress (External Database)",
-      "version": "7.1.3",
+      "version": "7.1.4",
       "description": "WordPress CMS connecting to an existing external MySQL database. Use this for dev/prod setups sharing the same database with different table prefixes.",
       "icon": "https://serverkit.ai/imgs/template-icons/wordpress-external-db.png",
       "categories": [
@@ -1641,7 +1640,7 @@
     {
       "id": "wordpress",
       "name": "WordPress",
-      "version": "7.1.3",
+      "version": "7.1.4",
       "description": "World's most popular content management system for blogs and websites",
       "icon": "https://serverkit.ai/imgs/template-icons/wordpress.png",
       "categories": [
@@ -1653,7 +1652,7 @@
     {
       "id": "zigbee2mqtt",
       "name": "Zigbee2MQTT",
-      "version": "1.35",
+      "version": "2.14",
       "description": "Bridge Zigbee devices to MQTT without proprietary bridges or gateways",
       "icon": "https://serverkit.ai/imgs/template-icons/zigbee2mqtt.png",
       "categories": [
