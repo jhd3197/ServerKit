@@ -156,7 +156,7 @@ def restore_databases(app, deployment) -> Dict:
         d = ManagedDatabaseService.backup_descriptor(managed)
         result = BackupService.restore_database(snap.get('path'), d['db_type'], d['db_name'],
                                                 user=d['user'], password=d['password'],
-                                                host=d['host'])
+                                                host=d['host'], port=d.get('port'))
         if result.get('success'):
             restored.append(managed.name)
         else:
