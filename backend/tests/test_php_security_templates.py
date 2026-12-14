@@ -25,6 +25,12 @@ def test_wordpress_build_files_do_not_become_container_mounts(tmp_path, name):
     # upstream image does not ship it. Verified in the build, like pdo_mysql.
     assert 'pecl install redis' in dockerfile and 'docker-php-ext-enable redis' in dockerfile
     assert 'extension_loaded("redis")' in dockerfile
+    # Issue #291: WooCommerce warns, and SOAP payment gateways fail, without
+    # SoapClient. The headers are purged after the build, so the check runs
+    # last and proves the extension still loads without them.
+    assert 'docker-php-ext-install soap' in dockerfile and 'libxml2-dev' in dockerfile
+    soap_run = dockerfile[dockerfile.index('RUN apt-get update'):].split('\nRUN')[0]
+    assert soap_run.rstrip().endswith("php -r 'exit(extension_loaded(\"soap\") ? 0 : 1);'")
     # A collapsed line continuation would still be one valid-looking string.
     assert all(line.endswith('\\') or line.startswith((' && php', ' && docker-php-ext-install',
                                                       ' && a2enconf'))

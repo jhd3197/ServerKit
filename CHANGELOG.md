@@ -22,6 +22,12 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Added
 
+- WordPress multisite networks on subdomains: the site's nginx config also
+  answers `*.<network domain>`, so every `<slug>.<host>` reaches the network,
+  and the host's certificate is expanded to cover it. The network type and
+  domain are kept on the site, so redeploys and restores keep the wildcard.
+- New WordPress sites build the PHP SOAP extension, so WooCommerce no longer
+  warns that `SoapClient` is missing and SOAP payment gateways work.
 - Agent permission levels (Monitor / Protect / Full), enforced by the agent and
   reported to the panel. Adds a signed `POST /api/v1/agent/report` endpoint for
   report-only Monitor agents, per-server level and service-check state (server
