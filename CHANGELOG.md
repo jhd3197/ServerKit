@@ -86,6 +86,9 @@ release history; historical `agent-v*` tags are not panel releases.
   webhook and event deliveries, sandbox runs) are pruned on a schedule.
 - Updates no longer leave the downloaded release behind in `/tmp`, and no longer
   keep a second full copy of the previous version as a tree backup.
+- Deployment times are correct outside UTC. The API sent them without a
+  timezone, so the browser read UTC as local time: in Nepal (UTC+5:45) a deploy
+  from minutes ago showed as "6 hours ago".
 
 ### Changed
 
