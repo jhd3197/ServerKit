@@ -5,6 +5,7 @@ import { servicePortUrl } from '@/utils/serviceUrl';
 import api from '../../services/api';
 import { useDeployments } from '../../hooks/useDeployments';
 import { getDeployStatus, formatRelativeTime, formatDuration } from '../../utils/serviceTypes';
+import { isSuccessfulDeploy } from '../../utils/deploymentRecords';
 import { formatBytes } from '../../utils/formatBytes';
 import BandwidthSparkline from '../BandwidthSparkline';
 import { InfoList, InfoItem } from '../InfoList';
@@ -113,7 +114,7 @@ const OverviewTab = ({ app, deployConfig }) => {
     // No link when a domain fronts it — the Domain row above is the one to follow.
     const portUrl = app.domain ? null : servicePortUrl(app);
 
-    const successfulDeploys = deployments.filter(d => d.status === 'success');
+    const successfulDeploys = deployments.filter(isSuccessfulDeploy);
     const failedDeploys = deployments.filter(d => d.status === 'failed');
 
     return (

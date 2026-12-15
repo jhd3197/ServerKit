@@ -64,6 +64,11 @@ release history; historical `agent-v*` tags are not panel releases.
   images as `repo_tags`, byte counts and epoch seconds, but the tab read
   the CLI fields, so every row showed `<none>` and raw numbers. It now
   uses the Docker page's image accessors, moved to `dockerHelpers.js`.
+- A service's Recent deployments card and Events tab show the running release
+  as "Live" and count it as successful; it read "Pending" with "0 successful".
+  Builds in progress show "Building" or "Deploying", a release the next deploy
+  replaced reads "Replaced" instead of "Rolled back", and each deploy shows its
+  commit and real trigger.
 
 - Importing a Git repository that has a `docker-compose.yml` now deploys the
   compose project — every service it declares — instead of building only its

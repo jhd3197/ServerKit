@@ -6069,6 +6069,7 @@
             "inProgress": "In progress",
             "live": "Live",
             "pending": "Pending",
+            "replaced": "Replaced",
             "rolledBack": "Rolled back",
             "static": "Static",
             "stopped": "Stopped",
