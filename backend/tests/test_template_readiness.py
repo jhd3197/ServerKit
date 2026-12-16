@@ -69,6 +69,36 @@ def test_install_freezes_explicit_primary_protocol_port_and_path(catalog):
     }
 
 
+@pytest.mark.parametrize('port', [8123, 32400])
+def test_host_network_uses_the_real_listener_on_the_target(catalog, monkeypatch, port):
+    catalog.pop('endpoint')
+    catalog['variables'] = [{'name': 'HTTP_PORT', 'type': 'port', 'default': str(port)}]
+    catalog['compose']['services'] = {'web': {'image': 'test', 'network_mode': 'host'}}
+    monkeypatch.setattr(TemplateService, '_claim_port', lambda *a: pytest.fail('Allocated a mapped port'))
+    checks = []
+    monkeypatch.setattr(TemplateService, '_port_is_free', lambda p: checks.append(p) or True)
+    plan = _plan()
+    assert plan['port'] == plan['steps'][-1]['readiness']['port'] == port
+    assert plan['variables']['HTTP_PORT'] == str(port)
+    assert checks == [port]
+
+    monkeypatch.setattr(TemplateService, '_port_is_free', lambda p: False)
+    for install in (TemplateService.build_install_plan, TemplateService.install_template):
+        assert 'unavailable' in install('example', 'demo')['error']
+        assert 'fixed' in install('example', 'demo', {'HTTP_PORT': '8888'})['error']
+    monkeypatch.setattr(TemplateService, '_port_is_free', lambda p: pytest.fail('Checked panel port'))
+    remote = TemplateService.build_install_plan('example', 'demo', server_id='agent')
+    assert remote['plan']['port'] == port and not remote['plan']['auto_domain']
+
+
+def test_configurable_host_listener_keeps_its_port_variable(catalog, monkeypatch):
+    catalog['variables']['UI_PORT']['type'] = 'port'
+    catalog['compose']['services']['web'] = {
+        'image': 'test', 'network_mode': 'host', 'environment': ['LISTEN=${UI_PORT}']}
+    monkeypatch.setattr(TemplateService, '_claim_port', lambda start: 8200)
+    assert _plan()['port'] == 8200
+
+
 @pytest.mark.parametrize('protocol', ['tcp', 'https'])
 def test_incompatible_upstreams_cannot_be_published_as_http(catalog, protocol):
     catalog['endpoint']['protocol'] = protocol

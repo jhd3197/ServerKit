@@ -41,6 +41,29 @@ def web_endpoint(template):
         return False
 
 
+def fixed_host_listener(template):
+    """Return the endpoint variable when host networking cannot remap it.
+
+    Home Assistant and Plex declare a UI port for the panel, but the
+    container listens directly on the host. Leave configurable listeners
+    alone when the recipe actually passes the setting into the container.
+    """
+    services = (template.get('compose') or {}).get('services') or {}
+    if not any(s.get('network_mode') == 'host' for s in services.values()):
+        return None
+    endpoint = _endpoint(template)
+    target = endpoint.get('service')
+    if not target and len(services) == 1:
+        target = next(iter(services))
+    key = endpoint.get('port_var')
+    if not key or services.get(target, {}).get('network_mode') != 'host':
+        return None
+    token = '${' + key
+    if token in str(services[target]) or token in str(template.get('files', [])):
+        return None
+    return key
+
+
 def readiness_spec(template, variables):
     """Freeze a non-secret probe in the job so retries use the same target."""
     endpoint = _endpoint(template)

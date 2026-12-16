@@ -28,7 +28,9 @@ from app.services.deploy_lock import with_deploy_lock
 from app.services.template_catalog import TemplateCatalogMixin
 from app.services.template_magic import TemplateMagicMixin
 from app.services.template_ports import TemplatePortsMixin
-from app.services.template_readiness import readiness_spec, wait_for_readiness, web_endpoint
+from app.services.template_readiness import (
+    fixed_host_listener, readiness_spec, wait_for_readiness, web_endpoint,
+)
 
 
 class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMixin):
@@ -774,6 +776,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             template,
             app_name,
             user_variables or {},
+            remote=bool(server_id),
         )
         if not variables_result.get('success'):
             return variables_result
@@ -897,7 +900,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
 
     @classmethod
     def _prepare_install_variables(cls, template_id: str, template: Dict,
-                                    app_name: str, user_variables: Dict) -> Dict:
+                                    app_name: str, user_variables: Dict, *,
+                                    remote=False, allow_requested_ports=True) -> Dict:
         """Prepare template variables for installation."""
         if template.get('installable') is False:
             return {'success': False, 'error': template.get('unavailable_reason')
@@ -911,10 +915,25 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         if isinstance(template_vars, list):
             template_vars = {v['name']: v for v in template_vars if isinstance(v, dict) and 'name' in v}
 
+        try:
+            fixed = fixed_host_listener(template)
+        except ValueError as exc:
+            return {'success': False, 'error': str(exc)}
         for var_name, var_config in template_vars.items():
             var_type = var_config.get('type', 'string')
 
-            if var_type == 'port':
+            if var_name == fixed:
+                port = str(var_config.get('default', ''))
+                if not re.fullmatch(r'[0-9]{1,5}', port) or not 1 <= int(port) <= 65535:
+                    return {'success': False, 'error': f'{fixed} requires a valid fixed host port'}
+                requested = (user_variables or {}).get(fixed)
+                if requested not in (None, '') and str(requested) != port:
+                    return {'success': False, 'error': f'{fixed} is fixed at host port {port}'}
+                # A local availability check says nothing about an agent's host.
+                if not remote and not cls._port_is_free(int(port)):
+                    return {'success': False, 'error': f'Required host port {port} is unavailable'}
+                variables[var_name] = port
+            elif var_type == 'port':
                 # Ports are auto-assigned by default (template defaults are
                 # never trusted). An explicitly REQUESTED port is honored, but
                 # only after confirming it is actually free -- so the caller
@@ -922,7 +941,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 # Databases engine installer relies on this to make its
                 # documented `port` parameter real rather than advisory.
                 requested = (user_variables or {}).get(var_name)
-                if requested and cls._port_is_free(requested):
+                if allow_requested_ports and requested and cls._port_is_free(requested):
                     variables[var_name] = str(requested)
                 else:
                     variables[var_name] = cls.generate_value(var_config)
@@ -1048,45 +1067,13 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
 
         template = result['template']
 
-        # Prepare variables - start with automatic variables
-        if template.get('installable') is False:
-            return {'success': False, 'error': template.get('unavailable_reason')
-                    or 'This template is temporarily unavailable for new installations.'}
-
-        variables = {
-            'APP_NAME': app_name,
-        }
-        template_vars = template.get('variables', {})
-
-        # Handle both dict format (new) and list format (old)
-        if isinstance(template_vars, list):
-            # Convert list format to dict
-            template_vars = {v['name']: v for v in template_vars if 'name' in v}
-
-        for var_name, var_config in template_vars.items():
-            var_type = var_config.get('type', 'string')
-
-            # ALWAYS auto-generate ports - never use user values for ports
-            if var_type == 'port':
-                variables[var_name] = cls.generate_value(var_config)
-            elif user_variables and var_name in user_variables and user_variables[var_name]:
-                variables[var_name] = user_variables[var_name]
-            elif var_config.get('required', False) and var_name not in (user_variables or {}):
-                return {'success': False, 'error': f"Required variable not provided: {var_name}"}
-            else:
-                variables[var_name] = cls.generate_value(var_config)
-
-        # Validate provider-owned templates through their provider hook
-        # (e.g. the external-DB connection preflight for
-        # wordpress-external-db is supplied by the WordPress extension).
-        veto = cls._run_provider_validate(template_id, variables)
-        if veto:
-            return veto
-
-        # Resolve magic variables (${SERVICE_*}) and merge generated values.
-        # No-op for templates that don't use magic tokens; user values win.
-        for key, value in cls._collect_magic_for_install(template, app_name, variables).items():
-            variables.setdefault(key, value)
+        # Share fixed host-port checks with queued installs. The legacy
+        # entry point still auto-assigns ordinary mapped ports.
+        prepared = cls._prepare_install_variables(
+            template_id, template, app_name, user_variables or {}, allow_requested_ports=False)
+        if not prepared.get('success'):
+            return prepared
+        variables = prepared['variables']
 
         # Create app directory
         app_path = os.path.join(cls.INSTALLED_DIR, app_name)
