@@ -260,19 +260,33 @@ class SSLService:
 
     @classmethod
     def renew_certificate(cls, domain: str = None) -> Dict:
-        """Renew SSL certificate(s)."""
+        """Renew SSL certificate(s) that certbot considers due."""
+        from app.services.dns_cert_renewal_service import DnsCertRenewalService
         try:
-            cmd = [cls.certbot_bin(), 'renew', '--non-interactive']
+            if domain and DnsCertRenewalService.provider_for(domain):
+                return DnsCertRenewalService.renew(domain)
+
+            # DNS-validated ones first: a plain `certbot renew` has no
+            # credentials for them and would fail the whole run.
+            dns = {} if domain else (DnsCertRenewalService.sweep() or {})
+
+            # --no-random-sleep-on-renew: with no terminal certbot otherwise
+            # sleeps up to 8 minutes first, longer than this timeout.
+            cmd = [cls.certbot_bin(), 'renew', '--non-interactive',
+                   '--no-random-sleep-on-renew']
 
             if domain:
                 cmd.extend(['--cert-name', domain])
 
             result = run_privileged(cmd, timeout=300)
 
-            return {
-                'success': result.returncode == 0,
-                'message': result.stdout if result.returncode == 0 else result.stderr
-            }
+            errors = list(dns.get('failed', {}).values())
+            if result.returncode != 0:
+                errors.append((result.stderr or 'certbot failed').strip())
+            if not errors:
+                return {'success': True, 'message': result.stdout}
+            error = '\n'.join(errors)
+            return {'success': False, 'error': error, 'message': error}
         except Exception as e:
             return {'success': False, 'error': str(e)}
 

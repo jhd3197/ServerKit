@@ -55,6 +55,16 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Fixed
 
+- Wildcard certificates renew. Certbot's timer never had the DNS provider's
+  credentials, so every wildcard certificate (base domains and subdomain
+  multisite networks) would have expired after 90 days. The panel now renews
+  them twice a day with the connected Cloudflare or Route 53 account, including
+  certificates issued before this release, and notifies admins when one is
+  within 21 days of expiry and can't be renewed.
+- "Renew now" and "Renew all" work for wildcard certificates, and no longer
+  time out on certbot's random delay of up to 8 minutes.
+- The wildcard form on the SSL page sends the credentials under the names the
+  API reads; certbot always received empty ones.
 - Auto deploy can be turned on or off on a connected service (Settings → Git
   and deploy) without disconnecting the repository. Saving a connected
   service's Git settings also keeps its webhook token and deploy history; it

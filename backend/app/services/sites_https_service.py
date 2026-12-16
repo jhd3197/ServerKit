@@ -41,10 +41,16 @@ class SitesHttpsService:
             return {'success': False,
                     'error': f'{config.name} ({config.provider}) cannot issue wildcard certificates; '
                              'connect Cloudflare or Route 53 for this domain.'}
-        creds_src = DNSProviderService.decrypted_credentials(config)
-        creds = ({'api_token': creds_src['api_key']} if config.provider == 'cloudflare'
-                 else {'api_key': creds_src['api_key'], 'api_secret': creds_src['api_secret']})
-        return AdvancedSSLService.issue_wildcard_cert(domain, config.provider, creds, email=email)
+        return AdvancedSSLService.issue_wildcard_cert(
+            domain, config.provider, cls.certbot_credentials(config), email=email)
+
+    @staticmethod
+    def certbot_credentials(config):
+        """A connected provider's credentials, as AdvancedSSLService takes them."""
+        creds = DNSProviderService.decrypted_credentials(config)
+        if config.provider == 'cloudflare':
+            return {'api_token': creds['api_key']}
+        return {'api_key': creds['api_key'], 'api_secret': creds['api_secret']}
 
     @classmethod
     def setup(cls, provider_id, email=None, base=None):
