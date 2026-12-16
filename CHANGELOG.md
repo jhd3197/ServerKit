@@ -100,6 +100,8 @@ release history; historical `agent-v*` tags are not panel releases.
 - Deployment times are correct outside UTC. The API sent them without a
   timezone, so the browser read UTC as local time: in Nepal (UTC+5:45) a deploy
   from minutes ago showed as "6 hours ago".
+- Git deploys of non-Docker services show when they ran in Recent deployments and
+  Deployment history; their entries had no date.
 
 ### Changed
 
