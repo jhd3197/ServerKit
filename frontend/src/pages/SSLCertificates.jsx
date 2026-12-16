@@ -194,8 +194,8 @@ const SSLCertificates = () => {
             if (wildcard) {
                 // Wildcard certs need DNS-01 validation via a DNS provider.
                 const credentials = dnsProvider === 'cloudflare'
-                    ? { dns_cloudflare_api_token: dnsToken }
-                    : { aws_access_key_id: awsAccessKey, aws_secret_access_key: awsSecretKey };
+                    ? { api_token: dnsToken }
+                    : { api_key: awsAccessKey, api_secret: awsSecretKey };
                 result = await api.issueWildcardCert(domainList[0], dnsProvider, credentials);
             } else {
                 const data = { domains: domainList, email, use_nginx: useNginx };
@@ -204,6 +204,7 @@ const SSLCertificates = () => {
             }
             if (result.success) {
                 toast.success(wildcard ? t('app.sSLCertificates.wildcardCertificateIssued', 'Wildcard certificate issued') : t('app.sSLCertificates.certificateObtainedSuccessfully', 'Certificate obtained'));
+                if (result.warning) toast.warning(result.warning);
                 closeObtain();
                 setDomains('');
                 setEmail('');

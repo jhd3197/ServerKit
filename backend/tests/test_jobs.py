@@ -198,7 +198,9 @@ class TestBuiltins:
         assert 'builtin.crash_loop' in kinds
         # Warm standby slots are stopped once their time is up (plan 87 §B).
         assert 'builtin.slot_standby' in kinds
-        assert len([k for k in kinds if k.startswith('builtin.')]) == 20
+        # Wildcard certificates: certbot's timer has no DNS credentials.
+        assert 'builtin.dns_cert_renewal' in kinds
+        assert len([k for k in kinds if k.startswith('builtin.')]) == 21
 
         builtin_handlers.seed_builtin_schedules()
         # 21 builtin.* schedules (incl. the request-metrics, crash-loop and slot-standby ticks, restore-point/job/telemetry retention,
@@ -206,10 +208,10 @@ class TestBuiltins:
         # fleet threshold check) + login-link/SSO reapers + drift/FIM/bandwidth
         # sweeps + the host doctor sweep AND the fleet doctor sweep (plan 26)
         # + the setup-health nag (plan 22).
-        assert ScheduledJob.query.count() == 28
+        assert ScheduledJob.query.count() == 29
         # Seeding twice doesn't duplicate.
         builtin_handlers.seed_builtin_schedules()
-        assert ScheduledJob.query.count() == 28
+        assert ScheduledJob.query.count() == 29
 
 
 class TestApi:
