@@ -91,7 +91,10 @@ class Deployment(JsonColumnMixin, db.Model):
         return None
 
     def to_dict(self, include_logs=False):
-        """Convert to dictionary for API response."""
+        """Convert to dictionary for API response.
+
+        Times are stored as naive UTC; the `Z` stops browsers reading them as local.
+        """
         result = {
             'id': self.id,
             'app_id': self.app_id,
@@ -107,11 +110,11 @@ class Deployment(JsonColumnMixin, db.Model):
             'deploy_trigger': self.deploy_trigger,
             'error_message': self.error_message,
             'metadata': self.get_metadata(),
-            'created_at': self.created_at.isoformat() if self.created_at else None,
-            'build_started_at': self.build_started_at.isoformat() if self.build_started_at else None,
-            'build_completed_at': self.build_completed_at.isoformat() if self.build_completed_at else None,
-            'deploy_started_at': self.deploy_started_at.isoformat() if self.deploy_started_at else None,
-            'deploy_completed_at': self.deploy_completed_at.isoformat() if self.deploy_completed_at else None,
+            'created_at': self.created_at.isoformat() + 'Z' if self.created_at else None,
+            'build_started_at': self.build_started_at.isoformat() + 'Z' if self.build_started_at else None,
+            'build_completed_at': self.build_completed_at.isoformat() + 'Z' if self.build_completed_at else None,
+            'deploy_started_at': self.deploy_started_at.isoformat() + 'Z' if self.deploy_started_at else None,
+            'deploy_completed_at': self.deploy_completed_at.isoformat() + 'Z' if self.deploy_completed_at else None,
             'duration': self.duration,
             'build_duration': self.build_duration
         }
