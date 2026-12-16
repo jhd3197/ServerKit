@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback } from 'react';
 import api from '../services/api';
+import { fromBuildDeployments } from '../utils/deploymentRecords';
 
 export function useDeployments(appId) {
     const [deployments, setDeployments] = useState([]);
@@ -19,19 +20,7 @@ export function useDeployments(appId) {
             ]);
 
             const buildDeploys = buildRes.status === 'fulfilled'
-                ? (buildRes.value.deployments || []).map(d => ({
-                    id: d.id || d.version,
-                    type: 'build',
-                    status: d.status || 'success',
-                    version: d.version,
-                    commitSha: d.commit_sha || d.git_commit,
-                    commitMessage: d.commit_message || d.description,
-                    branch: d.branch,
-                    trigger: d.trigger || 'manual',
-                    duration: d.duration,
-                    timestamp: d.created_at || d.timestamp,
-                    logs: d.logs,
-                }))
+                ? fromBuildDeployments(buildRes.value.deployments)
                 : [];
 
             const gitDeploys = deployRes.status === 'fulfilled'
