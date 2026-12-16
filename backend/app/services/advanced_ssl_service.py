@@ -62,7 +62,11 @@ class AdvancedSSLService:
             return {'success': False, 'error': f'Invalid domain: {domain}'}
 
         wildcard = f'*.{domain}'
-        cmd = [_certbot_bin(), 'certonly', '--non-interactive', '--agree-tos',
+        # --expand: a domain that already has a certificate of its own (a
+        # site turned into a subdomain WordPress network) gets the wildcard
+        # added to that lineage, keeping the paths its vhost serves.
+        # Non-interactive certbot refuses that without the flag.
+        cmd = [_certbot_bin(), 'certonly', '--non-interactive', '--agree-tos', '--expand',
                '--dns-' + dns_provider, '-d', domain, '-d', wildcard]
         cmd.extend(['--email', email] if email else ['--register-unsafely-without-email'])
 

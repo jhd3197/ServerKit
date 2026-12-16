@@ -1,4 +1,4 @@
-import { formatDuration as formatDurationIntl } from '@/utils/intl';
+import { formatDuration as formatDurationIntl } from './intl.js';
 
 // Categorical palette: literal hex on purpose (consumed as inline styles in
 // JS). Values follow the redesign palette in styles/_theme-variables.scss —
@@ -71,9 +71,13 @@ const STATUS_CONFIG = {
 
 const DEPLOY_STATUS = {
     success: { labelKey: 'app.serviceTypes.live', label: 'Live', color: '#3ddc97' },
+    live: { labelKey: 'app.serviceTypes.live', label: 'Live', color: '#3ddc97' },
+    building: { labelKey: 'app.serviceTypes.building', label: 'Building', color: '#49c7f0' },
+    deploying: { labelKey: 'app.serviceTypes.deploying', label: 'Deploying', color: '#f5b945' },
     failed: { labelKey: 'common.state.failed', label: 'Failed', color: '#fb6f6f' },
     in_progress: { labelKey: 'app.serviceTypes.inProgress', label: 'In progress', color: '#f5b945' },
     rolled_back: { labelKey: 'app.serviceTypes.rolledBack', label: 'Rolled back', color: '#646b7a' },
+    superseded: { labelKey: 'app.serviceTypes.replaced', label: 'Replaced', color: '#646b7a' },
     pending: { labelKey: 'app.serviceTypes.pending', label: 'Pending', color: '#49c7f0' },
 };
 
@@ -113,7 +117,7 @@ export function isDockerApp(appType) {
 
 // Re-export the canonical verbose relative-time helper so existing imports
 // from this module keep working.
-export { formatRelativeTime } from '@/utils/time';
+export { formatRelativeTime } from './time.js';
 
 // A deploy with no recorded duration (or 0) shows '-'.
 export function formatDuration(seconds) {

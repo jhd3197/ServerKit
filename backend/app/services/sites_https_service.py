@@ -30,6 +30,22 @@ class SitesHttpsService:
             'bases': [r.to_dict() for r in SiteBaseDomainService.list_rows()],
         }
 
+    # The DNS providers certbot can answer a DNS-01 challenge through.
+    WILDCARD_PROVIDERS = ('cloudflare', 'route53')
+
+    @classmethod
+    def issue_wildcard(cls, domain, config, email=None):
+        """Issue ``<domain>`` + ``*.<domain>`` over DNS-01 with a connected
+        provider's credentials (``config`` is a DNSProviderConfig)."""
+        if config.provider not in cls.WILDCARD_PROVIDERS:
+            return {'success': False,
+                    'error': f'{config.name} ({config.provider}) cannot issue wildcard certificates; '
+                             'connect Cloudflare or Route 53 for this domain.'}
+        creds_src = DNSProviderService.decrypted_credentials(config)
+        creds = ({'api_token': creds_src['api_key']} if config.provider == 'cloudflare'
+                 else {'api_key': creds_src['api_key'], 'api_secret': creds_src['api_secret']})
+        return AdvancedSSLService.issue_wildcard_cert(domain, config.provider, creds, email=email)
+
     @classmethod
     def setup(cls, provider_id, email=None, base=None):
         """Create ``*.<base>`` + ``<base>`` A records and issue the wildcard cert
@@ -65,10 +81,7 @@ class SitesHttpsService:
         else:
             warnings.append(f'No server public IP set — add the *.{base} and {base} A records manually (or set the IP in Settings).')
 
-        creds_src = DNSProviderService.decrypted_credentials(config)
-        creds = ({'api_token': creds_src['api_key']} if config.provider == 'cloudflare'
-                 else {'api_key': creds_src['api_key'], 'api_secret': creds_src['api_secret']})
-        cert = AdvancedSSLService.issue_wildcard_cert(base, config.provider, creds, email=email)
+        cert = cls.issue_wildcard(base, config, email=email)
         if not cert.get('success'):
             return {'success': False, 'error': f"Wildcard certificate failed: {cert.get('error')}",
                     'dns': dns, 'ssl': cert, 'warning': '; '.join(warnings) if warnings else None}

@@ -167,6 +167,7 @@ class ManagedDatabaseService:
             'user': managed.admin_username,
             'password': managed.admin_secret or None,
             'host': managed.host,
+            'port': managed.port,
         }
 
     @classmethod
