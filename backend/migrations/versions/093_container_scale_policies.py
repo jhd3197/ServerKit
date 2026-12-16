@@ -27,7 +27,7 @@ def upgrade():
         sa.Column('id', sa.Integer(), nullable=False),
         sa.Column('application_id', sa.Integer(), nullable=False),
         sa.Column('enabled', sa.Boolean(), nullable=False,
-                  server_default=sa.text('0')),
+                  server_default=sa.false()),
         sa.Column('service_name', sa.String(length=100), nullable=True),
         sa.Column('min_replicas', sa.Integer(), nullable=False,
                   server_default='1'),

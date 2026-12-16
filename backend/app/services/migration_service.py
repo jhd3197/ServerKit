@@ -33,7 +33,9 @@ class MigrationService:
         migrations_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), 'migrations')
         cfg = AlembicConfig()
         cfg.set_main_option('script_location', migrations_dir)
-        cfg.set_main_option('sqlalchemy.url', app.config['SQLALCHEMY_DATABASE_URI'])
+        # Alembic uses ConfigParser interpolation. Keep percent-encoded
+        # credentials intact until the engine parses the URL.
+        cfg.set_main_option('sqlalchemy.url', app.config['SQLALCHEMY_DATABASE_URI'].replace('%', '%%'))
         return cfg
 
     # Map SQLAlchemy type names to SQLite-compatible type strings
@@ -89,20 +91,27 @@ class MigrationService:
                 if col.name in existing_cols:
                     continue
 
-                sqlite_type = cls._sqlite_type(col.type)
-                sql = f'ALTER TABLE {table_name} ADD COLUMN {col.name} {sqlite_type}'
+                dialect = db.engine.dialect
+                if dialect.name == 'postgresql':
+                    # The later migration skips columns created here. Use the
+                    # real type, including VARCHAR lengths, timestamps and JSON.
+                    column_type = col.type.compile(dialect=dialect)
+                    default = dialect.ddl_compiler(dialect, None).get_column_default_string(col)
+                else:
+                    column_type = cls._sqlite_type(col.type)
+                    default = cls._sqlite_default(col)
+                sql = f'ALTER TABLE {table_name} ADD COLUMN {col.name} {column_type}'
                 # Honour a declared server_default so existing rows are
                 # backfilled instead of left NULL — this runs BEFORE alembic,
                 # so a migration that only adds the column when missing would
                 # otherwise skip its own default (users.auth_version → no login).
-                default = cls._sqlite_default(col)
                 if default is not None:
                     sql += f' DEFAULT {default}'
 
                 try:
                     with db.engine.begin() as conn:
-                        conn.execute(text(sql))
-                    logger.info(f'Auto-added missing column: {table_name}.{col.name} ({sqlite_type})')
+                        conn.exec_driver_sql(sql)
+                    logger.info(f'Auto-added missing column: {table_name}.{col.name} ({column_type})')
                     added += 1
                 except Exception as e:
                     logger.warning(f'Failed to add {table_name}.{col.name}: {e}')
@@ -124,6 +133,9 @@ class MigrationService:
         """
         from app import db
 
+        cls._current_revision = cls._head_revision = None
+        cls._pending_migrations = []
+        cls._orphaned_revision = False
         try:
             # Fix any missing columns before ORM queries can fail
             cls._fix_missing_columns(db)
@@ -204,6 +216,7 @@ class MigrationService:
                     with app.app_context():
                         command.upgrade(cfg, 'head')
                     cls._current_revision = head
+                    cls._pending_migrations = []
                 cls._needs_migration = False
             else:
                 cls._needs_migration = False
@@ -211,8 +224,9 @@ class MigrationService:
 
         except Exception as e:
             logger.error(f'Migration check failed: {e}')
-            # Don't block startup on migration check failure — fall back to no-migration state
-            cls._needs_migration = False
+            # Keep the panel available for repair. A failed initial upgrade
+            # can leave the ledger empty even though the ORM tables exist.
+            cls._needs_migration = True
 
     @classmethod
     def get_status(cls):
@@ -230,7 +244,7 @@ class MigrationService:
             and cls._current_revision != cls._head_revision
         )
         return {
-            'needs_migration': needs or cls._orphaned_revision,
+            'needs_migration': needs or cls._orphaned_revision or cls._needs_migration,
             'current_revision': cls._current_revision,
             'head_revision': cls._head_revision,
             'pending_count': len(cls._pending_migrations),
@@ -349,6 +363,7 @@ class MigrationService:
                 cls._current_revision = current_heads[0] if current_heads else None
 
             cls._needs_migration = False
+            cls._orphaned_revision = False
             cls._pending_migrations = []
 
             # Record in SystemSettings

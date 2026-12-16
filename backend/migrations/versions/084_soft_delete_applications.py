@@ -86,15 +86,11 @@ def upgrade():
 
     _mk_index('applications', 'ix_applications_deleted_at', ['deleted_at'])
 
-    # The unique may have been materialised as an index instead of a table
-    # constraint depending on how old the install is; drop whichever exists.
-    for drop in (
-        lambda: op.drop_index('ix_applications_private_slug', table_name='applications'),
-    ):
-        try:
-            drop()
-        except Exception:  # noqa: BLE001 - constraint shape varies by install age
-            pass
+    # PostgreSQL cannot recover from a DROP of a missing index here.
+    for index in sa.inspect(op.get_bind()).get_indexes('applications'):
+        if (index['name'] == 'ix_applications_private_slug' and index['unique']
+                and not index.get('duplicates_constraint')):
+            op.drop_index(index['name'], table_name='applications')
 
     # Plain lookup index (the /p/<slug> route reads it) + the live-only unique.
     _mk_index('applications', 'ix_applications_private_slug', ['private_slug'])

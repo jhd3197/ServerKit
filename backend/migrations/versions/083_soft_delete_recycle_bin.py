@@ -78,16 +78,16 @@ def upgrade():
         _mk_index('domains', 'ix_domains_deleted_at', ['deleted_at'])
 
         # Replace the plain UNIQUE on name with a live-rows-only unique index.
-        # The old constraint may be an index or a table constraint depending on
-        # how the table was first created, so try both and ignore misses.
-        for drop in (
-            lambda: op.drop_index('ix_domains_name', table_name='domains'),
-            lambda: op.drop_constraint('uq_domains_name', 'domains', type_='unique'),
-        ):
-            try:
-                drop()
-            except Exception:  # noqa: BLE001 - constraint shape varies by install age
-                pass
+        # A failed DROP aborts the entire PostgreSQL transaction, even if
+        # Python catches the exception. Inspect both historical shapes first.
+        if 'uq_domains_name' in _unique_constraints('domains'):
+            with op.batch_alter_table('domains') as batch:
+                batch.drop_constraint('uq_domains_name', type_='unique')
+        for index in sa.inspect(op.get_bind()).get_indexes('domains'):
+            if (index['name'] == 'ix_domains_name' and index['unique']
+                    and not index.get('duplicates_constraint')):
+                op.drop_index(index['name'], table_name='domains')
+
         _mk_index('domains', 'ix_domains_name', ['name'])
         _mk_index('domains', 'uq_domains_name_live', ['name'], unique=True, live_only=True)
 

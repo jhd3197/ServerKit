@@ -121,16 +121,18 @@ def test_fixed_routes_reject_non_admins(client, db_session, path, method, role):
 
 
 @pytest.mark.parametrize('path,method', _FIXED_ROUTES)
-def test_fixed_routes_admit_admin(client, db_session, path, method):
+def test_fixed_routes_admit_admin(client, db_session, path, method, monkeypatch):
     """Sanity: an admin is NOT stopped by the authorization gate.
 
     The body may still 400/404/500 on the dummy payload — we only assert the
     gate itself did not reject the admin (never 401/403).
     """
-    if path == '/api/v1/uptime/tracking/start':
-        # Side-effecting for an admin (spawns the tracking daemon thread);
-        # the viewer/developer 403 above is the security assertion here.
-        return
+    if path.startswith('/api/v1/uptime/tracking/'):
+        # Exercise both gates without starting a daemon or overwriting the
+        # operator's persisted uptime settings on the machine running pytest.
+        from app.services.uptime_service import UptimeService
+        monkeypatch.setattr(UptimeService, 'start_tracking', lambda: {'success': True})
+        monkeypatch.setattr(UptimeService, 'stop_tracking', lambda: {'success': True})
     headers = headers_for(make_user(db_session, role='admin'))
     resp = client.open(path, method=method, headers=headers, json={})
     assert resp.status_code not in (401, 403), (

@@ -10,7 +10,9 @@ Flask-SQLAlchemy==3.1.1
 # attributes and SQLAlchemy's TypingOnly guard rejected them. Debian 13 ships
 # only 3.13, so this pin is what lets the panel install there at all.
 # Verified: 3542 passed / 0 failed on 3.11 with 2.0.52, identical to 2.0.23.
-SQLAlchemy==2.1.8
+SQLAlchemy==2.1.10
+# SQLAlchemy 2.1 uses Psycopg 3 for postgresql:// URLs.
+psycopg[binary]==3.3.10
 Flask-Migrate==4.1.0
 
 # Authentication
@@ -80,8 +82,9 @@ python3-saml==1.16.0
 tzlocal>=5.4.5
 
 # OpenAPI documentation
-apispec==6.10.0
-marshmallow==4.3.1
+packaging==26.3
+apispec==6.10.1
+marshmallow==4.4.0
 
 # AI assistant (core primitive — powered by Prompture)
 # Multi-provider LLM orchestration: Conversation, ToolRegistry, ask_live streaming,
