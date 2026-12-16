@@ -7,17 +7,16 @@ of passing tests, and compressed asset bytes are not a page-load benchmark.
 
 ## Recorded snapshot
 
-- [Source inventory](measurements/repository.json): measured on September 5,
-  2026 with Python 3.11.7 on Windows. The clean collection count was also checked
-  on Linux. The base source revision, whether measured source has uncommitted
-  changes, and a hash of that measured source are recorded. The hash describes
-  the working files, so a pre-commit snapshot is not attributed to an unchanged
-  historical revision.
-- [Production build inventory](measurements/frontend-build.json): Node version,
-  per-asset byte/gzip sizes and a content hash are recorded. Built from an
-  isolated copy of tracked/new frontend source after the request/form cleanup,
-  excluding ignored files and reusing the installed dependencies, with
-  `npm run build`. Its code hash matched the ordinary working-checkout build.
+- The [source inventory](measurements/repository.json) was measured on December
+  16, 2026 with Python 3.11.7 on Windows. It records the base revision and
+  a hash of tracked working files, including uncommitted edits. Newly created
+  files are outside the route and template counts until Git tracks them.
+- The [production build inventory](measurements/frontend-build.json) was
+  measured on December 16, 2026 on Windows using Node 22.17.0. The local
+  checkout includes the traffic policy editor. After `npm run build`, the
+  43 code assets linked by the HTML totaled 737,563 bytes gzipped. Across
+  all 165 built code assets the total was 3,814,626 bytes gzipped. The JSON
+  records the content hash and the contribution of each file.
 - Runtime memory and container image bytes are **unmeasured in this snapshot**.
   The previous ~180 MB RAM and 501 MB image figures had no reproducible
   environment or image digest, so they were removed instead of repeated.
@@ -39,6 +38,26 @@ The old “1.75 MB web UI” number had no precise asset scope. The new HTML-lin
 and all-code totals must not be interpreted as a measured speedup over that
 old figure. Non-English locale chunks are already loaded on demand; their
 build-size warnings alone do not show that every visitor downloads them.
+
+## Interpreting site traffic
+
+The Traffic card uses nginx access logs. Each one-minute tick reads up to
+16 MiB per site, oldest requests first. A rotated log shares that budget
+with the current file. Unread bytes can catch up on later ticks. If a rotation
+disappears or a file is truncated, the panel reports a coverage gap. Known
+lost bytes are a lower bound because the file can grow between observations.
+The sampler counts malformed records separately.
+
+Only observed idle periods appear as zero traffic. Gaps break the trend line.
+During partial coverage, totals describe the requests collected so far.
+Without recent samples, check that the managed site writes an access log and
+that the request metrics job is running.
+
+Latency percentiles use histogram bucket boundaries. Total latency includes
+time spent serving the client. Upstream latency sums timed attempts for each
+request, including retries. A cache hit with no upstream timing contributes
+only to total latency. CPU hints need a complete history and at least 100 timed
+requests in the same minute as the container CPU sample.
 
 ## Refresh the source and build measurements
 

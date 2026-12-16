@@ -6,9 +6,14 @@ This document outlines the development roadmap for ServerKit. Features are organ
 
 ---
 
-## Current Version: v1.7.x (In Development)
+## Current development line · v1.11.x
 
-### Recently Completed (v1.7.x)
+The [VERSION file](VERSION) identifies the version in this checkout. See the
+[release history](https://github.com/jhd3197/ServerKit/releases) for published
+builds and the [December audit](docs/audits/2026-12-16-serverkit-and-templates.md)
+for the catalog recovery, traffic measurement and protection work.
+
+### Completed work
 
 - **See Where an App Is Slow** - Every site nginx serves now logs how long each request took, what the upstream took and whether the cache answered, and the panel rolls that up per app: requests, 4xx/5xx, p50/p95/p99 latency and cache hit ratio on the app's Overview, kept for two days by the minute and a month by the hour. A rule-based check reads those numbers together with the app's and its database's CPU and names the likely bottleneck (a busy app over an idle database, one query dominating a busy database, errors during deploys, a cache that misses), with the fix and that fix's failure mode, and never adds anything on its own. Apps whose containers keep crashing and restarting are flagged with an incident instead of looking "running" between crashes, and each database container gets an Insights tab with its top queries, connections in use and buffer-cache hit ratio.
 - **Faster Sites Without New Moving Parts** - Responses are compressed (gzip, and brotli where the nginx build has it) for every site; the snippet only adds what your nginx.conf doesn't already set, because a repeated directive stops nginx from loading. The page cache became a real one: each site sets its own lifetime, visitors get the last good page while the app errors or refreshes, a stampede of misses reaches the app as one request, and clearing it clears that site only. Proxied sites can long-cache fingerprinted assets such as `app.3f9a2c1d.js`, and the Cloudflare extension adds Cache Rules presets and an opt-in purge of an app's hostnames after every deploy.
@@ -683,7 +688,7 @@ happen live, and debug failures entirely from the UI.
 | v2.0.0 | Status pages, server provisioning, performance | Completed |
 | v3.0.0 | Mobile app, Marketplace | Completed |
 
-Current released line: **v1.7.x** — see **Active Development** above for what's in flight.
+These milestones group features by their original targets. See [Active Development](#active-development-h2-2026) for ongoing work and [VERSION](VERSION) for the checkout version.
 
 ---
 
