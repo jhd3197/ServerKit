@@ -39,8 +39,10 @@ const MicroCachePanel = ({ app, onChanged }) => {
         if (!enabled) return undefined;
         let cancelled = false;
         api.getAppRequestMetrics(app.id, '24h')
-            .then((data) => { if (!cancelled) setHitRatio(data?.summary?.cache_hit_ratio ?? null); })
-            .catch(() => {});
+            .then((data) => {
+                if (!cancelled) setHitRatio(data?.coverage?.state === 'complete' ? data.summary?.cache_hit_ratio ?? null : null);
+            })
+            .catch(() => { if (!cancelled) setHitRatio(null); });
         return () => { cancelled = true; };
     }, [app.id, enabled]);
 

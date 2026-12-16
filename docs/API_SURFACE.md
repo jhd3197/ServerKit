@@ -183,6 +183,7 @@ Regenerate (backend/):
 - `GET /apps/{app_id}/previews`
 - `GET /apps/{app_id}/previews/settings`
 - `GET /apps/{app_id}/private-url`
+- `GET /apps/{app_id}/purge-impact`
 - `GET /apps/{app_id}/related`
 - `GET /apps/{app_id}/resources`
 - `GET /apps/{app_id}/sleep-policy`
@@ -192,6 +193,7 @@ Regenerate (backend/):
 - `GET /apps/{app_id}/snapshots/{snap_id}`
 - `GET /apps/{app_id}/snapshots/{snap_id}/diff`
 - `GET /apps/{app_id}/status`
+- `GET /apps/{app_id}/traffic-protection`
 - `GET /apps/{app_id}/versions`
 - `GET /apps/{app_id}/volumes`
 - `GET /apps/{app_id}/wordpress`
@@ -609,10 +611,12 @@ Regenerate (backend/):
 - `GET /services/{app_id}/grants`
 - `GET /services/{app_id}/linked`
 - `GET /services/{app_id}/logs`
+- `GET /services/{app_id}/purge-impact`
 - `GET /services/{app_id}/related`
 - `GET /services/{app_id}/resources`
 - `GET /services/{app_id}/sleep-policy`
 - `GET /services/{app_id}/status`
+- `GET /services/{app_id}/traffic-protection`
 - `GET /services/{app_id}/versions`
 - `GET /services/{app_id}/volumes`
 - `GET /services/{app_id}/wordpress`
@@ -697,6 +701,7 @@ Regenerate (backend/):
 - `GET /templates/categories`
 - `GET /templates/repos`
 - `GET /templates/repos/index`
+- `GET /templates/sync/status`
 - `GET /templates/{template_id}`
 - `GET /templates/{template_id}/capacity`
 - `GET /templates/{template_id}/manifest`
@@ -802,6 +807,7 @@ Regenerate (backend/):
 - `POST /apps/{app_id}/snapshots/{snap_id}/restore`
 - `POST /apps/{app_id}/start`
 - `POST /apps/{app_id}/stop`
+- `POST /apps/{app_id}/traffic-protection/preview`
 - `POST /apps/{app_id}/volumes`
 - `POST /apps/{app_id}/volumes/convert`
 - `POST /apps/{app_id}/wake`
@@ -1203,6 +1209,7 @@ Regenerate (backend/):
 - `POST /services/{app_id}/sleep`
 - `POST /services/{app_id}/start`
 - `POST /services/{app_id}/stop`
+- `POST /services/{app_id}/traffic-protection/preview`
 - `POST /services/{app_id}/volumes`
 - `POST /services/{app_id}/volumes/convert`
 - `POST /services/{app_id}/wake`
@@ -1295,6 +1302,7 @@ Regenerate (backend/):
 - `PUT /apps/{app_id}/resources`
 - `PUT /apps/{app_id}/sleep-policy`
 - `PUT /apps/{app_id}/slots`
+- `PUT /apps/{app_id}/traffic-protection`
 - `PUT /apps/{app_id}/workspace`
 - `PUT /auth/me`
 - `PUT /backups/config`
@@ -1339,6 +1347,7 @@ Regenerate (backend/):
 - `PUT /services/{app_id}/micro-cache`
 - `PUT /services/{app_id}/resources`
 - `PUT /services/{app_id}/sleep-policy`
+- `PUT /services/{app_id}/traffic-protection`
 - `PUT /services/{app_id}/workspace`
 - `PUT /shared/variable-groups/{group_id}`
 - `PUT /shared/variable-groups/{group_id}/variables/{variable_id}`

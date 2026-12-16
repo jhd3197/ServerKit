@@ -497,6 +497,10 @@ class SiteDomainService:
                     micro_cache=bool(getattr(app, 'micro_cache_enabled', False)),
                     micro_cache_ttl=getattr(app, 'micro_cache_ttl', None),
                     immutable_assets=bool(getattr(app, 'immutable_assets', False)))
+        from app.services import deploy_settings
+        policy = deploy_settings.get(app, 'traffic_protection')
+        if policy and not getattr(app, 'server_id', None):
+            base['traffic_protection'] = policy
         # Reverse-proxy to a local container/app port.
         if t in ('docker', 'wordpress'):
             if not app.port:

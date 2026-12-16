@@ -34,6 +34,8 @@ DEFAULTS = {
     'compose_web': None,
     'compose_web_port': None,
     'compose_data_split': False,
+    # Only the previewed and verified vhost apply path writes this policy.
+    'traffic_protection': None,
 }
 
 # key -> (type, min, max). Anything outside is rejected, not clamped: a typo'd

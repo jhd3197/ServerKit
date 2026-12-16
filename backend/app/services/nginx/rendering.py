@@ -3,7 +3,7 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
-from . import templates
+from . import templates, traffic
 from .validation import _validate_domain, _validate_path
 
 
@@ -40,6 +40,7 @@ def render_site_config(name: str, app_type: str, domains: List[str],
                        immutable_assets: bool = False,
                        wordpress_protection: bool = False, *,
                        cert_groups: Optional[List[tuple]] = None,
+                       traffic_protection: Optional[dict] = None,
                        settings: RenderSettings = DEFAULT_SETTINGS) -> Dict:
     """Render the vhost config for a site to a string — no side effects.
 
@@ -65,7 +66,7 @@ def render_site_config(name: str, app_type: str, domains: List[str],
             if not rendered.get('success'):
                 return rendered
             parts.append(rendered['config'])
-        return {'success': True, 'config': '\n'.join(parts)}
+        return traffic.protect('\n'.join(parts), name, app_type, traffic_protection or {})
 
     if not domains:
         return {'success': False, 'error': 'At least one domain is required'}
@@ -144,7 +145,7 @@ def render_site_config(name: str, app_type: str, domains: List[str],
     if ssl_cert and ssl_key:
         config = _with_ssl(config, domains_str, ssl_cert, ssl_key, settings=settings)
 
-    return {'success': True, 'config': config}
+    return traffic.protect(config, name, app_type, traffic_protection or {})
 
 
 def _with_wordpress_protection(config: str, port: int, *,

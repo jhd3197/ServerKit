@@ -7,6 +7,8 @@ import { ConfirmProvider } from '../../src/contexts/ConfirmContext';
 import { AIProvider } from '../../src/contexts/AIContext';
 import { WorkspaceProvider } from '../../src/contexts/WorkspaceContext';
 import { useServerkitAI } from '../../src/contexts/useServerkitAI';
+import TrafficProtectionPanel from '../../src/components/apps/TrafficProtectionPanel';
+import { Toaster } from '../../src/components/ui/sonner';
 import AISettingsTab from '../../src/components/settings/AISettingsTab';
 import ProfileTab from '../../src/components/settings/ProfileTab';
 import NotificationsTab from '../../src/components/settings/NotificationsTab';
@@ -23,6 +25,7 @@ export function Fixture() {
     return <>
         <div hidden data-testid="ai-state" data-enabled={ai.enabled} data-ready={ai.providerConfigured} />
         <main className="settings-content">
+            {pane === 'traffic' && <><TrafficProtectionPanel app={{ id: 71 }} /><Toaster /></>}
             {pane === 'ai' && <AISettingsTab />}
             {pane === 'profile' && <ProfileTab />}
             {pane === 'notifications' && <NotificationsTab />}

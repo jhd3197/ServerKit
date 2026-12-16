@@ -61,14 +61,22 @@ class AppRequestMetric(JsonColumnMixin, db.Model):
                            lazy='select'),
     )
 
+    def get_distributions(self):
+        """Older rows contain only the request histogram as a bare array."""
+        data = self._json_read('latency_hist_json', expect=(dict, list))
+        return {'hist': data} if isinstance(data, list) else data
+
+    def set_distributions(self, data):
+        self._json_write('latency_hist_json', data)
+
     def get_hist(self):
         try:
-            return [int(n) for n in self._json_read('latency_hist_json', [], expect=list)]
+            return [int(n) for n in self.get_distributions().get('hist', [])]
         except (TypeError, ValueError):
             return []
 
     def set_hist(self, hist):
-        self._json_write('latency_hist_json', [int(n) for n in hist])
+        self.set_distributions({**self.get_distributions(), 'hist': [int(n) for n in hist]})
 
     def __repr__(self):
         return f'<AppRequestMetric app={self.app_id} {self.level} {self.bucket}>'

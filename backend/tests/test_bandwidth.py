@@ -173,13 +173,32 @@ def test_aggregate_rerun_overwrites_not_duplicates(app, tmp_path, day):
     assert rows[0].requests == 2
 
 
+def test_timed_hosts_must_belong_to_the_site(app, tmp_path, day):
+    from app.models.site_bandwidth import SiteBandwidthDaily
+    site = _make_app('shop', domains=('store.test', 'www.store.test'))
+    _make_app('other', domains=('another.test',))
+    timed = _combined(day, 512) + ' rt=0.200 urt="0.002" cs=MISS h='
+    (tmp_path / 'shop.access.log').write_text('\n'.join([
+        timed + 'STORE.test.',
+        timed + 'www.store.test lr=PASSED lc=PASSED tg=public',
+        timed + 'another.test',
+        timed + 'invented.test',
+        _vhost(day, 'another.test', 1024),
+    ]) + '\n')
+    result = BandwidthService.aggregate(day=day, log_dir=str(tmp_path))
+    assert result['skipped_lines'] == 3
+    assert {(row.app_id, row.domain, row.bytes_sent) for row in SiteBandwidthDaily.query.all()} == {
+        (site.id, 'store.test', 512), (site.id, 'www.store.test', 512),
+    }
+
+
 def test_aggregate_default_log_vhost_split_attributes_via_domain_rows(
         app, tmp_path, day):
     from app.models.site_bandwidth import SiteBandwidthDaily
     site = _make_app('alpha', domains=('alpha.test',))
     (tmp_path / 'access.log').write_text('\n'.join([
         _vhost(day, 'alpha.test', 400),
-        _vhost(day, 'unknown.example', 9),   # no Domain row: app_id None
+        _vhost(day, 'unknown.example', 9),   # no Domain row: dropped
         _combined(day, 12345),               # unattributable: dropped
     ]) + '\n')
 
@@ -188,11 +207,8 @@ def test_aggregate_default_log_vhost_split_attributes_via_domain_rows(
     known = SiteBandwidthDaily.query.filter_by(domain='alpha.test').one()
     assert known.app_id == site.id
     assert known.bytes_sent == 400
-    unknown = SiteBandwidthDaily.query.filter_by(domain='unknown.example').one()
-    assert unknown.app_id is None
-    assert unknown.bytes_sent == 9
-    # The plain (host-less) default-log line must not create a row.
-    assert SiteBandwidthDaily.query.count() == 2
+    # Neither an unregistered Host nor a plain default-log line creates a row.
+    assert SiteBandwidthDaily.query.count() == 1
 
 
 def test_aggregate_reads_rotated_file_spillover(app, tmp_path, day):

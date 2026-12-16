@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import api from '../../services/api';
 import { Sparkline } from '@/components/ds';
 import { formatCompactNumber, formatNumber, formatPercent } from '@/utils/intl';
+import { formatBytes } from '@/utils/formatBytes';
 
 // Minute points folded into this many bins, so a 24h window draws 48 points.
 const BINS = 48;
@@ -12,7 +13,9 @@ function fold(points, pick, combine) {
     const size = Math.max(1, Math.ceil(points.length / BINS));
     const out = [];
     for (let i = 0; i < points.length; i += size) {
-        out.push(combine(points.slice(i, i + size).map(pick)));
+        const bin = points.slice(i, i + size);
+        const values = bin.map(pick).filter(Number.isFinite);
+        out.push(values.length && bin.every((p) => p.coverage === 'complete') ? combine(values) : null);
     }
     return out;
 }
@@ -28,7 +31,6 @@ function formatMs(ms) {
 }
 
 // Requests / errors / latency / cache from the timed nginx log.
-// Hidden until the app has served a request in the window.
 export default function RequestMetricsCard({ appId }) {
     const { t } = useTranslation();
     const [data, setData] = useState(null);
@@ -42,22 +44,31 @@ export default function RequestMetricsCard({ appId }) {
     }, [appId]);
 
     const summary = data?.summary;
-    if (!summary?.requests) return null;
+    if (!summary || Number(data.app_id) !== Number(appId)) return null;
+    const coverage = data.coverage || {};
+    const unknown = coverage.state === 'unknown';
+    const partial = coverage.state === 'partial';
     const points = data.points || [];
 
     const stats = [
         {
             key: 'requests',
             label: t('app.requestMetrics.requests', 'Requests'),
-            value: formatCompactNumber(summary.requests),
+            value: partial && !summary.requests ? '—' : formatCompactNumber(summary.requests),
             series: fold(points, (p) => p.requests, sum),
         },
         {
             key: 'errors',
             label: t('app.requestMetrics.errorRate', '5xx rate'),
-            value: formatPercent((summary.error_rate ?? 0) * 100, { decimals: 1 }),
+            value: summary.error_rate == null ? '—' : formatPercent(summary.error_rate * 100, { decimals: 1 }),
             series: fold(points, (p) => p.status_5xx, sum),
             tone: 'error',
+        },
+        {
+            key: 'upstream',
+            label: t('app.requestMetrics.upstream', 'Upstream p95'),
+            value: formatMs(summary.upstream_p95_ms),
+            series: fold(points, (p) => p.upstream_p95_ms, max),
         },
         {
             key: 'latency',
@@ -84,7 +95,22 @@ export default function RequestMetricsCard({ appId }) {
                     {t('app.requestMetrics.last24h', 'Last 24 hours')}
                 </span>
             </div>
-            <div className="request-metrics__grid">
+            {(partial || unknown) && (
+                <p className="request-metrics__label">
+                    {unknown
+                        ? t('app.requestMetrics.unknown', 'Traffic is unknown. No recent log samples are available.')
+                        : t('app.requestMetrics.partial', 'Partial coverage. Totals include observed requests only.')}
+                    {' '}
+                    {coverage.stale && !unknown && t('app.requestMetrics.stale', 'The latest sample is stale.')}
+                    {' '}
+                    {coverage.last_sample_at && t('app.requestMetrics.quality', '{{lag}} unread · {{lost}} known loss · {{bad}} unparsed lines', {
+                        lag: formatBytes(coverage.lag_bytes),
+                        lost: formatBytes(coverage.dropped_bytes),
+                        bad: formatNumber(coverage.unparsed),
+                    })}
+                </p>
+            )}
+            {!unknown && <div className="request-metrics__grid">
                 {stats.map((stat) => (
                     <div key={stat.key} className="request-metrics__stat">
                         <span className="request-metrics__label">{stat.label}</span>
@@ -100,7 +126,7 @@ export default function RequestMetricsCard({ appId }) {
                         )}
                     </div>
                 ))}
-            </div>
+            </div>}
         </div>
     );
 }

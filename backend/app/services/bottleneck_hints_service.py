@@ -9,7 +9,7 @@ that component's failure mode. Nothing is ever added automatically.
 Each hint carries ``id`` + ``params`` (the numbers) for a translated UI, and
 English ``signal`` / ``hint`` / ``failure_mode`` text for API and CLI callers.
 
-Rules (all over the last 24 h):
+Rules (CPU and p95 in the current minute, other signals over 24 h):
 
   slow + app busy + database idle  → page cache (micro-cache) or a bigger box
   slow + database busy + one query dominates → a cache, or an index
@@ -20,7 +20,8 @@ Not covered, deliberately: "large static share of bytes" and "slow POST
 endpoints" need per-path and per-method data that the rollups do not keep.
 """
 from datetime import datetime, timedelta
-from typing import Callable, Dict, List, Optional
+from math import isfinite
+from typing import Dict, List, Optional
 
 SLOW_P95_MS = 1000
 BUSY_CPU_PERCENT = 80
@@ -31,19 +32,40 @@ LOW_HIT_RATIO = 0.3
 DEPLOY_WINDOW = timedelta(minutes=5)
 
 
-def _cpu_percent(container: str) -> Optional[float]:
+def _cpu_samples(apps):
+    """Resolve names against running containers and take one shared CPU snapshot."""
+    from app.exceptions import DependencyUnavailableError
     from app.services.docker_service import DockerService
-    stats = DockerService.get_container_stats(container) or {}
-    raw = str(stats.get('CPUPerc') or '').rstrip('%')
     try:
-        return float(raw)
-    except ValueError:
-        return None
+        running = DockerService.list_containers(all_containers=False)
+    except DependencyUnavailableError:
+        return {}
+    available = {key for c in running for key in (c['id'], c['name']) if key}
+    resolved = {}
+    for app in apps:
+        if getattr(app, 'server_id', None):
+            continue
+        container = getattr(app, 'container_id', None) or ''
+        for name in (container, container[:12], app.name, f'serverkit-app-{app.id}'):
+            if name in available:
+                resolved[app.name] = name
+                break
+    snapshot = DockerService.get_containers_stats(list(resolved.values()))
+    samples = {}
+    for name, key in resolved.items():
+        raw = str(snapshot.get(key, {}).get('CPUPerc', '')).rstrip('%')
+        try:
+            cpu = float(raw)
+        except ValueError:
+            continue
+        if isfinite(cpu) and cpu >= 0:
+            samples[name] = cpu
+    return samples
 
 
 class BottleneckHintsService:
     # Seams (tests replace these).
-    cpu_percent: Callable[[str], Optional[float]] = staticmethod(_cpu_percent)
+    cpu_samples = staticmethod(_cpu_samples)
 
     @staticmethod
     def _metrics(app) -> Dict:
@@ -94,17 +116,6 @@ class BottleneckHintsService:
                  (d.deploy_completed_at or d.deploy_started_at or d.created_at) + DEPLOY_WINDOW)
                 for d in rows]
 
-    @classmethod
-    def _app_cpu(cls, app) -> Optional[float]:
-        """CPU of the app's container: the recorded id, then a template's
-        ``container_name: ${APP_NAME}``, then a build-pack deploy's name."""
-        for name in (getattr(app, 'container_id', None), app.name, f'serverkit-app-{app.id}'):
-            if name:
-                cpu = cls.cpu_percent(name)
-                if cpu is not None:
-                    return cpu
-        return None
-
     # ------------------------------------------------------------------
 
     @staticmethod
@@ -132,31 +143,44 @@ class BottleneckHintsService:
             })
         metrics = cls._metrics(app)
         summary = metrics.get('summary') or {}
-        if (summary.get('requests') or 0) < MIN_REQUESTS:
+        coverage = metrics.get('coverage') or {}
+        if (coverage.get('state') != 'complete' or coverage.get('stale')
+                or (summary.get('requests') or 0) < MIN_REQUESTS):
             return hints
 
-        p95 = summary.get('p95_ms')
-        if p95 is not None and p95 >= SLOW_P95_MS:
-            app_cpu = cls._app_cpu(app)
+        points = metrics.get('points') or []
+        recent = points[-1] if points else {}
+        p95 = recent.get('p95_ms')
+        if (recent.get('coverage') == 'complete'
+                and recent.get('t', '')[:16] == now.isoformat()[:16]
+                and (recent.get('timed_requests') or 0) >= MIN_REQUESTS
+                and p95 is not None and p95 >= SLOW_P95_MS):
             databases = cls._databases(app)
-            db_cpu = {db_app.name: cls.cpu_percent(db_app.name) for db_app, _ in databases}
-            busiest_db = max((v for v in db_cpu.values() if v is not None), default=None)
-
-            if app_cpu is not None and app_cpu >= BUSY_CPU_PERCENT and (
-                    busiest_db is None or busiest_db <= IDLE_CPU_PERCENT):
+            samples = cls.cpu_samples([app] + [item for item, _ in databases])
+            app_cpu = samples.get(app.name)
+            missing = [item.name for item, _ in databases if item.name not in samples]
+            if missing:
+                hints.append({
+                    'id': 'database_cpu_missing',
+                    'params': {'databases': ', '.join(missing)},
+                    'signal': f"CPU data unavailable for {', '.join(missing)}.",
+                    'hint': 'Check container metrics before choosing a cache or resizing the service.',
+                    'action': None,
+                    'failure_mode': 'The database could still be busy.',
+                })
+            if (app_cpu is not None and app_cpu >= BUSY_CPU_PERCENT and not missing
+                    and all(samples[item.name] <= IDLE_CPU_PERCENT for item, _ in databases)):
                 hints.append({
                     'id': 'app_bound',
-                    'params': {'p95_ms': round(p95), 'cpu': round(app_cpu)},
-                    'signal': f'p95 {p95:.0f} ms while the app uses {app_cpu:.0f}% CPU '
-                              'and its database is idle',
-                    'hint': 'The app itself is the bottleneck. Cache whole pages in front '
-                            'of it, or give it a bigger box. More copies of the app are '
-                            'not offered: one live copy per app.',
+                    'params': {'p95_ms': round(p95), 'cpu': round(app_cpu),
+                               'database_sampled': bool(databases)},
+                    'signal': f'This minute, p95 is {p95:.0f} ms and app CPU is {app_cpu:.0f}%.',
+                    'hint': 'Check CPU usage under load. Caching public pages may reduce app work.',
                     'action': {'label': 'Micro-cache', 'target': 'settings/cache'},
                     'failure_mode': 'A cached page can be stale for up to its lifetime.',
                 })
             for db_app, engine in databases:
-                cpu = db_cpu.get(db_app.name)
+                cpu = samples.get(db_app.name)
                 if cpu is None or cpu < BUSY_CPU_PERCENT:
                     continue
                 share = cls._top_query_share(db_app, engine)
@@ -165,18 +189,16 @@ class BottleneckHintsService:
                     'id': 'database_bound',
                     'params': {'p95_ms': round(p95), 'cpu': round(cpu), 'database': db_app.name,
                                'share': round(share * 100) if repeated else None},
-                    'signal': (f'p95 {p95:.0f} ms while {db_app.name} uses {cpu:.0f}% CPU'
-                               + (f'; one query takes {share:.0%} of its time' if repeated else '')),
-                    'hint': ('The database is the bottleneck. '
-                             + ('The same query dominates: cache its result, or add an '
-                                'index for it (see the query in Insights).' if repeated else
-                                'Look at its top queries for a missing index, or cache '
-                                'what is read most.')),
+                    'signal': (f'This minute, p95 is {p95:.0f} ms and {db_app.name} CPU is {cpu:.0f}%.'
+                               + (f' One query accounts for {share:.0%} of reported query time.'
+                                  if repeated else '')),
+                    'hint': ('Inspect the dominant query for a missing index or cache its result.'
+                             if repeated else 'Check the top queries for missing indexes.'),
                     'action': {'label': 'Attach cache', 'target': 'overview#attachments'},
                     'failure_mode': 'Cached data can be stale; invalidate on write.',
                 })
 
-        spikes = [p for p in metrics.get('points') or [] if (p.get('status_5xx') or 0) > 0]
+        spikes = [p for p in points if (p.get('status_5xx') or 0) > 0]
         if spikes:
             windows = cls._deploy_windows(app, now - timedelta(hours=24))
             during = [p for p in spikes if any(
@@ -188,16 +210,17 @@ class BottleneckHintsService:
                     'id': 'deploy_errors',
                     'params': {'errors': errors},
                     'signal': f'{errors} server errors during deploys in the last 24 h',
-                    'hint': 'Visitors hit the gap while the old container stops and the '
-                            'new one starts. A/B slot deploys keep the old copy '
-                            'serving until the new one passes its health check.',
+                    'hint': 'Check deploy logs for a restart gap. Slot deploys keep the old '
+                            'copy serving until the new one passes its health check.',
                     'action': None,
                     'failure_mode': 'Two copies run briefly during the switch; a migration '
                                     'must work with both.',
                 })
 
         ratio = summary.get('cache_hit_ratio')
-        if getattr(app, 'micro_cache_enabled', False) and ratio is not None and ratio < LOW_HIT_RATIO:
+        cacheable = sum(summary.get(key, 0) for key in ('cache_hit', 'cache_stale', 'cache_miss'))
+        if (getattr(app, 'micro_cache_enabled', False) and cacheable >= MIN_REQUESTS
+                and ratio is not None and ratio < LOW_HIT_RATIO):
             hints.append({
                 'id': 'low_hit_ratio',
                 'params': {'ratio': round(ratio * 100)},

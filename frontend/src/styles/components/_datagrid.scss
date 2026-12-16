@@ -1154,6 +1154,18 @@
 // Settings > Recycle bin. Deliberately quiet: this is a safety net, not a
 // destination — the loudest thing on it should be Restore, not Delete.
 .recyclebin {
+    &__impact {
+        display: grid;
+        gap: $space-2;
+        max-height: 35vh;
+        overflow: auto;
+        overflow-wrap: anywhere;
+        text-align: start;
+        color: var(--text-secondary);
+
+        span { display: block; }
+    }
+
     &__rowactions {
         display: flex;
         align-items: center;

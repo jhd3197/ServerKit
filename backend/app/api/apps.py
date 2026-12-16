@@ -43,7 +43,9 @@ from app.services.upload_service import (
     get_current_version,
 )
 from app import paths
-from app.middleware.rbac import get_current_user, require_admin_user
+from app.middleware.rbac import (
+    admin_required, developer_required, get_current_user, require_admin_user, viewer_required,
+)
 from app.error_reporting import unexpected_response
 from app.exceptions import (
     PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
@@ -68,11 +70,8 @@ def _remove_data_flag(app):
         raw = request.args.get('volumes')
     if raw is not None:
         return str(raw).strip().lower() in ('1', 'true', 'yes', 'on')
-    try:
-        from app.services.database_engine_service import is_engine_app
-        return not is_engine_app(app)
-    except Exception:
-        return True
+    from app.services.database_engine_service import default_remove_data
+    return default_remove_data(app)
 
 
 def _sync_manual_app_status(app):
@@ -1384,6 +1383,22 @@ def update_app(app_id):
     }), 200
 
 
+@apps_bp.route('/<int:app_id>/purge-impact', methods=['GET'])
+@admin_required
+def purge_impact(app_id):
+    """Preview immediate or Recycle Bin purge without suspending the application."""
+    from app.services.application_restore import purge_impact as describe_purge
+    from app.services.database_engine_service import default_remove_data
+
+    # Administrators need the same preview after soft deletion. The Recycle
+    # Bin has no volume override, so its preview always uses the stored policy.
+    app = Application.query.filter_by(id=app_id).first()
+    if not app:
+        raise not_found('service')
+    remove_data = default_remove_data(app) if app.is_deleted else _remove_data_flag(app)
+    return jsonify(describe_purge(app, remove_data))
+
+
 @apps_bp.route('/<int:app_id>', methods=['DELETE'])
 @jwt_required()
 def delete_app(app_id):
@@ -1416,7 +1431,10 @@ def delete_app(app_id):
 
     purge_now = str(request.args.get('purge', '')).lower() in ('1', 'true', 'yes')
 
-    cleanup_results = application_restore.suspend_application(app, user_id=current_user_id)
+    try:
+        cleanup_results = application_restore.suspend_application(app, user_id=current_user_id)
+    except application_lifecycle_service.ApplicationLifecycleError as exc:
+        raise ValidationError(str(exc)) from exc
 
     if purge_now:
         # Carry the caller's data intent into the purge hook. Without this a
@@ -1709,6 +1727,34 @@ def update_app_resources(app_id):
     if note:
         response['note'] = note
     return jsonify(response), 200
+
+
+@apps_bp.route('/<int:app_id>/traffic-protection', methods=['GET'])
+@viewer_required
+def get_traffic_protection(app_id):
+    from app.services import traffic_protection_service as protection
+    return jsonify(protection.describe(require_app(app_id)))
+
+
+@apps_bp.route('/<int:app_id>/traffic-protection/preview', methods=['POST'])
+@developer_required
+def preview_traffic_protection(app_id):
+    from app.services import traffic_protection_service as protection
+    app = require_app(app_id, write=True)
+    try:
+        return jsonify(protection.preview(app, json_object().get('policy')))
+    except ValueError as exc:
+        raise ValidationError(str(exc)) from exc
+
+
+@apps_bp.route('/<int:app_id>/traffic-protection', methods=['PUT'])
+@developer_required
+def apply_traffic_protection(app_id):
+    from app.services import traffic_protection_service as protection
+    app = require_app(app_id, write=True)
+    data = json_object()
+    result, status = protection.apply(app, data.get('policy'), data.get('digest'))
+    return jsonify(result), status
 
 
 # ==================== MICRO-CACHE (task #21) ====================

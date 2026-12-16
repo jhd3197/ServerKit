@@ -241,12 +241,14 @@ class NginxService:
                            micro_cache_ttl: Optional[int] = None,
                            immutable_assets: bool = False,
                            wordpress_protection: bool = False,
-                           cert_groups: Optional[List[tuple]] = None) -> Dict:
+                           cert_groups: Optional[List[tuple]] = None,
+                           traffic_protection: Optional[dict] = None) -> Dict:
         """Compatibility entry point for the pure configuration layer."""
         return rendering.render_site_config(
             name, app_type, domains, root_path, port, php_version, ssl_cert,
             ssl_key, upstream, micro_cache, micro_cache_ttl, immutable_assets,
             wordpress_protection, cert_groups=cert_groups,
+            traffic_protection=traffic_protection,
             settings=cls._render_settings())
 
     @classmethod
@@ -460,7 +462,8 @@ class NginxService:
                     micro_cache_ttl: Optional[int] = None,
                     immutable_assets: bool = False,
                     wordpress_protection: bool = False,
-                    cert_groups: Optional[List[tuple]] = None) -> Dict:
+                    cert_groups: Optional[List[tuple]] = None,
+                    traffic_protection: Optional[dict] = None) -> Dict:
         """Create a new site configuration.
 
         When ``ssl_cert``/``ssl_key`` are given the generated vhost serves HTTPS
@@ -475,6 +478,7 @@ class NginxService:
             upstream=upstream, micro_cache=micro_cache,
             micro_cache_ttl=micro_cache_ttl, immutable_assets=immutable_assets,
             wordpress_protection=wordpress_protection, cert_groups=cert_groups,
+            traffic_protection=traffic_protection,
         )
         if not rendered.get('success'):
             return rendered
@@ -556,7 +560,8 @@ class NginxService:
         return None
 
     @classmethod
-    def write_vhost(cls, name: str, content: str, *, enable: bool = True) -> Dict:
+    def write_vhost(cls, name: str, content: str, *, enable: bool = True,
+                    expected_current: Optional[str] = None) -> Dict:
         """Write, enable, config-test, roll back on failure, reload. One door.
 
         ``environment_domain_service`` re-implemented this whole sequence with
@@ -597,6 +602,8 @@ class NginxService:
         enabled_path = os.path.join(cls.SITES_ENABLED, name)
         previous = cls.read_vhost(name)
         was_enabled = os.path.exists(enabled_path)
+        if expected_current is not None and (previous != expected_current or not was_enabled):
+            return {'success': False, 'error': 'The active site changed after preview.'}
         _auto_capture_vhost(name, 'write_vhost')
 
         written = write_privileged_file(available_path, content)

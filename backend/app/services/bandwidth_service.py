@@ -9,19 +9,19 @@ domain for one calendar day, and upserts :class:`SiteBandwidthDaily` rows.
 Log format handling:
   * standard "combined" lines are attributed to the owning app's primary
     domain (per-site logs don't record ``$host``);
-  * vhost-prefixed lines (``$host[:$port] `` before the combined fields, as
-    produced by ``vcombined``-style formats) are split by that host — the
-    only way lines in the shared default ``access.log`` can be attributed.
+  * timed lines use the trailing h=$host field. Both timed and
+    vhost-prefixed lines (``$host[:$port] `` before the combined fields, as
+    produced by ``vcombined``-style formats) are split by known site domains.
 
 Re-running a day replaces that day's rows (incremental-safe). On dev boxes
 with no nginx logs (e.g. Windows) the job is a clean no-op.
 """
 import logging
 import os
-import re
 from datetime import date, datetime, timedelta
 
 from app import db
+from app.services.access_log import MONTHS, parse_line
 
 logger = logging.getLogger(__name__)
 
@@ -31,37 +31,9 @@ BANDWIDTH_SCHEDULE_NAME = 'bandwidth-aggregate'
 # Keep a little over a year of daily rows.
 RETENTION_DAYS = 400
 
-# nginx "combined" format:
-#   $remote_addr - $remote_user [$time_local] "$request" $status $body_bytes_sent ...
-_COMBINED_RE = re.compile(
-    r'^(?P<ip>\S+) \S+ \S+ \[(?P<time>[^\]]+)\] '
-    r'"(?P<request>[^"]*)" (?P<status>\d{3}) (?P<bytes>\d+|-)'
-)
-# Same fields with a leading $host[:$port] (Apache "vcombined"-style, also a
-# common custom nginx log_format for shared logs).
-_VHOST_RE = re.compile(
-    r'^(?P<host>[^\s:]+)(?::\d+)? (?P<ip>\S+) \S+ \S+ \[(?P<time>[^\]]+)\] '
-    r'"(?P<request>[^"]*)" (?P<status>\d{3}) (?P<bytes>\d+|-)'
-)
-
-# nginx writes $time_local with English month abbreviations regardless of
-# locale; build the day prefix by hand so we never depend on the C runtime's.
-_MONTHS = ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-           'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec')
-
-
 def _day_prefix(day):
     """``date(2026, 7, 3)`` → ``'03/Jul/2026'`` (start of ``$time_local``)."""
-    return f'{day.day:02d}/{_MONTHS[day.month - 1]}/{day.year}'
-
-
-def _normalize_host(host):
-    """Lowercase a logged $host and strip a trailing dot. Returns None for
-    values that clearly aren't a domain ('-', '_', empty)."""
-    host = (host or '').strip().rstrip('.').lower()
-    if not host or host in ('-', '_'):
-        return None
-    return host
+    return f'{day.day:02d}/{MONTHS[day.month - 1]}/{day.year}'
 
 
 class BandwidthService:
@@ -71,11 +43,11 @@ class BandwidthService:
     # ------------------------------------------------------------------ #
 
     @classmethod
-    def parse_log_file(cls, path, day):
+    def parse_log_file(cls, path, day, allowed_hosts=None):
         """Stream one access log, keeping only ``day``'s lines.
 
         Returns ``(per_host, plain, skipped)``:
-          * ``per_host`` — {host: [bytes, requests]} from vhost-prefixed lines
+          * ``per_host`` — {host: [bytes, requests]} from timed or prefixed lines
           * ``plain``    — [bytes, requests] from standard combined lines
           * ``skipped``  — count of unparsable lines
         Missing/unreadable files count as empty (best-effort by design).
@@ -90,19 +62,19 @@ class BandwidthService:
                     line = line.strip()
                     if not line:
                         continue
-                    match = _COMBINED_RE.match(line)
-                    host = None
-                    if not match:
-                        match = _VHOST_RE.match(line)
-                        if match:
-                            host = _normalize_host(match.group('host'))
-                    if not match:
+                    record = parse_line(line)
+                    if record is None:
                         skipped += 1
                         continue
-                    if not match.group('time').startswith(prefix):
+                    if record['local_day'] != prefix:
                         continue
-                    raw = match.group('bytes')
-                    nbytes = int(raw) if raw.isdigit() else 0
+                    host = record['host']
+                    if host is not None and allowed_hosts is not None and host not in allowed_hosts:
+                        # A client-supplied Host must never create a domain or
+                        # assign this site's usage to a different application.
+                        skipped += 1
+                        continue
+                    nbytes = record['bytes']
                     if host:
                         bucket = per_host.setdefault(host, [0, 0])
                         bucket[0] += nbytes
@@ -161,7 +133,7 @@ class BandwidthService:
             entry['bytes'] += nbytes
             entry['requests'] += nreqs
 
-        def _parse_with_rotation(base_path):
+        def _parse_with_rotation(base_path, allowed_hosts):
             """Parse a log plus its ``.1`` rotation (day spillover)."""
             nonlocal skipped, files_read
             merged_hosts = {}
@@ -169,7 +141,7 @@ class BandwidthService:
             for path in (base_path, base_path + '.1'):
                 if not os.path.isfile(path):
                     continue
-                per_host, plain, bad = cls.parse_log_file(path, day)
+                per_host, plain, bad = cls.parse_log_file(path, day, allowed_hosts)
                 files_read += 1
                 skipped += bad
                 merged_plain[0] += plain[0]
@@ -185,8 +157,9 @@ class BandwidthService:
         # name would otherwise have the same log file counted twice.
         for app_row in Application.query_active().all():
             base = os.path.join(log_dir, f'{app_row.name}.access.log')
-            per_host, plain = _parse_with_rotation(base)
             live_domains = app_row.live_domains
+            per_host, plain = _parse_with_rotation(
+                base, {d.name.lower() for d in live_domains if d.name})
             primary = None
             for d in live_domains:
                 if d.is_primary:
@@ -198,11 +171,11 @@ class BandwidthService:
             if default_domain:
                 _add(default_domain, app_row.id, plain[0], plain[1])
             for host, (b, r) in per_host.items():
-                _add(host, domain_app.get(host, app_row.id), b, r)
+                _add(host, app_row.id, b, r)
 
-        # Server-wide catch-all: only vhost-prefixed lines are attributable.
+        # Server-wide catch-all: only recognized hostnames are attributable.
         default_hosts, _default_plain = _parse_with_rotation(
-            os.path.join(log_dir, 'access.log'))
+            os.path.join(log_dir, 'access.log'), domain_app)
         for host, (b, r) in default_hosts.items():
             _add(host, domain_app.get(host), b, r)
 

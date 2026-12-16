@@ -104,6 +104,10 @@ def _render(**kwargs):
 
 
 @pytest.mark.parametrize('flavor,kwargs', [
+    ('protected-shop', dict(name='shop', app_type='docker', port=8004,
+                            domains=['shop.example.com'], wordpress_protection=True,
+                            immutable_assets=True, micro_cache=True,
+                            traffic_protection={'mode': 'observe'})),
     ('docker-proxy', dict(name='shop', app_type='docker',
                           domains=['shop.example.com'], port=8003)),
     ('static', dict(name='blog', app_type='static',

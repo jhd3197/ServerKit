@@ -28,6 +28,7 @@ import ProtectionPanel from '../backups/ProtectionPanel';
 import ContainerOpsPanel from '../apps/ContainerOpsPanel';
 import VolumesPanel from '../apps/VolumesPanel';
 import ResourceLimitsPanel from '../apps/ResourceLimitsPanel';
+import TrafficProtectionPanel from '../apps/TrafficProtectionPanel';
 import MicroCachePanel from '../apps/MicroCachePanel';
 import DeploySafetyPanel from '../apps/DeploySafetyPanel';
 import SlotDeploysPanel from '../apps/SlotDeploysPanel';
@@ -74,6 +75,8 @@ function buildSettingsGroups(app) {
                 { id: 'domain', labelKey: 'app.settingsTab.domainSsl', label: 'Domain and SSL', icon: Shield },
                 ...(isDocker ? [{ id: 'ops', labelKey: 'app.settingsTab.containerOps', label: 'Container ops', icon: Boxes }] : []),
                 ...(isDocker ? [{ id: 'resources', labelKey: 'app.settingsTab.resourceLimits', label: 'Resource limits', icon: Gauge }] : []),
+                ...(!app.server_id && (isDocker || isPython || ['python', 'wordpress'].includes(app.app_type))
+                    ? [{ id: 'traffic', labelKey: 'app.settingsTab.traffic', label: 'Traffic protection', icon: Shield }] : []),
                 ...(isCacheable ? [{ id: 'cache', labelKey: 'app.settingsTab.cache', label: 'Cache', icon: Zap }] : []),
             ],
         },
@@ -331,6 +334,8 @@ const SettingsTab = ({ app, deployConfig, domains, primaryDomain, onUpdate }) =>
                         <ResourceLimitsPanel app={app} onChanged={onUpdate} />
                     </div>
                 )}
+
+                {section === 'traffic' && <TrafficProtectionPanel key={app.id} app={app} onChanged={onUpdate} />}
 
                 {/* Cache — opt-in nginx micro-cache:
                     short-TTL page cache with auth/admin/cart bypasses, stale

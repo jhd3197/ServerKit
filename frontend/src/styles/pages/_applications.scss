@@ -1555,3 +1555,35 @@
         color: var(--text);
     }
 }
+
+.traffic-policy {
+    &__grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+        gap: $space-3;
+        margin-block: $space-4;
+
+        dt { color: var(--text-dim); font-size: $text-sm; }
+
+        dd {
+            margin: $space-1 0 0;
+            font-family: $font-mono;
+            font-variant-numeric: tabular-nums;
+        }
+    }
+
+    &__diff {
+        max-height: 320px;
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: $text-xs/1.5 $font-mono;
+    }
+
+    &__actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: $space-2;
+        margin-block-start: $space-4;
+    }
+}
