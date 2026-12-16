@@ -76,10 +76,10 @@ Source inventory **2026-12-16** · Frontend build **2026-12-16** · [Definitions
 
 | | |
 |---|---|
-| **1,241** core route declarations | in **108** blueprint declarations under `backend/app/api`; source inventory, excluding extensions |
+| **1,245** core route declarations | in **109** blueprint declarations under `backend/app/api`; source inventory, excluding extensions |
 | **121** bundled app templates | root-level app YAML files; database extension templates counted separately |
-| **6,359** backend test cases collected | clean-checkout collection; this is not a claim that every case passed or ran |
-| **3.81 MB** total JS/CSS, gzipped | includes lazy chunks, locale bundles and vendor shims; excludes fonts and images |
+| **6,522** backend test cases collected | clean-checkout collection; this is not a claim that every case passed or ran |
+| **3.87 MB** total JS/CSS, gzipped | includes lazy chunks, locale bundles and vendor shims; excludes fonts and images |
 | **$0** license cost | MIT-licensed, without subscription or seat fees |
 
 The total sums files individually compressed with gzip at level 9; it is not a measured page-load time. RAM usage and image size depend on the build, platform and workload; no universal footprint is claimed.

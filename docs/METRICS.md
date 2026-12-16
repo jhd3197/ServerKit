@@ -14,8 +14,8 @@ of passing tests, and compressed asset bytes are not a page-load benchmark.
 - The [production build inventory](measurements/frontend-build.json) was
   measured on December 16, 2026 on Windows using Node 22.17.0. The local
   checkout includes the traffic policy editor. After `npm run build`, the
-  43 code assets linked by the HTML totaled 737,563 bytes gzipped. Across
-  all 165 built code assets the total was 3,814,626 bytes gzipped. The JSON
+  44 code assets linked by the HTML totaled 741,192 bytes gzipped. Across
+  all 167 built code assets the total was 3,868,368 bytes gzipped. The JSON
   records the content hash and the contribution of each file.
 - Runtime memory and container image bytes are **unmeasured in this snapshot**.
   The previous ~180 MB RAM and 501 MB image figures had no reproducible

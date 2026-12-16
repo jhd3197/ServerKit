@@ -76,10 +76,10 @@ Inventario del código **2026-12-16** · Compilación de la interfaz **2026-12-1
 
 | | |
 |---|---|
-| **1.241** declaraciones de rutas del núcleo | en **108** declaraciones de blueprints de `backend/app/api`; inventario del código, sin extensiones |
+| **1.245** declaraciones de rutas del núcleo | en **109** declaraciones de blueprints de `backend/app/api`; inventario del código, sin extensiones |
 | **121** plantillas de apps incluidas | archivos YAML de apps en el directorio raíz; las plantillas de extensiones de bases de datos se cuentan aparte |
-| **6.359** casos de prueba de backend recopilados | recopilación de un checkout limpio; no significa que todos se hayan ejecutado o aprobado |
-| **3,81 MB** de JS/CSS en total, comprimido con gzip | incluye módulos diferidos, idiomas y adaptadores de dependencias; excluye fuentes e imágenes |
+| **6.522** casos de prueba de backend recopilados | recopilación de un checkout limpio; no significa que todos se hayan ejecutado o aprobado |
+| **3,87 MB** de JS/CSS en total, comprimido con gzip | incluye módulos diferidos, idiomas y adaptadores de dependencias; excluye fuentes e imágenes |
 | **$0** de licencia | Licencia MIT, sin suscripciones ni tarifas por usuario |
 
 Los valores gzip suman archivos comprimidos por separado a nivel 9; no son tiempos de carga medidos. La RAM y el tamaño de imagen dependen de la compilación, plataforma y carga de trabajo.

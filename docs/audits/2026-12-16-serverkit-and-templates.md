@@ -4,7 +4,7 @@
 
 ## Implementation follow-up
 
-The findings below describe the original audit. The two local working trees now contain these changes. Neither tree has been published.
+The findings below describe the original audit. This table records the changes prepared in ServerKit and serverkit-templates before promotion.
 
 | Area | Implemented and checked locally | Release work |
 |---|---|---|
@@ -13,7 +13,7 @@ The findings below describe the original audit. The two local working trees now 
 | Catalog | All 218 entries validated. All 216 Compose definitions rendered. The 114 shared definitions agree when parsed. The six historical engine collisions and two temporarily unavailable products stay protected. | Publish the compatible panel first. Follow `RELEASING.md` in serverkit-templates. Verify Jenkins, Snipe-IT and AdGuard on isolated hosts. MinIO and PostHog remain paused for new installs. |
 | Traffic | The log replay counted 120,000 requests and all 12,000 errors in two reads. An isolated nginx trial verified observation, HTTP 429, HTTP 503 and exclusions. [Traffic protection](../TRAFFIC_PROTECTION.md) can be attached and removed per site. | Begin in Observe on one site. Check actual client IPs, coverage and critical journeys. Reuse numeric limits with a fresh preview per site. Fleet rollout and the small-VPS benchmark remain separate work. |
 
-**Before publishing**, reconcile the two diverged dev branches and retest the resulting pair. The local panel includes upstream revision 113 and its WordPress model fields so revision 114 follows the published migration chain. Keep releases that change storage formats separate, especially Rallly, Joomla, Kimai and Monica. The original [upgrade queue](#3-upgrade-queue) also lists coordinated services whose compatibility and platform-specific image digests still need verification. Image manifest checks were incomplete because of registry limits.
+**Release order matters.** The reconciled panel includes upstream revision 113 and its WordPress model fields so revision 114 follows the published migration chain. Test the panel and registry together and publish the compatible panel first. Keep releases that change storage formats separate, especially Rallly, Joomla, Kimai and Monica. The original [upgrade queue](#3-upgrade-queue) also lists coordinated services whose compatibility and platform-specific image digests still need verification. Local image manifest checks were incomplete because of registry limits.
 
 ## Original findings
 
