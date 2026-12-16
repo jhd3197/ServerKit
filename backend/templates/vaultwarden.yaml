@@ -1,6 +1,7 @@
 id: vaultwarden
 name: Vaultwarden
 version: "1.37"
+revision: 2
 description: Lightweight Bitwarden-compatible password manager server
 icon: https://serverkit.ai/imgs/template-icons/vaultwarden.svg
 website: https://github.com/dani-garcia/vaultwarden

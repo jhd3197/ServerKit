@@ -1,6 +1,9 @@
 id: posthog
 name: PostHog
 version: "1.0"
+revision: 2
+installable: false
+unavailable_reason: The bundled MinIO image requires registry access. New installs are paused pending a full stack review.
 description: Open-source product analytics with session replay, feature flags, A/B testing, and event autocapture.
 icon: https://serverkit.ai/imgs/template-icons/posthog.svg
 website: https://posthog.com
@@ -8,6 +11,13 @@ documentation: https://posthog.com/docs/self-host
 categories:
   - analytics
   - business
+
+endpoint:
+  service: web
+  protocol: http
+  port_var: HTTP_PORT
+  path: /
+  timeout: 120
 
 variables:
   - name: HTTP_PORT

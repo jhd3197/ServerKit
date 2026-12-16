@@ -1,6 +1,7 @@
 id: seafile
 name: Seafile
 version: "14.0"
+revision: 2
 description: Open-source file sync and share platform with built-in collaboration
 icon: https://serverkit.ai/imgs/template-icons/seafile.png
 website: https://www.seafile.com

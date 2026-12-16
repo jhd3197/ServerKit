@@ -1,6 +1,7 @@
 id: caddy
 name: Caddy
-version: "2.7"
+version: "2.11"
+revision: 2
 description: Fast, multi-platform web server with automatic HTTPS
 icon: https://serverkit.ai/imgs/template-icons/caddy.svg
 website: https://caddyserver.com
@@ -48,7 +49,7 @@ requirements:
 compose:
   services:
     caddy:
-      image: caddy:${VERSION:-2.7-alpine}
+      image: caddy:${VERSION:-2.11-alpine}
       container_name: ${APP_NAME}
       restart: unless-stopped
       volumes:

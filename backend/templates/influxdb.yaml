@@ -1,6 +1,8 @@
 id: influxdb
 name: InfluxDB
 version: "2.7"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: Purpose-built time-series database for metrics, sensors and monitoring data
 icon: https://serverkit.ai/imgs/template-icons/influxdb.svg
 categories:

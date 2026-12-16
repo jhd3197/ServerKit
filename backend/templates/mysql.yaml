@@ -1,6 +1,8 @@
 id: mysql
 name: MySQL
 version: "8.4"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: The most widely deployed open-source relational database, with InnoDB storage and mature replication
 icon: https://serverkit.ai/imgs/template-icons/mysql.svg
 categories:

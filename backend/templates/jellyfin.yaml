@@ -1,6 +1,7 @@
 id: jellyfin
 name: Jellyfin
 version: "10.8"
+revision: 2
 description: Free and open-source media server for streaming movies, TV shows, music, and more
 icon: https://serverkit.ai/imgs/template-icons/jellyfin.svg
 website: https://jellyfin.org

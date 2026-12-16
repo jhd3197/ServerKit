@@ -1,6 +1,7 @@
 id: plex
 name: Plex Media Server
 version: "1.32"
+revision: 2
 description: Organize and stream your personal media collection to any device
 icon: https://serverkit.ai/imgs/template-icons/plex.png
 website: https://www.plex.tv

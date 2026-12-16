@@ -248,6 +248,30 @@ on update so config survives a compose regeneration.
 
 ---
 
+### Startup checks
+
+Declare the primary service and its published port explicitly when a stack
+has multiple listeners. List setup and migration jobs in `one_shot_services`.
+
+```yaml
+endpoint:
+  service: web
+  protocol: http
+  port_var: UI_PORT
+  path: /ready
+  timeout: 120
+one_shot_services: [migrate]
+```
+
+The service must exist in Compose. The port variable must resolve to a host
+port between 1 and 65535. The timeout is in seconds and accepts 1 through 900.
+Local HTTP and HTTPS checks require a 2xx or 3xx response. TCP checks require
+an open listener. The managed domain proxy supports HTTP upstreams. Each
+one-shot service must exit with status zero. A failing container health check
+blocks startup. Remote agents report Compose health. When the primary has
+no health check and the endpoint cannot be tested on that host, the service
+is marked degraded and no domain is published.
+
 ## 5. Validation
 
 Two validators are available:
@@ -273,9 +297,43 @@ Two validators are available:
 | `GET` | `/api/v1/templates/catalog/schema` | Machine-readable description of variable types + magic tokens (this document, in JSON). |
 | `POST` | `/api/v1/templates/<id>/install` | Install as a new app (admin). |
 | `POST` | `/api/v1/templates/validate-install` | Pre-flight validation. |
-| `POST` | `/api/v1/templates/sync` | Fetch templates from configured repos (admin). |
+| `POST` | `/api/v1/templates/sync` | Refresh configured repositories, optionally in the background (admin). |
+| `GET` | `/api/v1/templates/sync/status` | Read the active or most recent refresh (admin). |
 | `GET`/`POST`/`DELETE` | `/api/v1/templates/repos` | Manage repositories. |
 | `GET` | `/api/v1/templates/repos/index` | The publishable `index.json` for this instance. |
+| `GET` | `/api/v1/apps/<app_id>/purge-impact` | Preview permanent deletion and its data policy (admin). |
+
+### Refreshing repositories
+
+The default POST waits for the report. Send `{"background": true}` to receive
+HTTP 202 and a sync ID. Concurrent requests share a single refresh. Poll
+`GET /api/v1/templates/sync/status?id=<id>` while the status is `running`.
+A `completed` response includes `result` with counts for updated, unchanged,
+conflicting, unverified and failed entries. Check `partial`, `errors` and
+`conflicts` before relying on every entry.
+
+In **Add a database engine**, expand the report to review failures. Resolve
+conflicts with local edits before retrying. **Retry sync** reads the indexes
+again and skips unchanged verified files. The panel keeps the current refresh
+and last result in memory. If a refresh fails or its ID expires after a restart
+or a newer result, retry explicitly. Closing the drawer leaves the refresh
+running.
+
+### Previewing permanent deletion
+
+In **Settings → Recycle bin**, choose **Delete permanently** to review the
+named volumes and dependent applications before confirming. Administrators
+can also inspect a live application with
+`GET /api/v1/apps/<app_id>/purge-impact`. Use `?remove_data=true` or
+`?remove_data=false` to preview the corresponding immediate-purge choice.
+For items already in the bin the preview always uses the retention policy.
+The GET request makes no changes.
+
+Review `remove_directory`, `volumes[].remove`, and `consumers`. External
+volumes are kept. If `volumes_verified` is false, check the project on its
+host before deleting it. The inventory covers named Compose volumes and
+ServerKit attachments. Independent clients and data stored in bind mounts
+may need separate backups. Remote files and volumes stay on their host.
 
 ### `GET /catalog/schema` response (shape)
 

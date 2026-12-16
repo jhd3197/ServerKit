@@ -1,6 +1,8 @@
 id: n8n
 name: n8n
-version: "1.22"
+version: "3.5"
+revision: 2
+manual_upgrade_from: ["1.22"]
 description: Extendable workflow automation tool for connecting apps and services
 icon: https://serverkit.ai/imgs/template-icons/n8n.ico
 website: https://n8n.io
@@ -45,7 +47,7 @@ requirements:
 compose:
   services:
     n8n:
-      image: n8nio/n8n:${VERSION:-1.22.0}
+      image: n8nio/n8n:${VERSION:-3.5.6}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

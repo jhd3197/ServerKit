@@ -1,6 +1,8 @@
 id: mariadb
 name: MariaDB
 version: "11.4"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: Community-developed MySQL fork -- a drop-in relational database with a faster release cadence
 icon: https://serverkit.ai/imgs/template-icons/mariadb.svg
 categories:

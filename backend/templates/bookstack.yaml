@@ -1,6 +1,8 @@
 id: bookstack
 name: BookStack
-version: "23.12"
+version: "26.12"
+revision: 2
+manual_upgrade_from: ["23.12"]
 description: Simple, self-hosted platform for organizing and storing information
 icon: https://serverkit.ai/imgs/template-icons/bookstack.png
 website: https://www.bookstackapp.com
@@ -24,6 +26,12 @@ variables:
     description: MySQL password
     type: password
     generate: password
+  # Laravel encryption key: 32 characters for AES-256-CBC.
+  - name: APP_KEY
+    description: Application encryption key (auto-generated)
+    type: random
+    length: 32
+    hidden: true
 
 ports:
   - port: 8080
@@ -42,9 +50,24 @@ requirements:
 compose:
   services:
     bookstack:
-      image: linuxserver/bookstack:${VERSION:-23.12.3}
+      image: linuxserver/bookstack:${VERSION:-26.12.20261215}
       container_name: ${APP_NAME}
       restart: unless-stopped
+      # The image will not start without an encryption key. An install made
+      # before it asked for one already keeps a key in /config/www/.env, and
+      # replacing that key would lock users out of their two-factor login, so
+      # the generated key is written there only when the file has none.
+      entrypoint: ["/bin/bash", "-c"]
+      command:
+        - >-
+          key=$$(sed -n 's/^APP_KEY=//p' /config/www/.env 2>/dev/null | tr -d "\"'");
+          case "$$key" in ""|SomeRandomString)
+          mkdir -p /config/www;
+          [ -s /config/www/.env ] || cp /app/www/.env.example /config/www/.env;
+          sed -i '/^APP_KEY=/d' /config/www/.env;
+          echo 'APP_KEY=${APP_KEY}' >> /config/www/.env;;
+          esac;
+          exec /init
       environment:
         - PUID=1000
         - PGID=1000
@@ -52,8 +75,8 @@ compose:
         - APP_URL=${APP_URL}
         - DB_HOST=db
         - DB_PORT=3306
-        - DB_USER=bookstack
-        - DB_PASS=${DB_PASSWORD}
+        - DB_USERNAME=bookstack
+        - DB_PASSWORD=${DB_PASSWORD}
         - DB_DATABASE=bookstackapp
       volumes:
         - bookstack_config:/config

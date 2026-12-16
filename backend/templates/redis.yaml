@@ -1,6 +1,8 @@
 id: redis
 name: Redis
 version: "7.2"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: In-memory key-value store used for cache, queues and ephemeral state
 icon: https://serverkit.ai/imgs/template-icons/redis.svg
 categories:

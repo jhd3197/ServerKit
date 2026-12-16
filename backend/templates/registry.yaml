@@ -1,6 +1,7 @@
 id: registry
 name: Docker Registry
 version: "3.1"
+revision: 2
 description: Private Docker container image registry for storing and distributing container images
 icon: https://serverkit.ai/imgs/template-icons/registry.png
 website: https://docs.docker.com/registry/
@@ -9,6 +10,13 @@ categories:
   - devops
   - docker
   - registry
+
+endpoint:
+  service: registry
+  protocol: http
+  port_var: HTTP_PORT
+  path: /v2/
+  timeout: 120
 
 variables:
   - name: HTTP_PORT

@@ -1,6 +1,7 @@
 id: jitsi
 name: Jitsi Meet
 version: "9111"
+revision: 2
 description: Secure, fully featured, and completely free video conferencing
 icon: https://serverkit.ai/imgs/template-icons/jitsi.svg
 website: https://jitsi.org

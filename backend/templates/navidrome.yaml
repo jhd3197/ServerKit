@@ -1,6 +1,7 @@
 id: navidrome
 name: Navidrome
 version: "0.64"
+revision: 2
 description: Modern music server and streamer compatible with Subsonic/Airsonic
 icon: https://serverkit.ai/imgs/template-icons/navidrome.png
 website: https://www.navidrome.org

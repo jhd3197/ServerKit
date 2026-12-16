@@ -1,6 +1,7 @@
 id: directus
 name: Directus
 version: "12.6"
+revision: 2
 description: Open-source data platform with instant REST and GraphQL API for any SQL database
 icon: https://serverkit.ai/imgs/template-icons/directus.ico
 website: https://directus.io

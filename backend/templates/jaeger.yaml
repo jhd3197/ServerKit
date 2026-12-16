@@ -1,6 +1,7 @@
 id: jaeger
 name: Jaeger
 version: "2.23"
+revision: 2
 description: Open-source distributed tracing system for monitoring and troubleshooting microservices
 icon: https://serverkit.ai/imgs/template-icons/jaeger.png
 website: https://www.jaegertracing.io
@@ -9,6 +10,13 @@ categories:
   - monitoring
   - tracing
   - observability
+
+endpoint:
+  service: jaeger
+  protocol: http
+  port_var: UI_PORT
+  path: /
+  timeout: 120
 
 variables:
   - name: UI_PORT

@@ -1,6 +1,7 @@
 id: loki
 name: Grafana Loki
 version: "2.9"
+revision: 2
 description: Horizontally scalable, highly available log aggregation system inspired by Prometheus
 icon: https://serverkit.ai/imgs/template-icons/loki.svg
 website: https://grafana.com/oss/loki/
@@ -9,6 +10,13 @@ categories:
   - monitoring
   - logging
   - observability
+
+endpoint:
+  service: loki
+  protocol: http
+  port_var: HTTP_PORT
+  path: /ready
+  timeout: 120
 
 variables:
   - name: HTTP_PORT

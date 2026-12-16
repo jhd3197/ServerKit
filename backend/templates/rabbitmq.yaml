@@ -1,6 +1,7 @@
 id: rabbitmq
 name: RabbitMQ
 version: "4.4"
+revision: 2
 description: Message broker for background jobs and queues (AMQP), used by Celery, Sidekiq-style workers and most job libraries
 icon: https://serverkit.ai/imgs/template-icons/rabbitmq.svg
 website: https://www.rabbitmq.com
@@ -67,6 +68,11 @@ compose:
       environment:
         - RABBITMQ_DEFAULT_USER=${RABBITMQ_USER}
         - RABBITMQ_DEFAULT_PASS=${RABBITMQ_PASSWORD}
+        # 4.3+ refuses non-durable, non-exclusive queues by default, which
+        # 4.1 allowed. Job libraries still declare them (Celery's remote
+        # control queues, a plain queue_declare), so updating would break
+        # working apps: keep 4.1's behaviour. The broker logs a warning.
+        - "RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS=-rabbit permit_deprecated_features #{transient_nonexcl_queues=>true}"
       ports:
         - "${BIND_ADDRESS}:${PORT}:5672"
       volumes:

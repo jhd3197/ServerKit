@@ -42,8 +42,8 @@ class ProxyStackService:
     NETWORK_NAME = 'serverkit'
 
     # Pinned images keep generated compose deterministic and testable.
-    TRAEFIK_IMAGE = 'traefik:v3.1'
-    CADDY_IMAGE = 'caddy:2.8'
+    TRAEFIK_IMAGE = 'traefik:v3.7'
+    CADDY_IMAGE = 'caddy:2.11-alpine'
 
     # ------------------------------------------------------------------
     # Pure generators (the testable core)

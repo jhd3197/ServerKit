@@ -1,6 +1,7 @@
 id: wordpress
 name: WordPress
-version: "7.1.4"
+version: "7.1.5"
+revision: 2
 description: World's most popular content management system for blogs and websites
 icon: https://serverkit.ai/imgs/template-icons/wordpress.png
 website: https://wordpress.org
@@ -12,9 +13,9 @@ categories:
 
 variables:
   - name: VERSION
-    description: WordPress image tag (WP core + PHP variant, e.g. 7.1.4-php8.3-apache)
+    description: WordPress image tag (WP core + PHP variant, e.g. 7.1.5-php8.3-apache)
     type: string
-    default: "7.1.4-php8.3-apache"
+    default: "7.1.5-php8.3-apache"
     hidden: true
   - name: HTTP_PORT
     description: HTTP port
@@ -102,6 +103,12 @@ files:
        && docker-php-ext-enable redis \
        && rm -rf /tmp/pear \
        && php -r 'exit(extension_loaded("redis") ? 0 : 1);'
+      RUN apt-get update \
+       && apt-get install -y --no-install-recommends libxml2-dev \
+       && docker-php-ext-install soap \
+       && apt-get purge -y --auto-remove libxml2-dev \
+       && rm -rf /var/lib/apt/lists/* \
+       && php -r 'exit(extension_loaded("soap") ? 0 : 1);'
       RUN printf 'session.upload_progress.enabled=0\n' > /usr/local/etc/php/conf.d/zz-serverkit-security.ini \
        && printf 'php_admin_flag session.upload_progress.enabled Off\n' > /etc/apache2/conf-available/serverkit-php-security.conf \
        && a2enconf serverkit-php-security

@@ -1,6 +1,8 @@
 id: homeassistant
 name: Home Assistant
-version: "2024.1"
+version: "2026.12"
+revision: 2
+manual_upgrade_from: ["2024.1"]
 description: Open-source home automation platform with focus on local control and privacy
 icon: https://serverkit.ai/imgs/template-icons/homeassistant.png
 website: https://www.home-assistant.io
@@ -37,7 +39,7 @@ requirements:
 compose:
   services:
     homeassistant:
-      image: ghcr.io/home-assistant/home-assistant:${VERSION:-2024.1}
+      image: ghcr.io/home-assistant/home-assistant:${VERSION:-2026.12}
       container_name: ${APP_NAME}
       restart: unless-stopped
       privileged: true

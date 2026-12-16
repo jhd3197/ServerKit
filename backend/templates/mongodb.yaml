@@ -1,6 +1,8 @@
 id: mongodb
 name: MongoDB
 version: "7.0"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: Document store with flexible schemas, aggregation pipelines and change streams
 icon: https://serverkit.ai/imgs/template-icons/mongodb.svg
 categories:

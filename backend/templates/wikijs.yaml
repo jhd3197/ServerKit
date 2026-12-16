@@ -1,6 +1,7 @@
 id: wikijs
 name: Wiki.js
 version: "2.5"
+revision: 2
 description: Modern and powerful wiki app built on Node.js
 icon: https://serverkit.ai/imgs/template-icons/wikijs.svg
 website: https://js.wiki

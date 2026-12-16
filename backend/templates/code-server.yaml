@@ -1,6 +1,7 @@
 id: code-server
 name: Code Server
 version: "4.145"
+revision: 2
 description: VS Code in the browser with full IDE features and extensions support
 icon: https://serverkit.ai/imgs/template-icons/code-server.ico
 website: https://coder.com/code-server

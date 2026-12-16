@@ -1,6 +1,7 @@
 id: traefik
 name: Traefik
 version: "3.7"
+revision: 2
 description: Modern HTTP reverse proxy and load balancer with automatic HTTPS
 icon: https://serverkit.ai/imgs/template-icons/traefik.png
 website: https://traefik.io
@@ -9,6 +10,12 @@ categories:
   - networking
   - proxy
   - ssl
+
+endpoint:
+  service: traefik
+  protocol: tcp
+  port_var: HTTP_PORT
+  timeout: 120
 
 variables:
   - name: HTTP_PORT

@@ -1,6 +1,8 @@
 id: outline
 name: Outline
-version: "0.74"
+version: "1.13"
+revision: 2
+manual_upgrade_from: ["0.74"]
 description: Beautiful, real-time collaborative team wiki and knowledge base
 icon: https://serverkit.ai/imgs/template-icons/outline.svg
 website: https://www.getoutline.com
@@ -16,10 +18,14 @@ variables:
     type: port
     default: "3000"
     hidden: true
-  - name: SECRET_KEY
-    description: Secret key
-    type: password
-    generate: password
+  # Outline 1.x refuses to start unless the key is exactly 64 hex
+  # characters. The key the old SECRET_KEY variable generated is not, so an
+  # updated install gets a new one under this name.
+  - name: SECRET_KEY_HEX
+    description: Secret key, 64 hex characters (auto-generated)
+    type: random
+    length: 64
+    hidden: true
   - name: UTILS_SECRET
     description: Utils secret
     type: password
@@ -49,25 +55,32 @@ requirements:
 compose:
   services:
     outline:
-      image: outlinewiki/outline:${VERSION:-0.74.0}
+      image: outlinewiki/outline:${VERSION:-1.13.0}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:
-        - SECRET_KEY=${SECRET_KEY}
+        - SECRET_KEY=${SECRET_KEY_HEX}
         - UTILS_SECRET=${UTILS_SECRET}
         - DATABASE_URL=postgres://outline:${DB_PASSWORD}@postgres:5432/outline
+        # The bundled PostgreSQL has no TLS; Outline otherwise insists on it.
+        - PGSSLMODE=disable
         - REDIS_URL=redis://redis:6379
         - URL=${URL}
         - PORT=3000
+        # Served on a plain HTTP port unless a domain with HTTPS is attached.
+        - FORCE_HTTPS=false
         - FILE_STORAGE=local
         - FILE_STORAGE_LOCAL_ROOT_DIR=/var/lib/outline/data
       volumes:
         - outline_data:/var/lib/outline/data
       ports:
         - "${HTTP_PORT}:3000"
+      # Outline exits if the database is not accepting connections yet.
       depends_on:
-        - postgres
-        - redis
+        postgres:
+          condition: service_healthy
+        redis:
+          condition: service_started
 
     postgres:
       image: postgres:15-alpine
@@ -79,6 +92,11 @@ compose:
         - POSTGRES_DB=outline
       volumes:
         - outline_db:/var/lib/postgresql/data
+      healthcheck:
+        test: ["CMD-SHELL", "pg_isready -U outline -d outline"]
+        interval: 5s
+        timeout: 5s
+        retries: 10
 
     redis:
       image: redis:7-alpine
