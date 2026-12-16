@@ -31,6 +31,10 @@ class WordPressSite(JsonColumnMixin, TimestampMixin, db.Model):
     # WordPress specifics
     wp_version = db.Column(db.String(20))
     multisite = db.Column(db.Boolean, default=False)
+    # 'subdirectory' or 'subdomain' once the site is a network. A subdomain
+    # network's vhost also answers *.<network_domain> (SiteDomainService).
+    multisite_mode = db.Column(db.String(20), nullable=True)
+    network_domain = db.Column(db.String(255), nullable=True)
     admin_user = db.Column(db.String(100))
     admin_email = db.Column(db.String(200))
 
@@ -129,6 +133,8 @@ class WordPressSite(JsonColumnMixin, TimestampMixin, db.Model):
             'application_id': self.application_id,
             'wp_version': self.wp_version,
             'multisite': self.multisite,
+            'multisite_mode': self.multisite_mode,
+            'network_domain': self.network_domain,
             'admin_user': self.admin_user,
             'admin_email': self.admin_email,
             'db_name': self.db_name,
