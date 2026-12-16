@@ -533,6 +533,11 @@ class GitService:
                 try:
                     entry = json.loads(line.strip())
                     if app_id is None or entry.get('app_id') == app_id:
+                        # The log keeps the server's local time with no offset,
+                        # which a browser would read as its own.
+                        if entry.get('started_at'):
+                            entry['timestamp'] = datetime.fromisoformat(
+                                entry['started_at']).astimezone().isoformat()
                         history.append(entry)
                         if len(history) >= limit:
                             break
