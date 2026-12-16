@@ -22,6 +22,12 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Added
 
+- WordPress multisite networks on subdomains: the site's nginx config also
+  answers `*.<network domain>`, so every `<slug>.<host>` reaches the network,
+  and the host's certificate is expanded to cover it. The network type and
+  domain are kept on the site, so redeploys and restores keep the wildcard.
+- New WordPress sites build the PHP SOAP extension, so WooCommerce no longer
+  warns that `SoapClient` is missing and SOAP payment gateways work.
 - Agent permission levels (Monitor / Protect / Full), enforced by the agent and
   reported to the panel. Adds a signed `POST /api/v1/agent/report` endpoint for
   report-only Monitor agents, per-server level and service-check state (server
@@ -49,11 +55,36 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Fixed
 
+- Wildcard certificates renew. Certbot's timer never had the DNS provider's
+  credentials, so every wildcard certificate (base domains and subdomain
+  multisite networks) would have expired after 90 days. The panel now renews
+  them twice a day with the connected Cloudflare or Route 53 account, including
+  certificates issued before this release, and notifies admins when one is
+  within 21 days of expiry and can't be renewed.
+- "Renew now" and "Renew all" work for wildcard certificates, and no longer
+  time out on certbot's random delay of up to 8 minutes.
+- The wildcard form on the SSL page sends the credentials under the names the
+  API reads; certbot always received empty ones.
+- Auto deploy can be turned on or off on a connected service (Settings → Git
+  and deploy) without disconnecting the repository. Saving a connected
+  service's Git settings also keeps its webhook token and deploy history; it
+  used to issue a new token, which silently broke every webhook URL already
+  registered with the Git provider.
+- Database backups and restores use the database's port. A managed database
+  on a non-default port (for example a second PostgreSQL on 5433) was always
+  dumped and restored on 5432/3306: the wrong server, or none at all. The
+  port now reaches `pg_dump`, `psql`, `mysqldump` and `mysql` for scheduled
+  backups, pre-release snapshots, their restores and the backup API.
 - The Docker tab on a server's detail page lists that server's images by
   name and tag again, with readable sizes and dates. The agent reports
   images as `repo_tags`, byte counts and epoch seconds, but the tab read
   the CLI fields, so every row showed `<none>` and raw numbers. It now
   uses the Docker page's image accessors, moved to `dockerHelpers.js`.
+- A service's Recent deployments card and Events tab show the running release
+  as "Live" and count it as successful; it read "Pending" with "0 successful".
+  Builds in progress show "Building" or "Deploying", a release the next deploy
+  replaced reads "Replaced" instead of "Rolled back", and each deploy shows its
+  commit and real trigger.
 
 - Importing a Git repository that has a `docker-compose.yml` now deploys the
   compose project — every service it declares — instead of building only its
@@ -76,6 +107,11 @@ release history; historical `agent-v*` tags are not panel releases.
   webhook and event deliveries, sandbox runs) are pruned on a schedule.
 - Updates no longer leave the downloaded release behind in `/tmp`, and no longer
   keep a second full copy of the previous version as a tree backup.
+- Deployment times are correct outside UTC. The API sent them without a
+  timezone, so the browser read UTC as local time: in Nepal (UTC+5:45) a deploy
+  from minutes ago showed as "6 hours ago".
+- Git deploys of non-Docker services show when they ran in Recent deployments and
+  Deployment history; their entries had no date.
 
 ### Changed
 

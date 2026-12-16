@@ -313,6 +313,58 @@ class WorkspaceService:
 
     # --- Members ---
 
+    # Workspace roles, lowest to highest. The one ladder that decides who may
+    # hand out, change or take away which role.
+    ROLE_RANK = {
+        WorkspaceMember.ROLE_VIEWER: 1,
+        WorkspaceMember.ROLE_MEMBER: 2,
+        WorkspaceMember.ROLE_ADMIN: 3,
+        WorkspaceMember.ROLE_OWNER: 4,
+    }
+
+    @staticmethod
+    def _require_known_role(role):
+        if not isinstance(role, str) or role not in WorkspaceService.ROLE_RANK:
+            raise ValueError('role must be one of: owner, admin, member, viewer')
+
+    @staticmethod
+    def _owner_count(workspace_id):
+        return WorkspaceMember.query.filter_by(
+            workspace_id=workspace_id, role=WorkspaceMember.ROLE_OWNER
+        ).count()
+
+    @staticmethod
+    def authorize_member_change(actor, workspace_id, target=None, new_role=None):
+        """Raise PermissionDeniedError unless *actor* is senior enough to make
+        this membership change: adding someone as ``new_role`` (no *target*),
+        changing *target* to ``new_role``, or removing *target* (no
+        ``new_role``).
+
+        Panel admins and workspace owners manage every role. A workspace admin
+        manages only the roles below their own: they may add, change or remove
+        members and viewers, and step down or leave themselves, but may not
+        grant admin or owner, nor touch another admin or an owner
+        (GHSA-vcv8-q66x-xwg8). Everyone else is refused.
+        """
+        from app.exceptions import PermissionDeniedError
+        if actor.is_admin:
+            return
+        actor_role = WorkspaceService.get_user_role(workspace_id, actor.id)
+        if actor_role == WorkspaceMember.ROLE_OWNER:
+            return
+        if actor_role != WorkspaceMember.ROLE_ADMIN:
+            raise PermissionDeniedError('Insufficient permissions')
+        rank = WorkspaceService.ROLE_RANK
+        admin_rank = rank[WorkspaceMember.ROLE_ADMIN]
+        acting_on_self = target is not None and target.user_id == actor.id
+        if (target is not None and not acting_on_self
+                and rank.get(target.role, 0) >= admin_rank):
+            raise PermissionDeniedError(
+                "Only a workspace owner can change an owner's or admin's membership")
+        if isinstance(new_role, str) and rank.get(new_role, 0) >= admin_rank:
+            raise PermissionDeniedError(
+                'Only a workspace owner can grant the owner or admin role')
+
     @staticmethod
     def get_member(member_id):
         return WorkspaceMember.query.get(member_id)
@@ -323,6 +375,7 @@ class WorkspaceService:
 
     @staticmethod
     def add_member(workspace_id, user_id, role='member'):
+        WorkspaceService._require_known_role(role)
         ws = Workspace.query.get(workspace_id)
         if not ws:
             raise ValueError('Workspace not found')
@@ -348,9 +401,15 @@ class WorkspaceService:
 
     @staticmethod
     def update_member_role(member_id, role):
+        WorkspaceService._require_known_role(role)
         member = WorkspaceMember.query.get(member_id)
         if not member:
             return None
+        if (member.role == WorkspaceMember.ROLE_OWNER
+                and role != WorkspaceMember.ROLE_OWNER
+                and WorkspaceService._owner_count(member.workspace_id) <= 1):
+            # The rule remove_member keeps: a workspace never loses its last owner.
+            raise ValueError('Cannot demote the last owner')
         member.role = role
         db.session.commit()
         return member
@@ -362,10 +421,7 @@ class WorkspaceService:
             return False
         if member.role == WorkspaceMember.ROLE_OWNER:
             # Ensure at least one owner remains
-            owner_count = WorkspaceMember.query.filter_by(
-                workspace_id=member.workspace_id, role=WorkspaceMember.ROLE_OWNER
-            ).count()
-            if owner_count <= 1:
+            if WorkspaceService._owner_count(member.workspace_id) <= 1:
                 raise ValueError('Cannot remove the last owner')
         db.session.delete(member)
         db.session.commit()

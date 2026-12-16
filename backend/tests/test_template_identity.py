@@ -208,13 +208,12 @@ def test_first_use_guidance_contains_no_install_values_or_script():
 @pytest.mark.parametrize('auth', ['token', 'api-key'])
 def test_install_and_update_resolve_admin_actor(app, client, auth_headers, monkeypatch, auth):
     from app import db
-    from app.models import Application, User
+    from app.models import User
+    from factories import make_application
     from app.services.api_key_service import ApiKeyService
     from app.services.deployment_job_service import DeploymentJobService
     admin = User.query.filter_by(username='testadmin').one()
-    row = Application(name='demo', app_type='docker', user_id=admin.id)
-    db.session.add(row)
-    db.session.commit()
+    row = make_application(db, name='demo', app_type='docker', user_id=admin.id)
     if auth == 'api-key':
         _, key = ApiKeyService.create_key(admin.id, name='template-admin', scopes=['*'])
         auth_headers = {'X-API-Key': key}

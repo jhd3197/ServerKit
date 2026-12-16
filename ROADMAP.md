@@ -15,6 +15,7 @@ for the catalog recovery, traffic measurement and protection work.
 
 ### Completed work
 
+- **WordPress Multisite Networks** - A running WordPress site can become a multisite network from Settings > Multisite, as subdirectories (`example.com/news/`) or subdomains (`news.example.com`). The conversion takes a backup first and rolls back to the single site if any step fails. For subdomains, ServerKit adds the `*.` DNS record through a connected provider, issues a wildcard certificate over DNS when the site uses HTTPS, and keeps the wildcard in the site's nginx config across deploys and repairs; anything it cannot do itself is listed with the exact record to add. New WordPress sites also get the SOAP extension, which WooCommerce and SOAP payment gateways need; existing sites get it from the PHP update.
 - **See Where an App Is Slow** - Every site nginx serves now logs how long each request took, what the upstream took and whether the cache answered, and the panel rolls that up per app: requests, 4xx/5xx, p50/p95/p99 latency and cache hit ratio on the app's Overview, kept for two days by the minute and a month by the hour. A rule-based check reads those numbers together with the app's and its database's CPU and names the likely bottleneck (a busy app over an idle database, one query dominating a busy database, errors during deploys, a cache that misses), with the fix and that fix's failure mode, and never adds anything on its own. Apps whose containers keep crashing and restarting are flagged with an incident instead of looking "running" between crashes, and each database container gets an Insights tab with its top queries, connections in use and buffer-cache hit ratio.
 - **Faster Sites Without New Moving Parts** - Responses are compressed (gzip, and brotli where the nginx build has it) for every site; the snippet only adds what your nginx.conf doesn't already set, because a repeated directive stops nginx from loading. The page cache became a real one: each site sets its own lifetime, visitors get the last good page while the app errors or refreshes, a stampede of misses reaches the app as one request, and clearing it clears that site only. Proxied sites can long-cache fingerprinted assets such as `app.3f9a2c1d.js`, and the Cloudflare extension adds Cache Rules presets and an opt-in purge of an app's hostnames after every deploy.
 - **Attach a Cache, a Bucket, a Queue or Tracing** - Installing Redis and having an app use Redis used to be two unrelated things. From an app's Overview you now attach a cache, object storage, a queue or tracing: ServerKit reuses an installed service or installs one, writes the connection settings the app's libraries expect (`REDIS_URL`, the `S3_*` and `AWS_*` set, `AMQP_URL`, the standard OpenTelemetry variables), and puts both on a private service network. Storage gives each app its own bucket with a key that can only reach it; the secret stays in the vault. Object storage is now Garage, because MinIO stopped publishing images, and RabbitMQ and an OpenTelemetry Collector join the catalog. Grafana gets Prometheus and Loki as data sources, plus a dashboard of your servers, by attaching them, and an installed Prometheus scrapes the panel with a token the panel issues itself. PostgreSQL can run PgBouncer beside it for apps that opt into the pooled URL, and build-pack apps run their Procfile `worker:` and `scheduler:` lines next to the web process.
@@ -618,6 +619,18 @@ Spin up and manage cloud servers directly from the panel.
 
 Current focus areas on the `dev` branch. Core work centers on the deploy experience and
 platform infrastructure; new capability areas ship as Marketplace extensions.
+
+## Adopting Existing Sites (implemented)
+
+Issue #269 — a site already running on the host was invisible to the panel.
+
+- [x] Discover the sites host nginx serves: vhost, document root, PHP-FPM pool and version, WordPress database, certificate.
+- [x] Adopt a site in place (`serverkit adopt-site`, the Services page, `POST /apps/host-sites/adopt`), dry run by default, writing rows and never config.
+- [x] `managed_by = host`: the vhost writer, drift repair, lifecycle and delete paths leave a host-managed site's running config alone.
+- [x] Report unmanaged sites in the doctor and on Services.
+- [x] Document the hand-migration path that ends in adoption (`docs/COEXISTENCE.md`).
+- [ ] Adopt a proxied process together with its vhost.
+- [ ] Report PHP-FPM pools and databases that no service uses.
 
 ## AI Assistant: Prompture Provider Connections (implemented)
 

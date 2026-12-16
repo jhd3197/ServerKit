@@ -198,6 +198,8 @@ class BackupService:
                     cmd.extend(['-u', config['user']])
                 if config.get('host'):
                     cmd.extend(['-h', config['host']])
+                if config.get('port'):
+                    cmd.extend(['-P', str(int(config['port']))])
                 cmd.append(db_name)
 
                 result = run_to_gzip(cmd, backup_file,
@@ -219,6 +221,8 @@ class BackupService:
                     cmd.extend(['-U', config['user']])
                 if config.get('host'):
                     cmd.extend(['-h', config['host']])
+                if config.get('port'):
+                    cmd.extend(['-p', str(int(config['port']))])
                 cmd.append(db_name)
 
                 result = run_to_gzip(cmd, backup_file, env=env)
@@ -235,8 +239,10 @@ class BackupService:
     def backup_database(cls, db_type: str, db_name: str,
                        user: str = None, password: str = None,
                        host: str = 'localhost',
-                       correlation_id: str = None) -> Dict:
-        """Backup a database."""
+                       correlation_id: str = None,
+                       port: int = None) -> Dict:
+        """Backup a database. ``port`` is passed to the dump tool when set
+        (a database on a non-default port, e.g. a second Postgres)."""
         cls.ensure_backup_dirs()
 
         correlation_id = correlation_id or generate_correlation_id()
@@ -261,7 +267,8 @@ class BackupService:
             'name': db_name,
             'user': user,
             'password': password,
-            'host': host
+            'host': host,
+            'port': port,
         }
 
         result = cls._backup_database_internal(db_type, db_name,
@@ -452,8 +459,9 @@ class BackupService:
     @classmethod
     def restore_database(cls, backup_path: str, db_type: str, db_name: str,
                         user: str = None, password: str = None,
-                        host: str = 'localhost') -> Dict:
-        """Restore a database from backup."""
+                        host: str = 'localhost', port: int = None) -> Dict:
+        """Restore a database from backup. ``port`` is passed to the client
+        when set."""
         if not os.path.exists(backup_path):
             return {'success': False, 'error': 'Backup file not found'}
 
@@ -470,6 +478,8 @@ class BackupService:
                     cmd.extend(['-u', user])
                 if host:
                     cmd.extend(['-h', host])
+                if port:
+                    cmd.extend(['-P', str(int(port))])
                 cmd.append(db_name)
 
                 result = run_from_gzip(cmd, backup_path, env=secret_env(MYSQL_PWD=password))
@@ -487,6 +497,8 @@ class BackupService:
                     cmd.extend(['-U', user])
                 if host:
                     cmd.extend(['-h', host])
+                if port:
+                    cmd.extend(['-p', str(int(port))])
                 cmd.extend(['-d', db_name])
 
                 result = run_from_gzip(cmd, backup_path, env=env)

@@ -24,8 +24,8 @@ Flask-Cors==6.0.5
 
 # WebSocket support
 Flask-SocketIO==5.7.2
-python-socketio==5.18.1
-python-engineio==4.15.1
+python-socketio==5.19.0
+python-engineio==4.15.2
 # WebSocket CLIENT for the ServerKit Cloud relay (see
 # app/services/connect_client.py). The server-side stack above cannot dial out.
 websockets==17.4
@@ -44,7 +44,7 @@ simple-websocket==1.1.0
 python-dotenv==1.2.4
 
 # YAML / TOML parsing (for Docker Compose and repository manifests)
-PyYAML==6.0.3
+PyYAML==6.0.4
 tomli>=2.5.0; python_version < '3.11'
 
 # Rate limiting
@@ -54,13 +54,13 @@ Flask-Limiter==4.1.1
 click==8.5.1
 
 croniter==7.0.0
-bcrypt==5.0.0
+bcrypt==5.1.0
 
 # Encryption for env vars
-cryptography==50.0.2
+cryptography==51.0.1
 
 # Two-Factor Authentication
-pyotp==2.10.0
+pyotp==2.12.4
 qrcode[pil]==8.2
 
 # WebAuthn / Passkeys
@@ -70,10 +70,10 @@ webauthn==3.0.1
 requests==2.34.2
 
 # S3-compatible storage (AWS S3, Backblaze B2, MinIO, Wasabi)
-boto3==1.44.3
+boto3==1.44.21
 
 # SSO / OAuth
-Authlib==1.9.5
+Authlib==1.9.11
 python3-saml==1.16.0
 
 # Cross-platform local IANA timezone resolution (SystemService.get_server_time
@@ -91,4 +91,4 @@ marshmallow==4.4.0
 # ProviderEnvironment, guardrails. Native OpenAI and Anthropic SDKs ship with the
 # panel; compatible gateways use Prompture's raw-HTTP driver. Other SDKs remain
 # optional. Pin the tested descriptor, streaming, and conversation APIs.
-prompture[openai,anthropic]==1.17.0
+prompture[openai,anthropic]==1.19.2

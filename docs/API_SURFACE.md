@@ -159,6 +159,7 @@ Regenerate (backend/):
 - `GET /api-keys/{key_id}`
 - `GET /apps`
 - `GET /apps/attachments/services`
+- `GET /apps/host-sites`
 - `GET /apps/p/{slug}`
 - `GET /apps/{app_id}`
 - `GET /apps/{app_id}/attachments`
@@ -368,6 +369,7 @@ Regenerate (backend/):
 - `GET /fleet-monitor/search`
 - `GET /fleet-monitor/thresholds`
 - `GET /fleet/targets`
+- `GET /frameworks`
 - `GET /git/deployments/app/{app_id}`
 - `GET /git/deployments/webhook/{webhook_id}`
 - `GET /git/deployments/{deployment_id}`
@@ -601,6 +603,7 @@ Regenerate (backend/):
 - `GET /servers/{server_id}/system/metrics`
 - `GET /servers/{server_id}/timeline`
 - `GET /services`
+- `GET /services/host-sites`
 - `GET /services/{app_id}`
 - `GET /services/{app_id}/backup-policy`
 - `GET /services/{app_id}/backups`
@@ -775,6 +778,7 @@ Regenerate (backend/):
 - `POST /api-keys/{key_id}/rotate`
 - `POST /apps`
 - `POST /apps/from-repository`
+- `POST /apps/host-sites/adopt`
 - `POST /apps/htaccess-convert`
 - `POST /apps/manual`
 - `POST /apps/move-to-project`
@@ -985,6 +989,7 @@ Regenerate (backend/):
 - `POST /fleet-monitor/alerts/{alert_id}/acknowledge`
 - `POST /fleet-monitor/alerts/{alert_id}/resolve`
 - `POST /fleet-monitor/thresholds`
+- `POST /frameworks/scaffold`
 - `POST /git/deployments/app/{app_id}/deploy`
 - `POST /git/deployments/app/{app_id}/rollback`
 - `POST /git/webhooks`
@@ -1192,6 +1197,7 @@ Regenerate (backend/):
 - `POST /servers/{server_id}/terminal`
 - `POST /services`
 - `POST /services/from-repository`
+- `POST /services/host-sites/adopt`
 - `POST /services/manual`
 - `POST /services/move-to-project`
 - `POST /services/sweep-idle`

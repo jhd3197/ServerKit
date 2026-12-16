@@ -28,6 +28,7 @@ import shutil
 
 from app import db
 from app.models import Application
+from app.models.application import is_host_managed
 from app.services.cron_service import CronService
 
 logger = logging.getLogger(__name__)
@@ -130,6 +131,11 @@ def on_restore_application(app):
 
     notices.append('containers were left stopped — start it when you are ready')
     return f'“{app.name}” is back: ' + '; '.join(notices) + '.'
+
+
+def app_for_purge_preview(app_id):
+    """Include tombstones so the recycle bin uses the same purge preview."""
+    return db.session.get(Application, app_id)
 
 
 def _managed_tree(app):
@@ -255,12 +261,18 @@ def _suspend_local_runtime(app, results):
         except Exception as exc:                        # noqa: BLE001
             results['docker'] = {'error': str(exc)}
 
-    try:
-        NginxService.disable_site(app.name)
-        NginxService.delete_site(app.name)
-        results['nginx'] = {'success': True}
-    except Exception as exc:                            # noqa: BLE001
-        results['nginx'] = {'error': str(exc)}
+    if is_host_managed(app):
+        # Deleting an adopted site forgets it; it does not take it offline.
+        # The vhost was never ours, and a site named like its vhost file
+        # would otherwise lose its live config here.
+        results['nginx'] = {'success': True, 'skipped': 'host-managed'}
+    else:
+        try:
+            NginxService.disable_site(app.name)
+            NginxService.delete_site(app.name)
+            results['nginx'] = {'success': True}
+        except Exception as exc:                        # noqa: BLE001
+            results['nginx'] = {'error': str(exc)}
 
 
 def suspend_application(app, user_id=None):

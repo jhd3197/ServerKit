@@ -7,7 +7,7 @@ Monitors for suspicious patterns and creates security alerts.
 import threading
 import time
 from datetime import datetime, timedelta
-from typing import Dict, List, Set
+from typing import Dict, List, Optional, Set
 from collections import defaultdict
 
 from app import db
@@ -298,13 +298,33 @@ class AnomalyDetectionService:
         except Exception as e:
             print(f"[AnomalyDetection] Error creating alert: {e}")
 
+    @staticmethod
+    def _visible_to(query, user):
+        """Narrow a SecurityAlert query to what *user* may see: alerts on
+        servers they can access, by the workspace rule GET /servers applies.
+        An alert tied to no server is panel-wide and for admins only. No user
+        means a system caller, which sees everything."""
+        if user is None or user.is_admin:
+            return query
+        from app.models.server import Server
+        from app.services.workspace_service import WorkspaceService
+        visible_ids = WorkspaceService.filter_accessible_servers(
+            db.session.query(Server.id), user)
+        return query.filter(SecurityAlert.server_id.in_(visible_ids))
+
+    @staticmethod
+    def get_alert(alert_id: str) -> Optional[SecurityAlert]:
+        """One security alert by id, or None."""
+        return SecurityAlert.query.get(alert_id)
+
     def get_alerts(
         self,
         server_id: str = None,
         status: str = None,
         severity: str = None,
         alert_type: str = None,
-        limit: int = 100
+        limit: int = 100,
+        visible_to=None
     ) -> List[SecurityAlert]:
         """
         Get security alerts with optional filters.
@@ -315,11 +335,13 @@ class AnomalyDetectionService:
             severity: Filter by severity (info, warning, critical)
             alert_type: Filter by alert type
             limit: Maximum number of alerts to return
+            visible_to: The calling user; only alerts that user may see are
+                returned (see _visible_to)
 
         Returns:
             List of SecurityAlert objects
         """
-        query = SecurityAlert.query
+        query = self._visible_to(SecurityAlert.query, visible_to)
 
         if server_id:
             query = query.filter(SecurityAlert.server_id == server_id)
@@ -332,23 +354,25 @@ class AnomalyDetectionService:
 
         return query.order_by(SecurityAlert.created_at.desc()).limit(limit).all()
 
-    def get_alert_counts(self, server_id: str = None) -> dict:
+    def get_alert_counts(self, server_id: str = None, visible_to=None) -> dict:
         """
         Get counts of alerts by status and severity.
 
         Args:
             server_id: Filter by server ID (optional)
+            visible_to: The calling user; only alerts that user may see are
+                counted (see _visible_to)
 
         Returns:
             dict with counts
         """
         from sqlalchemy import func
 
-        query = db.session.query(
+        query = self._visible_to(db.session.query(
             SecurityAlert.status,
             SecurityAlert.severity,
             func.count(SecurityAlert.id)
-        ).group_by(SecurityAlert.status, SecurityAlert.severity)
+        ), visible_to).group_by(SecurityAlert.status, SecurityAlert.severity)
 
         if server_id:
             query = query.filter(SecurityAlert.server_id == server_id)

@@ -4,7 +4,7 @@ from unittest.mock import Mock
 import pytest
 
 from app import db
-from app.models import Application
+from factories import make_application
 from app.services import deploy_settings, traffic_protection_service as protection
 from app.services.nginx.traffic import validate
 from app.services.nginx_service import NginxService as N
@@ -45,10 +45,8 @@ def test_only_bounded_literal_inputs(changes):
 
 @pytest.fixture
 def site(app, auth_headers, tmp_path, monkeypatch):
-    service = Application(name='shop', app_type='docker', user_id=1, port=8101,
-                          deploy_settings='{"keep_images": 5}')
-    db.session.add(service)
-    db.session.commit()
+    service = make_application(db, name='shop', app_type='docker', user_id=1, port=8101,
+                               deploy_settings='{"keep_images": 5}')
     monkeypatch.setattr(N, 'SITES_AVAILABLE', str(tmp_path))
     monkeypatch.setattr(N, 'SITES_ENABLED', str(tmp_path))
     monkeypatch.setattr(Sites, 'app_vhost_kwargs', lambda row: Sites._vhost_create_kwargs(

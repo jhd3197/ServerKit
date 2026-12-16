@@ -1,9 +1,11 @@
 import json
 import logging
+import os
 import subprocess
 import tempfile
+from contextlib import contextmanager
 from datetime import datetime
-from app.utils.system import run_privileged, run_unprivileged
+from app.utils.system import PackageManager, run_privileged, run_unprivileged
 from app.services.nginx_service import _validate_domain
 from app.services.ssl_service import resolve_certbot_bin
 
@@ -13,6 +15,44 @@ def _certbot_bin():
     return resolve_certbot_bin() or 'certbot'
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def _dns_auth(dns_provider, credentials):
+    """Hand certbot a DNS provider's credentials for one run.
+
+    Yields ``(env_prefix, extra_args)`` to put around the certbot argv. certbot
+    writes /etc/letsencrypt as root, so it runs through run_privileged and the
+    credentials must survive sudo. cloudflare gets an unpredictable owner-only
+    file that is always deleted afterwards; route53 goes through
+    ``sudo env A=B …`` because sudo's env_reset would silently strip a plain
+    env= kwarg.
+    """
+    # Best-effort: ensure the DNS plugin matching the system certbot exists.
+    if PackageManager.is_available():
+        try:
+            PackageManager.install([f'python3-certbot-dns-{dns_provider}'], timeout=300)
+        except Exception:
+            pass  # certbot reports a clear error if the plugin is truly missing
+
+    if dns_provider == 'route53':
+        yield ['env',
+               f"AWS_ACCESS_KEY_ID={credentials.get('api_key', '')}",
+               f"AWS_SECRET_ACCESS_KEY={credentials.get('api_secret', '')}"], []
+        return
+
+    fd, cred_file = tempfile.mkstemp(prefix='certbot-cloudflare-', suffix='.ini')
+    try:
+        with os.fdopen(fd, 'w') as f:
+            f.write(f"dns_cloudflare_api_token = {credentials.get('api_token', '')}\n")
+        if os.name != 'nt':
+            os.chmod(cred_file, 0o600)
+        yield [], ['--dns-cloudflare-credentials', cred_file]
+    finally:
+        try:
+            os.remove(cred_file)
+        except OSError:
+            pass
 
 
 class AdvancedSSLService:
@@ -51,9 +91,6 @@ class AdvancedSSLService:
         DNS plugin matching the system certbot is installed best-effort first.
         Returns the on-disk cert/key paths on success.
         """
-        import os
-        from app.utils.system import PackageManager
-
         if dns_provider not in ('cloudflare', 'route53'):
             return {'success': False, 'error': f'Unsupported DNS provider: {dns_provider}'}
         # The domain becomes certbot argv below — reject anything that is not a
@@ -62,38 +99,17 @@ class AdvancedSSLService:
             return {'success': False, 'error': f'Invalid domain: {domain}'}
 
         wildcard = f'*.{domain}'
-        cmd = [_certbot_bin(), 'certonly', '--non-interactive', '--agree-tos',
+        # --expand: a domain that already has a certificate of its own (a
+        # site turned into a subdomain WordPress network) gets the wildcard
+        # added to that lineage, keeping the paths its vhost serves.
+        # Non-interactive certbot refuses that without the flag.
+        cmd = [_certbot_bin(), 'certonly', '--non-interactive', '--agree-tos', '--expand',
                '--dns-' + dns_provider, '-d', domain, '-d', wildcard]
         cmd.extend(['--email', email] if email else ['--register-unsafely-without-email'])
 
-        # Best-effort: ensure the DNS plugin matching the system certbot exists.
-        if PackageManager.is_available():
-            try:
-                PackageManager.install([f'python3-certbot-dns-{dns_provider}'], timeout=300)
-            except Exception:
-                pass  # certbot reports a clear error below if the plugin is truly missing
-
-        # certbot writes /etc/letsencrypt as root, so it runs through
-        # run_privileged — and the credentials must survive sudo. cloudflare
-        # gets an unpredictable root-readable file that is always deleted
-        # afterwards; route53 goes through `sudo env A=B …` because sudo's
-        # env_reset would silently strip a plain env= kwarg.
-        cred_file = None
-        if dns_provider == 'cloudflare':
-            fd, cred_file = tempfile.mkstemp(prefix='certbot-cloudflare-', suffix='.ini')
-            with os.fdopen(fd, 'w') as f:
-                f.write(f"dns_cloudflare_api_token = {credentials.get('api_token', '')}\n")
-            if os.name != 'nt':
-                os.chmod(cred_file, 0o600)
-            cmd.extend(['--dns-cloudflare-credentials', cred_file])
-        elif dns_provider == 'route53':
-            cmd = ['env',
-                   f"AWS_ACCESS_KEY_ID={credentials.get('api_key', '')}",
-                   f"AWS_SECRET_ACCESS_KEY={credentials.get('api_secret', '')}",
-                   ] + cmd
-
         try:
-            result = run_privileged(cmd, timeout=600)
+            with _dns_auth(dns_provider, credentials) as (env, auth):
+                result = run_privileged(env + cmd + auth, timeout=600)
             if result.returncode != 0:
                 # A failed certbot run is a failure, full stop — never report
                 # the not-issued cert paths as if issuance had succeeded.
@@ -110,12 +126,30 @@ class AdvancedSSLService:
             return {'success': False, 'error': 'Certificate request timed out'}
         except Exception as e:
             return {'success': False, 'error': str(e)}
-        finally:
-            if cred_file:
-                try:
-                    os.remove(cred_file)
-                except OSError:
-                    pass
+
+    @staticmethod
+    def renew_dns_cert(name, dns_provider, credentials):
+        """Renew the certificate ``name`` over DNS-01 if certbot says it is due.
+
+        ``renew --cert-name`` keeps whatever names the certificate covers;
+        ``renewed`` is False when certbot decided it wasn't due yet.
+        """
+        # Without the flag certbot sleeps up to 8 minutes before a renewal
+        # when it has no terminal.
+        cmd = [_certbot_bin(), 'renew', '--non-interactive', '--no-random-sleep-on-renew',
+               '--cert-name', name, '--dns-' + dns_provider]
+        try:
+            with _dns_auth(dns_provider, credentials) as (env, auth):
+                result = run_privileged(env + cmd + auth, timeout=600)
+        except subprocess.TimeoutExpired:
+            return {'success': False, 'error': 'Certificate renewal timed out',
+                    'message': 'Certificate renewal timed out'}
+        if result.returncode != 0:
+            error = (result.stderr or result.stdout or 'certbot failed').strip()
+            return {'success': False, 'error': error, 'message': error}
+        return {'success': True, 'message': result.stdout or '',
+                'renewed': 'No renewals were attempted' not in
+                           (result.stdout or '') + (result.stderr or '')}
 
     @staticmethod
     def issue_san_cert(domains):

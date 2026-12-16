@@ -75,7 +75,10 @@ def render_site_config(name: str, app_type: str, domains: List[str],
     for domain in domains:
         if domain == '_':
             return {'success': False, 'error': 'Wildcard server_name "_" is reserved for the ServerKit panel'}
-        if not _validate_domain(domain):
+        # One leading "*." label is a wildcard server_name (a subdomain
+        # WordPress network answers *.<network domain>); the rest must be a
+        # plain domain like every other name.
+        if not _validate_domain(domain[2:] if domain.startswith('*.') else domain):
             return {'success': False, 'error': f'Invalid domain name: {domain}'}
 
     # Validate root_path if provided

@@ -31,6 +31,8 @@ def test_wordpress_build_files_do_not_become_container_mounts(tmp_path, name):
     assert 'extension_loaded("redis")' in dockerfile
     assert 'docker-php-ext-install soap' in dockerfile and 'libxml2-dev' in dockerfile
     assert 'extension_loaded("soap")' in dockerfile
+    soap_run = dockerfile[dockerfile.index('RUN apt-get update'):].split('\nRUN')[0]
+    assert soap_run.rstrip().endswith("php -r 'exit(extension_loaded(\"soap\") ? 0 : 1);'")
     planned = TemplateService._render_compose_and_files(template, variables, str(tmp_path))
     assert planned['success']
     assert next(file['content'] for file in planned['files']

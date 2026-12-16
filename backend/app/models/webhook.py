@@ -186,14 +186,14 @@ class GitDeployment(db.Model):
             'branch': self.branch,
             'triggered_by': self.triggered_by,
             'status': self.status,
-            'started_at': self.started_at.isoformat() if self.started_at else None,
-            'completed_at': self.completed_at.isoformat() if self.completed_at else None,
+            'started_at': self.started_at.isoformat() + 'Z' if self.started_at else None,
+            'completed_at': self.completed_at.isoformat() + 'Z' if self.completed_at else None,
             'duration_seconds': self.duration_seconds,
             'error_message': self.error_message,
             'is_rollback': self.is_rollback,
             'rollback_from_version': self.rollback_from_version,
-            'rolled_back_at': self.rolled_back_at.isoformat() if self.rolled_back_at else None,
-            'created_at': self.created_at.isoformat()
+            'rolled_back_at': self.rolled_back_at.isoformat() + 'Z' if self.rolled_back_at else None,
+            'created_at': self.created_at.isoformat() + 'Z'
         }
 
     def to_dict_full(self):

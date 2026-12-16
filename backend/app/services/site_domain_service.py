@@ -540,7 +540,16 @@ class SiteDomainService:
         domains (nothing to publish), ``(None, reason)`` when it can't be
         published via host nginx.
         """
+        from app.models.application import is_host_managed
         from app.models.domain import Domain
+
+        # An adopted host site already has a vhost someone else wrote, under a
+        # file name that is not the app's. Rendering one here would publish a
+        # second server block for the same names — or, through drift repair,
+        # replace the one that is serving traffic.
+        if is_host_managed(app):
+            return None, ('This site is host-managed: ServerKit records its domains '
+                          'but does not rewrite its nginx config.')
 
         # query_active, not query: Domain is soft-deleted now, so a plain query
         # returns tombstones and this renderer would write a deleted domain
@@ -557,6 +566,10 @@ class SiteDomainService:
         # rows (deploys, slot switches, drift repair, restore) used to know
         # only wildcards, so a custom domain's HTTPS vanished on the next one.
         pairs = [(d.name, cls._domain_cert(d)) for d in rows]
+        wildcard = cls._network_wildcard(app, rows)
+        if wildcard and wildcard[0] not in domains:
+            pairs.append(wildcard)
+            domains.append(wildcard[0])
         certs = {cert for _, cert in pairs}
         if len(certs) == 1:
             ssl_cert, ssl_key = next(iter(certs)) or (None, None)
@@ -568,6 +581,42 @@ class SiteDomainService:
         cert_groups = [(names, *(cert or (None, None))) for cert, names in groups.items()]
         return cls._vhost_create_kwargs(app, domains, None, None, force_type,
                                         cert_groups=cert_groups)
+
+    @classmethod
+    def _network_wildcard(cls, app, rows):
+        """``('*.<host>', cert)`` when ``app`` is a subdomain WordPress network
+        whose network domain is one of its live domains, else None.
+
+        Each network site is ``<slug>.<host>``, so the vhost has to answer
+        the whole wildcard. A removed network domain drops the wildcard with
+        it rather than leaving a name nothing else publishes."""
+        from app.models.wordpress_site import WordPressSite
+        site = WordPressSite.query.filter_by(application_id=app.id).first()
+        if (site is None or not site.multisite or site.multisite_mode != 'subdomain'
+                or not site.network_domain):
+            return None
+        host = cls._norm(site.network_domain)
+        row = next((d for d in rows if cls._norm(d.name) == host), None)
+        if row is None:
+            return None
+        return f'*.{host}', cls.network_wildcard_cert(host, row)
+
+    @classmethod
+    def network_wildcard_cert(cls, host, row=None):
+        """``(cert, key)`` covering ``*.<host>``, or None for HTTP.
+
+        A base domain's wildcard cert covers ``*.<base>``, but one label only,
+        so it never covers ``*.<sub>.<base>``. Otherwise the host's own cert,
+        which the multisite setup issues for ``<host>`` and ``*.<host>``."""
+        if cls.covering_base(host) == host and cls.https_enabled(host):
+            return cls.wildcard_cert_paths(host)
+        if row is not None and row.ssl_enabled and row.ssl_certificate_path:
+            key = row.ssl_key_path
+            if not key and row.ssl_certificate_path.endswith('/fullchain.pem'):
+                key = row.ssl_certificate_path[:-len('fullchain.pem')] + 'privkey.pem'
+            if key:
+                return row.ssl_certificate_path, key
+        return None
 
     @classmethod
     def _domain_cert(cls, domain):

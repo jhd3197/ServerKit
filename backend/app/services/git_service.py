@@ -57,10 +57,18 @@ class GitService:
                             auto_deploy: bool = True,
                             pre_deploy_script: str = None,
                             post_deploy_script: str = None) -> Dict:
-        """Configure Git deployment for an application."""
+        """Configure Git deployment for an application.
+
+        Saving an app that is already configured (e.g. toggling auto-deploy)
+        keeps its webhook token and deploy history: a new token would silently
+        break every webhook URL already registered with the Git provider.
+        Disconnecting removes the config, so reconnecting gets a fresh token.
+        """
         config = cls.get_config()
+        existing = config.get('apps', {}).get(str(app_id)) or {}
 
         app_config = {
+            **existing,
             'app_id': app_id,
             'app_path': app_path,
             'repo_url': repo_url,
@@ -68,10 +76,10 @@ class GitService:
             'auto_deploy': auto_deploy,
             'pre_deploy_script': pre_deploy_script,
             'post_deploy_script': post_deploy_script,
-            'webhook_token': cls._generate_secret()[:16],
-            'created_at': datetime.now().isoformat(),
-            'last_deploy': None,
-            'deploy_count': 0
+            'webhook_token': existing.get('webhook_token') or cls._generate_secret()[:16],
+            'created_at': existing.get('created_at') or datetime.now().isoformat(),
+            'last_deploy': existing.get('last_deploy'),
+            'deploy_count': existing.get('deploy_count', 0),
         }
 
         config.setdefault('apps', {})[str(app_id)] = app_config
@@ -525,6 +533,11 @@ class GitService:
                 try:
                     entry = json.loads(line.strip())
                     if app_id is None or entry.get('app_id') == app_id:
+                        # The log keeps the server's local time with no offset,
+                        # which a browser would read as its own.
+                        if entry.get('started_at'):
+                            entry['timestamp'] = datetime.fromisoformat(
+                                entry['started_at']).astimezone().isoformat()
                         history.append(entry)
                         if len(history) >= limit:
                             break

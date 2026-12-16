@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 445
+    "persistence": 441
   },
   "owners": {
     "api/admin.py": {
@@ -501,8 +501,6 @@
     "api/manifests.py::reset_bootstrap::persistence::db.session.commit()::1",
     "api/manifests.py::scaffold_manifest::persistence::Application.query_active().filter_by(id=app_id).first()::1",
     "api/mobile.py::get_mobile_summary::persistence::SecurityAlert.query.filter_by(resolved=False).count()::1",
-    "api/mobile.py::get_mobile_summary::persistence::Server.query.count()::1",
-    "api/mobile.py::get_offline_data::persistence::Server.query.limit(50).all()::1",
     "api/mobile.py::register_push::persistence::User.query.get(user_id)::1",
     "api/mobile.py::register_push::persistence::db.session.commit()::1",
     "api/notifications.py::get_user_preferences::persistence::User.query.get(current_user_id)::1",
@@ -545,7 +543,6 @@
     "api/recipes.py::start_recipe_run::persistence::db.session.commit()::2",
     "api/recipes.py::submit_recipe_handoff::persistence::DeploymentJob.query.get(job_id)::1",
     "api/secrets_webhooks.py::create_vault::persistence::Workspace.query.get(explicit_ws)::1",
-    "api/servers.py::acknowledge_alert::persistence::SecurityAlert.query.get(alert_id)::1",
     "api/servers.py::compare_server_metrics::persistence::ServerMetrics.query.filter_by(server_id=server_id).order_by(ServerMetrics.timestamp.desc()).limit(limit).all()::1",
     "api/servers.py::create_group::persistence::db.session.add(group)::1",
     "api/servers.py::create_group::persistence::db.session.commit()::1",
@@ -567,7 +564,6 @@
     "api/servers.py::list_groups::persistence::ServerGroup.query.all()::1",
     "api/servers.py::regenerate_token::persistence::db.session.commit()::1",
     "api/servers.py::register_agent::persistence::db.session.commit()::1",
-    "api/servers.py::resolve_alert::persistence::SecurityAlert.query.get(alert_id)::1",
     "api/servers.py::rotate_api_key::persistence::db.session.commit()::1",
     "api/servers.py::set_server_workspace::persistence::Server.query.filter_by(workspace_id=ws.id).count()::1",
     "api/servers.py::set_server_workspace::persistence::Workspace.query.get(target)::1",
