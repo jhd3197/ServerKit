@@ -1,6 +1,7 @@
 id: nodered
 name: Node-RED
 version: "5.0"
+revision: 2
 description: Flow-based programming tool for wiring together hardware devices and APIs
 icon: https://serverkit.ai/imgs/template-icons/nodered.svg
 website: https://nodered.org

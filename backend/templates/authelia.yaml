@@ -1,6 +1,7 @@
 id: authelia
 name: Authelia
 version: "4.39"
+revision: 2
 description: Authentication and authorization server providing 2FA and SSO
 icon: https://serverkit.ai/imgs/template-icons/authelia.png
 website: https://www.authelia.com
@@ -42,10 +43,6 @@ volumes:
     path: /config
     description: Authelia configuration
 
-requirements:
-  memory: 256MB
-  storage: 1GB
-
 # Authelia does not start without a configuration file. Secrets are passed
 # through the environment below rather than written here.
 files:
@@ -75,6 +72,10 @@ files:
       notifier:
         filesystem:
           filename: /config/notification.txt
+
+requirements:
+  memory: 256MB
+  storage: 1GB
 
 compose:
   services:

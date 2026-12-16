@@ -48,7 +48,8 @@ def applications_owned_by(user_id):
 def _live_name_clash(app):
     """Another LIVE app already using this one's name, if any."""
     return (Application.query_active()
-            .filter(Application.name == app.name, Application.id != app.id)
+            .filter(Application.name == app.name, Application.id != app.id,
+                    Application.server_id == app.server_id)
             .first())
 
 
@@ -79,20 +80,14 @@ def pre_restore_application(app):
                 f'(app #{clash.id}). Rename one of them first, or leave this in '
                 f'the bin.')
 
-    if app.root_path and not os.path.exists(app.root_path):
+    if not app.server_id and app.root_path and not os.path.exists(app.root_path):
         return (f'its files are gone from {app.root_path}, so restoring the '
                 f'record would give you an app with nothing to serve')
 
     return None
 
 
-def on_restore_application(app):
-    """Re-publish a restored app. Returns a notice string, or None.
-
-    Deliberately does NOT start containers — see the module docstring.
-    """
-    notices = []
-
+def _restore_local_routes(app, notices):
     # Re-open any public ports the app declared. Best-effort: a firewall that
     # refuses is worth telling the user about, not worth failing the restore.
     try:
@@ -116,6 +111,15 @@ def on_restore_application(app):
         logger.warning('Restore %s: vhost rewrite failed: %s', app.name, exc)
         notices.append(f'its vhost could not be rewritten ({exc})')
 
+
+def on_restore_application(app):
+    """Re-publish a restored app without automatically starting containers."""
+    notices = []
+    if app.server_id:
+        notices.append('verify the files and routing on the remote host before starting')
+    else:
+        _restore_local_routes(app, notices)
+
     # Re-enable exactly the cron jobs the delete suspended.
     try:
         resumed = CronService.resume_for_application(app.id)
@@ -129,6 +133,67 @@ def on_restore_application(app):
     return f'“{app.name}” is back: ' + '; '.join(notices) + '.'
 
 
+def app_for_purge_preview(app_id):
+    """Include tombstones so the recycle bin uses the same purge preview."""
+    return db.session.get(Application, app_id)
+
+
+def _managed_tree(app):
+    """Return the app directory eligible for deletion under the current policy."""
+    from app import paths
+    if getattr(app, 'server_id', None) or app.source == 'manual' or not app.root_path:
+        return None
+    base = os.path.abspath(paths.APPS_DIR)
+    root = os.path.abspath(app.root_path)
+    return root if root.startswith(base + os.sep) and os.path.exists(root) else None
+
+
+def purge_impact(app, remove_data):
+    """Admin-only inventory. Never return raw Compose config or attachment credentials."""
+    from app.models.app_attachment import AppAttachment
+    from app.services.docker_service import DockerService
+
+    attached = (db.session.query(Application.id, Application.name, Application.deleted_at,
+                                 AppAttachment.kind)
+                .join(AppAttachment, AppAttachment.app_id == Application.id)
+                .filter(AppAttachment.service_app_id == app.id)
+                .order_by(Application.name, AppAttachment.kind))
+    result = {
+        'app_id': app.id, 'in_recycle_bin': app.is_deleted,
+        'remote': bool(app.server_id), 'remove_data': bool(remove_data and not app.server_id),
+        'remove_directory': bool(remove_data and _managed_tree(app)),
+        'volumes_verified': True, 'volumes': [],
+        'consumers': [{'app_id': row.id, 'name': row.name, 'kind': row.kind,
+                       'in_recycle_bin': row.deleted_at is not None} for row in attached],
+    }
+    if app.app_type != 'docker' or not app.root_path:
+        return result
+    # Resolve against the same directory and Compose defaults as the purge
+    # hook. An unavailable engine is different from a verified empty list.
+    result['volumes_verified'] = False
+    if app.server_id:
+        return result
+    try:
+        lookup = DockerService.get_compose_config(app.root_path)
+        if not lookup.get('success') or not isinstance(lookup.get('config'), dict):
+            return result
+        config = lookup['config']
+        volumes = []
+        for key, spec in (config.get('volumes') or {}).items():
+            spec = spec or {}
+            external = bool(spec.get('external'))
+            name = spec.get('name')
+            if not name and not external and config.get('name'):
+                name = f"{config['name']}_{key}"
+            volumes.append({'name': name or key, 'resolved': bool(name),
+                            'external': external, 'remove': bool(remove_data and not external)})
+        result['volumes'] = volumes
+        result['volumes_verified'] = all(v['resolved'] for v in volumes)
+    except Exception:
+        logger.warning('Could not inspect named volumes for app %s', app.id)
+    return result
+
+
 def on_purge_application(app):
     """The irreversible half of deleting an app.
 
@@ -136,18 +201,14 @@ def on_purge_application(app):
     explicit purge and the retention sweep). Anything here is unrecoverable by
     definition, which is exactly why it is not on the delete path.
     """
-    from app import paths
     from app.services.docker_service import DockerService
 
-    # A purge normally reclaims the volumes -- that is most of what it is for.
-    # `_purge_remove_data` is the one exception: DELETE ?purge=true skips the
-    # bin, and the caller may have said `?remove_data=false` (or be uninstalling
-    # a database ENGINE, which defaults to preserving its volumes because losing
-    # the data is the only irreversible part of that uninstall). The flag is
-    # stamped on the row by that route; the retention sweep sets nothing and so
-    # gets the default.
-    remove_data = getattr(app, '_purge_remove_data', True)
-    if app.app_type == 'docker' and app.root_path:
+    # The retention sweep and the explicit purge share the same default.
+    from app.services.database_engine_service import default_remove_data
+    remove_data = getattr(app, '_purge_remove_data', None)
+    if remove_data is None:
+        remove_data = default_remove_data(app)
+    if app.app_type == 'docker' and app.root_path and not getattr(app, 'server_id', None):
         try:
             DockerService.compose_down(app.root_path, volumes=remove_data,
                                        remove_orphans=True)
@@ -163,11 +224,10 @@ def on_purge_application(app):
     # had, and removing that would destroy data ServerKit never created — the
     # same guard delete_app has always carried.
     try:
-        base = os.path.abspath(paths.APPS_DIR)
-        root = os.path.abspath(app.root_path) if app.root_path else None
-        if (app.source != 'manual' and root
-                and root.startswith(base + os.sep)
-                and os.path.exists(root)):
+        root = _managed_tree(app)
+        # A relative bind mount can contain the entire database. Keep the
+        # managed tree (including its recovery marker) with retained volumes.
+        if remove_data and root:
             shutil.rmtree(root)
     except Exception as exc:                            # noqa: BLE001
         logger.warning('Purge %s: root path removal failed: %s', app.name, exc)
@@ -180,15 +240,9 @@ def on_purge_application(app):
         logger.warning('Purge %s: cron detach failed: %s', app.name, exc)
 
 
-def suspend_application(app, user_id=None):
-    """Tombstone an app and stop it serving. The reversible half of a delete.
-
-    Returns a dict of what happened, in the shape `delete_app` already reports.
-    """
+def _suspend_local_runtime(app, results):
     from app.services.docker_service import DockerService
     from app.services.nginx_service import NginxService
-
-    results = {'docker': None, 'nginx': None, 'cron': None, 'firewall': None}
 
     try:
         from app.services.app_port_service import AppPortService
@@ -219,6 +273,19 @@ def suspend_application(app, user_id=None):
             results['nginx'] = {'success': True}
         except Exception as exc:                        # noqa: BLE001
             results['nginx'] = {'error': str(exc)}
+
+
+def suspend_application(app, user_id=None):
+    """Stop the selected host's app, then tombstone the record."""
+    results = {'docker': None, 'nginx': None, 'cron': None, 'firewall': None}
+    if app.server_id:
+        # A remote app may have a namesake at the same path on this host.
+        # If the agent cannot confirm the stop, keep the app manageable.
+        from app.services.application_lifecycle_service import stop_application
+        stop_application(app, user_id=user_id)
+        results['docker'] = {'success': True}
+    else:
+        _suspend_local_runtime(app, results)
 
     try:
         results['cron'] = {'suspended': CronService.suspend_for_application(app.id)}

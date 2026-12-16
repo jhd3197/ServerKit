@@ -72,14 +72,14 @@ Escolha um template ou use seu próprio código. Veja as duas formas de implanta
 ## 📊 Em Números
 
 <!-- BEGIN GENERATED MEASUREMENTS -->
-Registro: **2026-09-05**. [Definições, medições e comandos de reprodução](METRICS.md).
+Inventário do código **2026-12-16** · Compilação da interface **2026-12-16** · [Definições e comandos de reprodução](METRICS.md)
 
 | | |
 |---|---|
-| **1.212** declarações de rotas do núcleo | em **104** declarações de blueprints em `backend/app/api`; inventário do código, sem extensões |
-| **118** templates de apps incluídos | arquivos YAML de apps no diretório raiz; templates de extensões de banco são contados separadamente |
-| **5.089** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |
-| **3,31 MB** de JS/CSS no total, comprimido com gzip | inclui módulos sob demanda, idiomas e adaptadores de dependências; exclui fontes e imagens |
+| **1.245** declarações de rotas do núcleo | em **109** declarações de blueprints em `backend/app/api`; inventário do código, sem extensões |
+| **121** templates de apps incluídos | arquivos YAML de apps no diretório raiz; templates de extensões de banco são contados separadamente |
+| **6.522** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |
+| **3,87 MB** de JS/CSS no total, comprimido com gzip | inclui módulos sob demanda, idiomas e adaptadores de dependências; exclui fontes e imagens |
 | **$0** de licença | Licença MIT, sem assinaturas ou taxas por usuário |
 
 Os valores gzip somam arquivos comprimidos separadamente no nível 9; não são tempos de carregamento medidos. A RAM e o tamanho da imagem dependem da compilação, plataforma e carga de trabalho.

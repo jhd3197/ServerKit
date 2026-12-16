@@ -1,6 +1,7 @@
 id: php-app
 name: PHP Application
 version: "8.3"
+revision: 2
 description: Custom PHP application with Apache. Uses security-patched PHP 8.3. Perfect for Laravel, WordPress themes, or any PHP project.
 icon: https://serverkit.ai/imgs/template-icons/php-app.svg
 website: https://www.php.net
@@ -17,9 +18,9 @@ variables:
     default: "8100"
     hidden: true
   - name: PHP_VERSION
-    description: PHP version (minimum 8.3.36)
+    description: PHP version (minimum 8.3.37)
     type: string
-    default: "8.3.36"
+    default: "8.3.37"
 
 ports:
   - port: 8100
@@ -38,7 +39,7 @@ requirements:
 compose:
   services:
     app:
-      image: php:${PHP_VERSION:-8.3.36}-apache
+      image: php:${PHP_VERSION:-8.3.37}-apache
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

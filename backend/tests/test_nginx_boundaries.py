@@ -15,7 +15,8 @@ ALLOWED_IMPORTS = {
     'templates.py': set(),
     'validation.py': {'re'},
     'compression.py': {'re', '.templates'},
-    'rendering.py': {'re', 'dataclasses', 'typing', '.templates', '.validation'},
+    'traffic.py': {'re', 'hashlib', 'json', '.templates'},
+    'rendering.py': {'re', 'dataclasses', 'typing', '.templates', '.validation', '.traffic'},
 }
 RENDER_METHODS = {
     'render_site_config', '_with_wordpress_protection', '_with_immutable_assets',

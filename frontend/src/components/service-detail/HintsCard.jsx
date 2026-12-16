@@ -33,24 +33,32 @@ export default function HintsCard({ app }) {
             };
         case 'app_bound':
             return {
-                signal: t('app.hints.appBoundSignal', 'p95 {{ms}} ms while the service uses {{cpu}}% CPU and its database is idle.', { ms: p.p95_ms, cpu: p.cpu }),
-                hint: t('app.hints.appBound', 'The service itself is the bottleneck. Cache whole pages in front of it, or give it a bigger server.'),
+                signal: p.database_sampled
+                    ? t('app.hints.appBoundSignal', 'This minute, p95 is {{ms}} ms and service CPU is {{cpu}}%. Linked databases have low CPU usage.', { ms: p.p95_ms, cpu: p.cpu })
+                    : t('app.hints.appCpuSignal', 'This minute, p95 is {{ms}} ms and service CPU is {{cpu}}%.', { ms: p.p95_ms, cpu: p.cpu }),
+                hint: t('app.hints.appBound', 'Check CPU usage under load. Caching public pages may reduce service work.'),
                 failure: t('app.hints.appBoundFailure', 'A cached page can be stale for up to its lifetime.'),
+            };
+        case 'database_cpu_missing':
+            return {
+                signal: t('app.hints.missingCpuSignal', 'CPU data unavailable for {{databases}}.', { databases: p.databases }),
+                hint: t('app.hints.missingCpu', 'Check container metrics before choosing a cache or resizing the service.'),
+                failure: t('app.hints.missingCpuFailure', 'The database could still be busy.'),
             };
         case 'database_bound':
             return {
                 signal: p.share
-                    ? t('app.hints.dbBoundSignalShare', 'p95 {{ms}} ms while {{db}} uses {{cpu}}% CPU; one query takes {{share}}% of its time.', { ms: p.p95_ms, db: p.database, cpu: p.cpu, share: p.share })
-                    : t('app.hints.dbBoundSignal', 'p95 {{ms}} ms while {{db}} uses {{cpu}}% CPU.', { ms: p.p95_ms, db: p.database, cpu: p.cpu }),
+                    ? t('app.hints.dbBoundSignalShare', 'This minute, p95 is {{ms}} ms and {{db}} CPU is {{cpu}}%. One query accounts for {{share}}% of reported query time.', { ms: p.p95_ms, db: p.database, cpu: p.cpu, share: p.share })
+                    : t('app.hints.dbBoundSignal', 'This minute, p95 is {{ms}} ms and {{db}} CPU is {{cpu}}%.', { ms: p.p95_ms, db: p.database, cpu: p.cpu }),
                 hint: p.share
                     ? t('app.hints.dbBoundRepeated', 'The same query dominates: cache its result, or add an index for it (see the query in the database Insights tab).')
-                    : t('app.hints.dbBound', 'The database is the bottleneck. Look at its top queries for a missing index, or cache what is read most.'),
+                    : t('app.hints.dbBound', 'Check the top queries for missing indexes.'),
                 failure: t('app.hints.dbBoundFailure', 'Cached data can be stale; invalidate on write.'),
             };
         case 'deploy_errors':
             return {
                 signal: t('app.hints.deployErrorsSignal', '{{count}} server errors during deploys in the last 24 hours.', { count: p.errors }),
-                hint: t('app.hints.deployErrors', 'Visitors hit the gap while the old container stops and the new one starts. Slot deploys will keep the old copy serving until the new one passes its health check.'),
+                hint: t('app.hints.deployErrors', 'Check deploy logs for a restart gap. Slot deploys keep the old copy serving until the new one passes its health check.'),
                 failure: t('app.hints.deployErrorsFailure', 'Two copies run briefly during the switch; a migration must work with both.'),
             };
         case 'low_hit_ratio':

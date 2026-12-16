@@ -1,6 +1,7 @@
 id: zigbee2mqtt
 name: Zigbee2MQTT
 version: "2.14"
+revision: 2
 description: Bridge Zigbee devices to MQTT without proprietary bridges or gateways
 icon: https://serverkit.ai/imgs/template-icons/zigbee2mqtt.png
 website: https://www.zigbee2mqtt.io
@@ -42,7 +43,7 @@ requirements:
 compose:
   services:
     zigbee2mqtt:
-      image: koenkk/zigbee2mqtt:${VERSION:-2.14.3}
+      image: koenkk/zigbee2mqtt:${VERSION:-2.14.4}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:

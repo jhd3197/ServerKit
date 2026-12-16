@@ -1,6 +1,8 @@
 id: mattermost
 name: Mattermost
-version: "9.2"
+version: "12.2"
+revision: 2
+manual_upgrade_from: ["9.2"]
 description: Open-source Slack alternative for secure team collaboration and messaging
 icon: https://serverkit.ai/imgs/template-icons/mattermost.png
 website: https://mattermost.com
@@ -43,6 +45,9 @@ volumes:
   - name: plugins
     path: /mattermost/plugins
     description: Mattermost plugins
+  - name: client-plugins
+    path: /mattermost/client/plugins
+    description: Mattermost plugin web assets
 
 requirements:
   memory: 2GB
@@ -51,7 +56,7 @@ requirements:
 compose:
   services:
     mattermost:
-      image: mattermost/mattermost-team-edition:${VERSION:-9.2}
+      image: mattermost/mattermost-team-edition:${VERSION:-12.2}
       container_name: ${APP_NAME}
       restart: unless-stopped
       security_opt:
@@ -69,6 +74,7 @@ compose:
         - mattermost_logs:/mattermost/logs
         - mattermost_config:/mattermost/config
         - mattermost_plugins:/mattermost/plugins
+        - mattermost_client_plugins:/mattermost/client/plugins
       ports:
         - "${HTTP_PORT}:8065"
       depends_on:
@@ -96,4 +102,5 @@ compose:
     mattermost_logs:
     mattermost_config:
     mattermost_plugins:
+    mattermost_client_plugins:
     mattermost_db:

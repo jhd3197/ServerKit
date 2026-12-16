@@ -18,7 +18,7 @@ import pytest
 from app.services.template_service import TemplateService
 
 
-TEMPLATE_BODY = b"name: Demo\nversion: '1.0'\nservices:\n  web:\n    image: demo:1\n"
+TEMPLATE_BODY = b"id: demo\nname: Demo\nversion: '1.0'\ndescription: Demo\ncompose:\n  services:\n    web:\n      image: demo:1\n"
 TEMPLATE_SHA = hashlib.sha256(TEMPLATE_BODY).hexdigest()
 
 
@@ -183,7 +183,7 @@ def test_checksum_comparison_ignores_case_and_padding(tmp_path):
 
 def test_one_bad_template_does_not_abort_the_rest(tmp_path):
     """A poisoned entry must not stop the good ones from syncing."""
-    good = b"name: Good\n"
+    good = TEMPLATE_BODY.replace(b'demo', b'good')
     index = {'templates': [
         {'id': 'bad', 'sha256': 'de' * 32},
         {'id': 'good', 'sha256': hashlib.sha256(good).hexdigest()},

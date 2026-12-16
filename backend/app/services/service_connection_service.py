@@ -53,19 +53,16 @@ _PLACEHOLDER = re.compile(r'\{(\w+)(?:\.(\w+))?\}')
 
 
 def _template_for(app) -> Optional[Dict]:
-    from app.services.database_engine_service import app_template_id
-    from app.services.template_service import TemplateService
-
-    template_id = app_template_id(app)
-    if not template_id:
-        return None
-    fetched = TemplateService.get_template(template_id)
-    return fetched['template'] if fetched.get('success') else None
+    from app.services.database_engine_service import installed_template
+    return installed_template(app)
 
 
-def _install_variables(app) -> Dict[str, str]:
+def _install_variables(app, expected_id=None) -> Dict[str, str]:
     from app.services.database_engine_service import _install_info
-    variables = (_install_info(app) or {}).get('variables') or {}
+    marker = _install_info(app) or {}
+    variables = marker.get('variables')
+    if not isinstance(variables, dict) or (expected_id and marker.get('template_id') != expected_id):
+        return {}
     return {str(k): '' if v is None else str(v) for k, v in variables.items()}
 
 
@@ -107,10 +104,18 @@ class ServiceConnectionService:
             return None
         declared = declared or {}
 
-        variables = _install_variables(app)
+        variables = _install_variables(app, template.get('id') if engine else None)
         port = declared.get('port') or container_port(template, engine.get('port_var'))
         password = variables.get(engine.get('admin_password_var') or '', '')
         user = engine.get('admin_user') or ''
+        if template.get('_registry_v1'):
+            # The standalone MongoDB recipe allowed a custom administrator.
+            # Keep marker values inside the connection resolver, never in the catalog.
+            user_var = template['engine'].get('admin_user_var')
+            if user_var:
+                user = variables.get(user_var, '')
+            if not password or (user_var and not user):
+                return None
         database = variables.get(engine.get('database_var') or '', '')
         ctx = {
             'host': app.name,
@@ -202,7 +207,8 @@ class ServiceConnectionService:
         """An app with attachments reaches its services by name (a Grafana data
         source, a bucket endpoint) even when no env reference names them."""
         from app.models.app_attachment import AppAttachment
-        return AppAttachment.query.filter_by(app_id=app.id).first() is not None
+        return any(not row.details.get('cleanup_pending')
+                   for row in AppAttachment.query.filter_by(app_id=app.id))
 
     @classmethod
     def needs_shared_network(cls, app) -> bool:

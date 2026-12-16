@@ -1,6 +1,7 @@
 id: mosquitto
 name: Eclipse Mosquitto
 version: "2.0"
+revision: 2
 description: Lightweight MQTT message broker for IoT and home automation
 icon: https://serverkit.ai/imgs/template-icons/mosquitto.svg
 website: https://mosquitto.org

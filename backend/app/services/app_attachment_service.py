@@ -17,20 +17,30 @@ else uses:
     vault. The ``AWS_*`` names most S3 SDKs read resolve the same way.
 
 Nothing is redeployed here; the caller decides (the new env reaches the app on
-its next deploy or restart). Detaching deletes the key, its secret and the env
-vars the attach wrote, and keeps the bucket and its objects. Data is never
-deleted by a detach.
+its next deploy or restart). Existing settings block attachment. Detach removes
+only unchanged settings owned by the attachment. Failed external revocations
+remain visible and retryable. Buckets and their objects are always retained.
 """
 import re
+import uuid
+from contextlib import contextmanager
 from typing import Dict, Tuple
 
+from sqlalchemy.exc import IntegrityError
+
 from app import db
+from app.models.app_attachment import AppAttachment
+from app.services.env_service import EnvService
 
 VAULT_SLUG = 'serverkit-attachments'
 VAULT_NAME = 'Service attachments'
 
 
 class AttachmentError(Exception):
+    pass
+
+
+class AttachmentConflict(AttachmentError):
     pass
 
 
@@ -125,12 +135,10 @@ class AppAttachmentService:
 
     @staticmethod
     def list_for_app(app):
-        from app.models.app_attachment import AppAttachment
         return AppAttachment.query.filter_by(app_id=app.id).order_by(AppAttachment.id).all()
 
     @staticmethod
     def get(app, attachment_id):
-        from app.models.app_attachment import AppAttachment
         return AppAttachment.query.filter_by(id=attachment_id, app_id=app.id).first()
 
     @staticmethod
@@ -195,163 +203,266 @@ class AppAttachmentService:
         return [a for a in Application.query_active().order_by(Application.name).all()
                 if cls._connection_env(a, kind)]
 
+    @staticmethod
+    def consumer_options(app):
+        """Only names and key provenance leave the service. Never preview values."""
+        from app.services.compose_env_service import ComposeEnvService
+
+        services = ComposeEnvService.service_definitions(app)
+        targets = {}
+        for name, spec in services.items():
+            if not isinstance(spec, dict) or spec.get('network_mode'):
+                continue
+            env = spec.get('environment') or {}
+            # Compose accepts either mappings or a list of KEY=value strings.
+            targets[name] = (set(env) if isinstance(env, dict) else
+                             {str(item).split('=', 1)[0] for item in env})
+        view = EnvService.get_effective_env_view(app.id)
+        if not view['complete']:
+            raise AttachmentConflict('Could not verify the existing environment')
+        keys = {entry['key'] for entry in view['env_vars']}
+        if (app.compose_file or services) and not targets:
+            raise AttachmentConflict('No readable Compose service can join the shared network')
+        return list(targets), {'managed': keys, 'compose': targets}
+
     @classmethod
-    def attach(cls, app, service_app, kind, user_id=None):
+    def preview(cls, service_app, kind, existing_keys):
         if kind == 'storage':
-            return cls.attach_storage(app, service_app, user_id=user_id)
+            keys = list(_storage_env('', '', '', ''))
+        elif kind in GRAFANA_KINDS:
+            return {'env_keys': [], 'conflicts': []}
+        elif service_app is None:
+            # First provider is the default offered for one-click install.
+            keys = list(CONNECTION_KINDS[kind][0][1])
+        else:
+            keys = list(cls._connection_env(service_app, kind) or {})
+        return {
+            'env_keys': keys,
+            'conflicts': sorted(existing_keys['managed'].intersection(keys)),
+            'target_conflicts': {
+                name: sorted(values.intersection(keys))
+                for name, values in existing_keys['compose'].items()
+            },
+        }
+
+    @staticmethod
+    def _existing(app, service_app, kind, target_service=None):
+        if service_app.id == app.id:
+            raise AttachmentError('A service cannot be attached to itself')
+        if service_app.server_id != app.server_id:
+            raise AttachmentError('Both services must run on the same server')
+        if app.server_id and kind in ('storage', *GRAFANA_KINDS):
+            raise AttachmentError('This provisioner requires a local service')
+        existing = AppAttachment.query.filter_by(app_id=app.id, kind=kind).first()
+        if existing is not None:
+            if existing.details.get('cleanup_pending'):
+                raise AttachmentConflict('Retry cleanup before attaching again')
+            if existing.service_app_id != service_app.id:
+                raise AttachmentConflict(f'This app already has {kind} attached. Detach it first.')
+            if target_service and existing.details.get('target_service') != target_service:
+                raise AttachmentConflict('This attachment targets another service')
+        return existing
+
+    @classmethod
+    def _prepare(cls, app, service_app, kind, target_service):
+        targets, existing = cls.consumer_options(app)
+        if not target_service and len(targets) == 1:
+            target_service = targets[0]
+        if (targets or target_service) and target_service not in targets:
+            raise AttachmentError('Choose a consumer service from this Compose project')
+        plan = cls.preview(service_app, kind, existing)
+        conflicts = set(plan['conflicts']).union(plan['target_conflicts'].get(target_service, []))
+        if conflicts:
+            raise AttachmentConflict('Existing settings would be replaced: ' + ', '.join(sorted(conflicts)))
+        return target_service
+
+    @staticmethod
+    def _write_env(row, env, target, user_id, batch_id):
+        revisions = {}
+        for name, (mode, value) in env.items():
+            write = EnvService.set_env_reference if mode == 'ref' else EnvService.set_env_var
+            var, created, error = write(row.app_id, name, value, user_id=user_id,
+                                        target_service=target, batch_id=batch_id, commit=False)
+            if error:
+                raise AttachmentError(f'Could not set {name}: {error}')
+            if not created:
+                # An edit landed after preview. Roll back the whole batch.
+                raise AttachmentConflict(f'The setting {name} changed. Try again.')
+            revisions[name] = EnvService.owned_revision(var)
+        row.details = {**row.details, 'env_keys': list(env),
+                       'target_service': target, 'env_revisions': revisions}
+
+    @classmethod
+    @contextmanager
+    def _provision(cls, app, service_app, kind, admin=None):
+        """Own the local transaction and compensate only resources we created."""
+        identity = dict(app_id=app.id, service_app_id=service_app.id, kind=kind)
+        row = AppAttachment(**identity)
+        try:
+            db.session.add(row)
+            # Claim the unique app/kind pair before issuing any external key.
+            db.session.flush()
+            yield row
+            db.session.commit()
+        except Exception as exc:
+            details = row.details if row.details_json else {}
+            db.session.rollback()
+            if details.get('access_key_id') or details.get('datasource_uid'):
+                pending = AppAttachment(**identity)
+                pending.details = cls._pending(details)
+                if cls._revoke(pending, admin):
+                    db.session.add(pending)
+                    db.session.commit()
+                    raise AttachmentError('Provisioning failed. Retry cleanup in Attached services.') from exc
+            if isinstance(exc, AttachmentError):
+                raise
+            if isinstance(exc, IntegrityError):
+                raise AttachmentConflict('Settings changed during attachment. Refresh and retry.') from exc
+            raise AttachmentError('Service setup failed. Local changes were rolled back.') from exc
+
+    @classmethod
+    def attach(cls, app, service_app, kind, user_id=None, target_service=None):
+        if kind == 'storage':
+            return cls.attach_storage(app, service_app, user_id=user_id, target_service=target_service)
         if kind in GRAFANA_KINDS:
             return cls.attach_grafana_source(app, service_app, kind)
         if kind not in CONNECTION_KINDS:
             raise AttachmentError(f'Unknown attachment kind: {kind}')
-        return cls.attach_connection(app, service_app, kind, user_id=user_id)
+        return cls.attach_connection(app, service_app, kind, user_id=user_id, target_service=target_service)
 
     @classmethod
-    def attach_connection(cls, app, service_app, kind, user_id=None):
-        """Point the app's env at ``service_app``'s URL for ``kind``."""
-        from app.models.app_attachment import AppAttachment
-        from app.services.env_service import EnvService
-
-        if service_app.id == app.id:
-            raise AttachmentError('A service cannot be attached to itself')
+    def attach_connection(cls, app, service_app, kind, user_id=None, target_service=None):
+        existing = cls._existing(app, service_app, kind, target_service)
+        if existing is not None:
+            return existing, False
         only = CONSUMER_ONLY.get(kind)
         if only and cls._template_and_engine(app)[0].get('id') != only:
             raise AttachmentError(f'Only a {only} install can attach {kind}')
-        env = cls._connection_env(service_app, kind)
-        if not env:
+        sources = cls._connection_env(service_app, kind)
+        if not sources:
             raise AttachmentError(f'{service_app.name} cannot be used as a {kind}')
-        existing = AppAttachment.query.filter_by(app_id=app.id, kind=kind).first()
-        if existing is not None:
-            if existing.service_app_id != service_app.id:
-                raise AttachmentError(f'This app already has a {kind} attached; detach it first')
-            return existing, False
-        for env_key, source in env.items():
+        target = cls._prepare(app, service_app, kind, target_service)
+        env = {}
+        for name, source in sources.items():
             if source.startswith('='):
-                _v, _c, error = EnvService.set_env_var(app.id, env_key, source[1:], user_id=user_id)
+                env[name] = ('value', source[1:])
             else:
-                ref = {'kind': 'service', 'service': service_app.name, 'property': source}
-                _v, _c, error = EnvService.set_env_reference(app.id, env_key, ref, user_id=user_id)
-            if error:
-                raise AttachmentError(f'Could not set {env_key}: {error}')
-        row = AppAttachment(app_id=app.id, service_app_id=service_app.id, kind=kind)
-        row.details = {'env_keys': list(env)}
-        db.session.add(row)
-        db.session.commit()
+                env[name] = ('ref', {'kind': 'service', 'service': service_app.name, 'property': source})
+        batch = EnvService.begin_attachment_batch(app.id, user_id)
+        with cls._provision(app, service_app, kind) as row:
+            cls._write_env(row, env, target, user_id, batch)
         return row, True
 
-    # -- storage ---------------------------------------------------------------
-
     @classmethod
-    def attach_storage(cls, app, service_app, user_id=None, admin=None):
-        """Bucket + scoped key for ``app`` on ``service_app``. Idempotent: an
-        app already attached to the same service gets its existing row back."""
-        from app.models.app_attachment import AppAttachment
-        from app.services.env_service import EnvService
+    def attach_storage(cls, app, service_app, user_id=None, admin=None, target_service=None):
         from app.services.garage_admin import GarageAdmin, GarageError
 
-        if service_app.id == app.id:
-            raise AttachmentError('A service cannot be attached to itself')
+        existing = cls._existing(app, service_app, 'storage', target_service)
+        if existing is not None:
+            return existing, False
         if cls._provisioner(service_app) != 'garage':
             raise AttachmentError(f'{service_app.name} is not an object storage service')
-        existing = AppAttachment.query.filter_by(app_id=app.id, kind='storage').first()
-        if existing is not None:
-            if existing.service_app_id != service_app.id:
-                raise AttachmentError('This app already has storage attached; detach it first')
-            return existing, False
-
+        target = cls._prepare(app, service_app, 'storage', target_service)
         admin = admin or GarageAdmin(service_app.name)
         bucket = _bucket_name(app.name)
         try:
             admin.ensure_layout()
             bucket_id = admin.ensure_bucket(bucket)
-            key = admin.create_key(f'serverkit-{app.name}')
-            admin.allow(bucket_id, key['access_key_id'])
         except GarageError as exc:
-            raise AttachmentError(f'Storage setup failed: {exc}') from exc
+            raise AttachmentError('Storage bucket setup failed') from exc
 
-        secret_name = f'{app.name}.s3-secret-key'
-        cls._store_secret(secret_name, key['secret_access_key'], user_id)
-
-        env = _storage_env(service_app.name, bucket, key['access_key_id'],
-                           f'{VAULT_SLUG}/{secret_name}')
-        for env_key, (mode, value) in env.items():
-            if mode == 'ref':
-                _v, _c, error = EnvService.set_env_reference(app.id, env_key, value, user_id=user_id)
-            else:
-                _v, _c, error = EnvService.set_env_var(app.id, env_key, value, user_id=user_id)
-            if error:
-                raise AttachmentError(f'Could not set {env_key}: {error}')
-
-        row = AppAttachment(app_id=app.id, service_app_id=service_app.id, kind='storage')
-        row.details = {'bucket': bucket, 'bucket_id': bucket_id,
-                       'access_key_id': key['access_key_id'],
-                       'secret_name': secret_name, 'env_keys': sorted(env)}
-        db.session.add(row)
-        db.session.commit()
+        batch = EnvService.begin_attachment_batch(app.id, user_id)
+        with cls._provision(app, service_app, 'storage', admin) as row:
+            key = admin.create_key(f'serverkit-{app.name}')
+            row.details = {'bucket': bucket, 'bucket_id': bucket_id, 'access_key_id': key['access_key_id']}
+            admin.allow(bucket_id, key['access_key_id'])
+            secret_name = f'app-{app.id}-{uuid.uuid4().hex}.s3-secret-key'
+            secret = cls._store_secret(secret_name, key['secret_access_key'], user_id)
+            row.details = {**row.details, 'secret_name': secret_name,
+                           'secret_revision': EnvService.owned_revision(secret)}
+            env = _storage_env(service_app.name, bucket, key['access_key_id'],
+                               f'{VAULT_SLUG}/{secret_name}')
+            cls._write_env(row, env, target, user_id, batch)
         return row, True
 
     @classmethod
     def attach_grafana_source(cls, app, service_app, kind, grafana=None):
-        """Create ``service_app`` as a data source on the Grafana ``app``."""
-        from app.models.app_attachment import AppAttachment
         from app.services.grafana_provisioner import GrafanaError, GrafanaProvisioner
         from app.services.service_connection_service import ServiceConnectionService
 
+        existing = cls._existing(app, service_app, kind)
+        if existing is not None:
+            return existing, False
         if not cls.is_grafana(app):
             raise AttachmentError(f'Only a Grafana install can attach {kind}')
         if not GRAFANA_KINDS[kind](*cls._template_and_engine(service_app)):
             raise AttachmentError(f'{service_app.name} cannot be used as {kind}')
-        existing = AppAttachment.query.filter_by(app_id=app.id, kind=kind).first()
-        if existing is not None:
-            if existing.service_app_id != service_app.id:
-                raise AttachmentError(f'This Grafana already has {kind} attached; detach it first')
-            return existing, False
         url, error = ServiceConnectionService.resolve(service_app, 'url')
         if error:
             raise AttachmentError(error)
         try:
             grafana = grafana or GrafanaProvisioner.for_app(app)
+        except GrafanaError as exc:
+            raise AttachmentError('Could not connect to Grafana') from exc
+        with cls._provision(app, service_app, kind, grafana) as row:
             uid = grafana.upsert_datasource(kind, service_app.name, url)
+            row.details = {'datasource_uid': uid, 'env_keys': []}
             if kind == 'metrics':
                 grafana.import_dashboard(uid)
-        except GrafanaError as exc:
-            raise AttachmentError(f'Grafana setup failed: {exc}') from exc
-        row = AppAttachment(app_id=app.id, service_app_id=service_app.id, kind=kind)
-        row.details = {'datasource_uid': uid, 'env_keys': []}
-        db.session.add(row)
-        db.session.commit()
         return row, True
+
+    @staticmethod
+    def _pending(details):
+        pending = {k: details[k] for k in ('bucket', 'access_key_id', 'datasource_uid') if k in details}
+        return {**pending, 'cleanup_pending': True, 'env_keys': []}
+
+    @staticmethod
+    def _revoke(attachment, admin):
+        from app.services.garage_admin import GarageAdmin
+        from app.services.grafana_provisioner import GrafanaProvisioner
+
+        details = attachment.details
+        try:
+            if details.get('access_key_id'):
+                (admin or GarageAdmin(attachment.service_app.name)).delete_key(details['access_key_id'])
+            elif details.get('datasource_uid'):
+                (admin or GrafanaProvisioner.for_app(attachment.application)).delete_datasource(
+                    details['datasource_uid'])
+        except Exception:
+            resource = 'Key could not be revoked' if details.get('access_key_id') else 'Data source could not be removed'
+            return resource + '. Retry cleanup when the service is available.'
+        return None
 
     @classmethod
     def detach(cls, attachment, user_id=None, admin=None):
-        """Remove the key, its secret and the env the attach wrote. Keeps the
-        bucket and its data."""
-        from app.services.env_service import EnvService
-        from app.services.garage_admin import GarageAdmin, GarageError
-
         details = attachment.details
-        warning = None
-        if attachment.kind == 'storage' and details.get('access_key_id'):
-            admin = admin or GarageAdmin(attachment.service_app.name)
-            try:
-                admin.delete_key(details['access_key_id'])
-            except GarageError as exc:
-                # The service may already be gone or stopped; the key is
-                # useless without the env, and the row must still go.
-                warning = f'Key could not be revoked on {attachment.service_app.name}: {exc}'
-        if details.get('datasource_uid'):
-            from app.services.grafana_provisioner import GrafanaError, GrafanaProvisioner
-            try:
-                (admin or GrafanaProvisioner.for_app(attachment.application)).delete_datasource(
-                    details['datasource_uid'])
-            except GrafanaError as exc:
-                warning = f'Data source could not be removed from Grafana: {exc}'
-        for env_key in details.get('env_keys') or []:
-            EnvService.delete_env_var(attachment.app_id, env_key, user_id=user_id)
-        if details.get('secret_name'):
-            cls._delete_secret(details['secret_name'])
-        db.session.delete(attachment)
-        db.session.commit()
-        return warning
+        warnings = []
+        try:
+            if not details.get('cleanup_pending'):
+                batch = EnvService.begin_attachment_batch(attachment.app_id, user_id)
+                revisions = details.get('env_revisions') or {}
+                kept = [key for key in details.get('env_keys', [])
+                        if not EnvService.remove_owned(attachment.app_id, key, revisions.get(key),
+                                                       user_id, batch)]
+                if kept:
+                    warnings.append('Kept edited or unverified settings: ' + ', '.join(kept))
+                if details.get('secret_name') and not cls._delete_secret(
+                        details['secret_name'], details.get('secret_revision')):
+                    warnings.append('Kept the edited or unverified vault secret.')
+                if details.get('access_key_id') or details.get('datasource_uid'):
+                    # Commit a retry record before crossing the provider boundary.
+                    attachment.details = cls._pending(details)
+                    db.session.commit()
+            warning = cls._revoke(attachment, admin)
+            if warning:
+                warnings.append(warning)
+            else:
+                db.session.delete(attachment)
+                db.session.commit()
+        except Exception:
+            db.session.rollback()
+            raise
+        return ' '.join(warnings) or None
 
     # -- internal vault ----------------------------------------------------------
 
@@ -369,14 +480,22 @@ class AppAttachmentService:
     @classmethod
     def _store_secret(cls, name, value, user_id=None):
         from app.services.secret_vault_service import SecretService
-        SecretService.upsert_internal_secret(
+        return SecretService.upsert_internal_secret(
             cls._vault(user_id).id, name, value,
-            description='S3 secret key for an attached storage bucket')
+            description='S3 secret key for an attached storage bucket', commit=False)
 
     @staticmethod
-    def _delete_secret(name):
+    def _delete_secret(name, revision):
         from app.models.secret_vault import Secret, SecretVault
         vault = SecretVault.query.filter_by(slug=VAULT_SLUG).first()
         if vault is None:
-            return
-        Secret.query.filter_by(vault_id=vault.id, name=name).delete()
+            return True
+        query = Secret.query.filter_by(vault_id=vault.id, name=name)
+        secret = query.populate_existing().first()
+        if not secret:
+            return True
+        if not revision or EnvService.owned_revision(secret) != revision:
+            return False
+        return bool(query.filter_by(id=secret.id, updated_at=secret.updated_at,
+                                    encrypted_value=secret.encrypted_value).delete(
+                                        synchronize_session='fetch'))

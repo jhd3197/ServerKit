@@ -1,6 +1,8 @@
 id: gitlab-runner
 name: GitLab Runner
-version: "16.6"
+version: "19.6"
+revision: 2
+manual_upgrade_from: ["16.6"]
 description: Application that works with GitLab CI/CD to run jobs in a pipeline
 icon: https://serverkit.ai/imgs/template-icons/gitlab-runner.png
 website: https://docs.gitlab.com/runner/
@@ -15,8 +17,11 @@ variables:
     description: GitLab instance URL
     default: https://gitlab.com
     required: true
-  - name: REGISTRATION_TOKEN
-    description: Runner registration token
+  # GitLab is removing registration tokens (deprecated since 15.6, gone in
+  # 20.0). A runner is now created in GitLab first, which hands out this
+  # authentication token.
+  - name: RUNNER_TOKEN
+    description: Runner authentication token (starts with glrt-). Create a runner in GitLab under Settings > CI/CD > Runners to get one.
     type: password
     required: true
   - name: RUNNER_NAME
@@ -38,9 +43,27 @@ requirements:
 compose:
   services:
     gitlab-runner:
-      image: gitlab/gitlab-runner:v${VERSION:-16.6.0}
+      image: gitlab/gitlab-runner:v${VERSION:-19.6.2}
       container_name: ${APP_NAME}
       restart: unless-stopped
+      environment:
+        # Read by `gitlab-runner register` below.
+        CI_SERVER_URL: "${GITLAB_URL}"
+        CI_SERVER_TOKEN: "${RUNNER_TOKEN}"
+        RUNNER_NAME: "${RUNNER_NAME}"
+        RUNNER_EXECUTOR: "docker"
+        DOCKER_IMAGE: "alpine:latest"
+        REGISTER_NON_INTERACTIVE: "true"
+      # Register once, while config.toml holds no runner yet, then run as the
+      # image normally does. A failed registration is logged and the runner
+      # keeps running, so it can still be registered by hand.
+      entrypoint: ["/usr/bin/dumb-init", "/bin/sh", "-c"]
+      command:
+        - >-
+          grep -qs '^\[\[runners\]\]' /etc/gitlab-runner/config.toml
+          || /entrypoint register
+          || echo 'Runner registration failed: check GITLAB_URL and RUNNER_TOKEN.';
+          exec /entrypoint run --user=gitlab-runner --working-directory=/home/gitlab-runner
       volumes:
         - runner_config:/etc/gitlab-runner
         - /var/run/docker.sock:/var/run/docker.sock
@@ -49,10 +72,17 @@ compose:
     runner_config:
 
 post_install: |
+  The runner registers itself with ${GITLAB_URL} on its first start, using the
+  runner authentication token, and runs jobs with the Docker executor
+  (default image alpine:latest).
+
+  If registration failed (see the logs), create a runner in GitLab under
+  Settings > CI/CD > Runners and register it by hand:
+
   docker exec ${APP_NAME} gitlab-runner register \
     --non-interactive \
     --url "${GITLAB_URL}" \
-    --registration-token "${REGISTRATION_TOKEN}" \
+    --token "<glrt- token>" \
     --executor "docker" \
     --docker-image alpine:latest \
     --description "${RUNNER_NAME}"

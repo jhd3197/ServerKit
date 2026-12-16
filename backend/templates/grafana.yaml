@@ -1,6 +1,7 @@
 id: grafana
 name: Grafana
 version: "13.3"
+revision: 2
 description: Open-source analytics and interactive visualization platform for metrics, logs, and traces
 icon: https://serverkit.ai/imgs/template-icons/grafana.svg
 website: https://grafana.com

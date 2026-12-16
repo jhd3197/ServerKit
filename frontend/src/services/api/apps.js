@@ -105,6 +105,11 @@ export async function deleteApp(id) {
     });
 }
 
+export async function getAppPurgeImpact(id, { removeData } = {}) {
+    const query = removeData == null ? '' : `?remove_data=${encodeURIComponent(Boolean(removeData))}`;
+    return this.request(`/apps/${id}/purge-impact${query}`);
+}
+
 // Per-app managed volumes — first-class persistent storage that survives
 // redeploys. Listing joins live Docker state (present/mountpoint/size).
 export async function getAppVolumes(id) {
@@ -131,6 +136,18 @@ export async function getAppResources(id) {
 
 export async function updateAppResources(id, data) {
     return this.request(`/apps/${id}/resources`, { method: 'PUT', body: data });
+}
+
+export async function getTrafficProtection(id) {
+    return this.request(`/apps/${id}/traffic-protection`);
+}
+
+export async function previewTrafficProtection(id, policy) {
+    return this.request(`/apps/${id}/traffic-protection/preview`, { method: 'POST', body: { policy } });
+}
+
+export async function applyTrafficProtection(id, { policy, digest }) {
+    return this.request(`/apps/${id}/traffic-protection`, { method: 'PUT', body: { policy, digest } });
 }
 
 // Per-site nginx micro-cache (short-TTL page cache with auth/admin/cart bypasses).
@@ -390,8 +407,13 @@ export async function removeTemplateRepo(url) {
     });
 }
 
-export async function syncTemplates() {
-    return this.request('/templates/sync', { method: 'POST' });
+export async function syncTemplates({ background = false } = {}) {
+    return this.request('/templates/sync', { method: 'POST', body: { background } });
+}
+
+export async function getTemplateSyncStatus(id) {
+    const query = id ? `?id=${encodeURIComponent(id)}` : '';
+    return this.request(`/templates/sync/status${query}`);
 }
 
 // Git Deployment endpoints
@@ -547,14 +569,16 @@ export async function getAppAttachments(appId) {
     return this.request(`/apps/${appId}/attachments`);
 }
 
-export async function getAttachableServices(kind) {
-    return this.request(`/apps/attachments/services?kind=${encodeURIComponent(kind)}`);
+export async function getAttachableServices(kind, appId) {
+    const params = new URLSearchParams({ kind });
+    if (appId) params.set('app_id', appId);
+    return this.request(`/apps/attachments/services?${params}`);
 }
 
-export async function attachService(appId, kind, serviceAppId) {
+export async function attachService(appId, kind, serviceAppId, targetService) {
     return this.request(`/apps/${appId}/attachments/${encodeURIComponent(kind)}`, {
         method: 'POST',
-        body: { service_app_id: serviceAppId },
+        body: { service_app_id: serviceAppId, target_service: targetService || undefined },
     });
 }
 

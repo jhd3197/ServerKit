@@ -1,6 +1,7 @@
 id: wordpress
 name: WordPress
-version: "7.1.4"
+version: "7.1.5"
+revision: 2
 description: World's most popular content management system for blogs and websites
 icon: https://serverkit.ai/imgs/template-icons/wordpress.png
 website: https://wordpress.org
@@ -12,9 +13,9 @@ categories:
 
 variables:
   - name: VERSION
-    description: WordPress image tag (WP core + PHP variant, e.g. 7.1.4-php8.3-apache)
+    description: WordPress image tag (WP core + PHP variant, e.g. 7.1.5-php8.3-apache)
     type: string
-    default: "7.1.4-php8.3-apache"
+    default: "7.1.5-php8.3-apache"
     hidden: true
   - name: HTTP_PORT
     description: HTTP port

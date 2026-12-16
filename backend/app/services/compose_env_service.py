@@ -67,17 +67,22 @@ class ComposeEnvService:
         Used by the UI to offer a per-service targeting choice. Returns [] for
         non-compose apps or when the base compose can't be read.
         """
+        return list(cls.service_definitions(app))
+
+    @classmethod
+    def service_definitions(cls, app):
+        """Base Compose services for internal callers. Values can contain secrets."""
         try:
             root = getattr(app, 'root_path', None)
             if not root or not os.path.isdir(root):
-                return []
+                return {}
             base = cls.find_base_compose(root, getattr(app, 'compose_file', None))
             if not base:
-                return []
+                return {}
             base_path = base if os.path.isabs(base) else os.path.join(root, base)
-            return cls._service_names(base_path)
+            return cls._services(base_path)
         except Exception:  # pragma: no cover - defensive
-            return []
+            return {}
 
     @staticmethod
     def _app_for_project(project_path):
@@ -242,6 +247,15 @@ class ComposeEnvService:
             from app.services.service_connection_service import ServiceConnectionService
             if not ServiceConnectionService.needs_shared_network(app):
                 return []
+            if not ServiceConnectionService.is_connectable(app):
+                # A targeted consumer must not put unrelated workers or its
+                # bundled database on the shared service network.
+                targets = {row.details.get('target_service') for row in app.attachments
+                           if not row.details.get('cleanup_pending')}
+                targets.update(var.target_service for var in app.env_variables
+                               if (var.get_reference() or {}).get('kind') == 'service')
+                if targets and None not in targets and '' not in targets:
+                    services = {name: svc for name, svc in services.items() if name in targets}
         except Exception as e:  # noqa: BLE001 - never block the overlay
             logger.debug('shared-network check failed for app %s: %s', app.id, e)
             return []

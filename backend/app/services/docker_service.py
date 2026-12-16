@@ -1286,7 +1286,7 @@ class DockerService:
             return {'success': False, 'error': str(e)}
 
     @classmethod
-    def compose_ps(cls, project_path, compose_file=None, strict=False):
+    def compose_ps(cls, project_path, compose_file=None, strict=False, include_stopped=False):
         """List Docker Compose services.
 
         Handles multiple output formats from docker compose ps --format json:
@@ -1300,9 +1300,10 @@ class DockerService:
         that must not mistake "could not tell" for "no containers".
         """
         try:
-            result = cls.run_compose(
-                cls._compose_base_cmd(compose_file) + ['ps', '--format', 'json'],
-                cwd=project_path)
+            cmd = cls._compose_base_cmd(compose_file) + ['ps', '--format', 'json']
+            if include_stopped:  # Install readiness needs one-shot exit codes.
+                cmd.append('--all')
+            result = cls.run_compose(cmd, cwd=project_path)
             if result['success'] and result['output'].strip():
                 containers = []
                 for line in result['output'].strip().split('\n'):

@@ -57,9 +57,9 @@ def test_bandwidth_parser_reads_old_and_new_lines(tmp_path, line):
     log.write_text(line + '\n')
     per_host, plain, skipped = BandwidthService.parse_log_file(
         str(log), date(2026, 7, 3))
-    assert plain == [512, 1]
+    assert plain == ([512, 1] if line == OLD_LINE else [0, 0])
     assert skipped == 0
-    assert per_host == {}
+    assert per_host == ({} if line == OLD_LINE else {'shop.example.com': [512, 1]})
 
 
 class TestWriteVhostDeclaresTheFormat:

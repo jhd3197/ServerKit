@@ -1,6 +1,7 @@
 id: otel-collector
 name: OpenTelemetry Collector
 version: "0.120"
+revision: 2
 description: Receives traces, metrics and logs from apps over OTLP and forwards traces to a trace store such as Jaeger
 icon: https://serverkit.ai/imgs/template-icons/otel-collector.svg
 website: https://opentelemetry.io/docs/collector/
@@ -9,6 +10,12 @@ categories:
   - monitoring
   - tracing
   - observability
+
+endpoint:
+  service: collector
+  protocol: tcp
+  port_var: HTTP_PORT
+  timeout: 120
 
 variables:
   - name: GRPC_PORT

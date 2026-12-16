@@ -16,8 +16,11 @@ def _app(**kw):
 
 
 def _metrics(p95=1500, requests=1000, ratio=None, points=()):
-    return {'summary': {'requests': requests, 'p95_ms': p95, 'cache_hit_ratio': ratio},
-            'points': list(points)}
+    return {'summary': {'requests': requests, 'p95_ms': p95, 'cache_hit_ratio': ratio,
+                        'cache_miss': int(requests * (1 - ratio)) if ratio is not None else 0},
+            'coverage': {'state': 'complete'},
+            'points': list(points) or [{'t': NOW.isoformat(), 'coverage': 'complete',
+                                        'p95_ms': p95, 'timed_requests': requests}]}
 
 
 @pytest.fixture
@@ -26,7 +29,7 @@ def signals(monkeypatch):
              'loop': {}}
     monkeypatch.setattr(H, '_crash_loop', staticmethod(lambda app: state['loop']))
     monkeypatch.setattr(H, '_metrics', staticmethod(lambda app: state['metrics']))
-    monkeypatch.setattr(H, 'cpu_percent', staticmethod(lambda name: state['cpu'].get(name)))
+    monkeypatch.setattr(H, 'cpu_samples', staticmethod(lambda apps: state['cpu']))
     monkeypatch.setattr(H, '_databases', staticmethod(lambda app: state['dbs']))
     monkeypatch.setattr(H, '_top_query_share', staticmethod(lambda db_app, engine: state['share']))
     monkeypatch.setattr(H, '_deploy_windows', staticmethod(lambda app, since: state['windows']))
@@ -43,7 +46,7 @@ def test_a_busy_app_with_an_idle_database_points_at_the_page_cache(signals):
     (hint,) = H.hints(_app(), now=NOW)
     assert hint['id'] == 'app_bound'
     assert hint['action']['target'] == 'settings/cache'
-    assert 'not offered' in hint['hint'], 'never suggests replicas'
+    assert hint['params']['database_sampled']
     assert hint['failure_mode']
 
 
@@ -88,11 +91,43 @@ def test_a_low_hit_ratio_only_matters_with_the_micro_cache_on(signals):
     signals['metrics'] = _metrics(p95=50, ratio=0.1)
     assert _ids() == []
     assert _ids(_app(micro_cache_enabled=True)) == ['low_hit_ratio']
+    signals['metrics']['summary']['cache_miss'] = 1
+    assert _ids(_app(micro_cache_enabled=True)) == []
 
 
-def test_the_app_cpu_falls_back_through_its_container_names(signals):
-    signals['cpu'] = {'serverkit-app-1': 90}
-    assert _ids() == ['app_bound']
+def test_batched_stats_resolve_the_running_containers(monkeypatch):
+    from app.services.docker_service import DockerService
+    calls = []
+    monkeypatch.setattr(DockerService, 'list_containers', lambda **kw: [
+        {'id': 'abc', 'name': 'serverkit-app-1'}, {'id': 'def', 'name': 'pg'}])
+
+    def snapshot(names):
+        calls.append(names)
+        return {'serverkit-app-1': {'CPUPerc': '91%'}, 'pg': {'CPUPerc': 'NaN%'}}
+
+    monkeypatch.setattr(DockerService, 'get_containers_stats', snapshot)
+    assert H.cpu_samples([_app(), _app(id=2, name='pg')]) == {'shop': 91}
+    assert calls == [['serverkit-app-1', 'pg']]
+
+
+def test_missing_database_cpu_is_never_idle(signals):
+    signals['cpu'] = {'shop': 94, 'pg': 2}
+    signals['dbs'] = [(SimpleNamespace(name='pg'), {}), (SimpleNamespace(name='mysql'), {})]
+    assert _ids() == ['database_cpu_missing']
+
+
+def test_historical_spikes_insufficient_timings_and_gaps_suppress_diagnosis(signals):
+    signals['cpu'] = {'shop': 94}
+    point = signals['metrics']['points'][-1]
+    point['t'] = (NOW - timedelta(minutes=1)).isoformat()
+    assert _ids() == []
+    point.update(t=NOW.isoformat(), timed_requests=1)
+    assert _ids() == []
+    point.update(timed_requests=1000, p95_ms=10)
+    assert _ids() == []
+    point.update(p95_ms=1500)
+    signals['metrics']['coverage']['state'] = 'partial'
+    assert _ids() == []
 
 
 def test_api(client, auth_headers, monkeypatch):
@@ -143,7 +178,8 @@ def test_databases_are_the_sql_engines_the_app_references(app, tmp_path, monkeyp
 def test_every_hint_carries_params_for_a_translated_ui(signals):
     signals['cpu'] = {'shop': 95}
     (hint,) = H.hints(_app(), now=NOW)
-    assert hint['params'] == {'p95_ms': 1500, 'cpu': 95}
+    assert hint['params'] == {'p95_ms': 1500, 'cpu': 95, 'database_sampled': False}
+    assert 'idle' not in hint['signal']
 
 
 def test_a_crash_loop_comes_first_even_without_traffic(signals):

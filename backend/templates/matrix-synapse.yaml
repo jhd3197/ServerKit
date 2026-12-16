@@ -1,6 +1,8 @@
 id: matrix-synapse
 name: Matrix Synapse
 version: "1.165"
+revision: 2
+one_shot_services: [synapse-init]
 description: Decentralized communication server for secure, federated messaging
 icon: https://serverkit.ai/imgs/template-icons/matrix-synapse.svg
 website: https://matrix.org
@@ -9,6 +11,13 @@ categories:
   - collaboration
   - chat
   - federation
+
+endpoint:
+  service: synapse
+  protocol: http
+  port_var: HTTP_PORT
+  path: /_matrix/client/versions
+  timeout: 120
 
 variables:
   - name: HTTP_PORT

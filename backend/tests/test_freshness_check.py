@@ -10,6 +10,7 @@ No test here touches the network; sources are scripted through a fake fetcher.
 import datetime as dt
 import importlib.util
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -198,6 +199,71 @@ class TestPackages:
 
 
 class TestImages:
+    def test_policy_covers_tracked_dockerfiles_and_generated_proxy_images(self):
+        policy = yaml.safe_load(fresh.DEFAULT_POLICY.read_text(encoding='utf-8'))
+        rules = policy['images']
+        if (REPO / '.git').exists():
+            tracked = subprocess.check_output(
+                ['git', 'ls-files', '-z', '--', '*Dockerfile*'], cwd=REPO,
+                text=True, timeout=15,
+            ).split('\0')
+            assert set(filter(None, tracked)) <= set(rules['dockerfiles'])
+        assert 'frontend/Dockerfile' in rules['dockerfiles']
+        assert 'backend/app/services/proxy_stack_service.py' in rules['sources']
+        assert not fresh.find_hold(rules['hold'], 'postgres:12-alpine')
+        assert fresh.find_hold(rules['hold'], 'clickhouse/clickhouse-server:25.12.5-alpine')
+
+    def test_nested_dockerfiles_and_literal_image_constants(self, tmp_path):
+        (tmp_path / 'frontend').mkdir()
+        (tmp_path / 'frontend/Dockerfile').write_text('FROM node:22-alpine\n')
+        (tmp_path / 'proxy.py').write_text(
+            'raise AssertionError("never import this module")\n'
+            'class Proxy:\n'
+            '    TRAEFIK_IMAGE = "traefik:v3.7"\n'
+            '    CADDY_IMAGE: str = "caddy:2.11-alpine"\n'
+            '    FALLBACK_IMAGE = get_dynamic_image()\n'
+            '    # OLD_IMAGE = "traefik:v1"\n',
+            encoding='utf-8')
+        policy = {'images': {'dockerfiles': ['frontend/Dockerfile'], 'sources': ['proxy.py']}}
+        assert fresh.collect_images(policy, tmp_path) == {
+            'node:22-alpine': ['frontend/Dockerfile'],
+            'traefik:v3.7': ['proxy.py'],
+            'caddy:2.11-alpine': ['proxy.py'],
+        }
+
+    def test_combined_report_preserves_both_catalog_origins_and_paused_pins(
+            self, tmp_path, monkeypatch):
+        panel, registry = tmp_path / 'panel', tmp_path / 'registry/templates'
+        bundle = panel / 'templates'
+        for directory in (bundle, registry):
+            directory.mkdir(parents=True)
+            (directory / 'posthog.yaml').write_text(yaml.safe_dump({
+                'installable': False, 'compose': {'services': {'db': {'image': 'mysql:8.0'}}}}))
+        (registry / 'extra.yml').write_text(yaml.safe_dump({'compose': {'services': {
+            'store': {'image': 'minio/minio:RELEASE.2025-04-22T22-12-26Z'}}}}))
+        policy_path = panel / 'policy.yml'
+        policy_path.write_text(yaml.safe_dump(POLICY))
+        fetcher = FakeFetcher({'https://endoflife.date/api/mysql.json': self.CYCLES})
+        monkeypatch.setattr(fresh, 'Fetcher', lambda token=None: fetcher)
+        output = tmp_path / 'report.json'
+        args = ['--root', str(panel), '--only', 'images', '--policy', str(policy_path),
+                '--registry-templates', str(registry), '--json', str(output), '--today', str(TODAY)]
+        assert fresh.main(args) == 1
+        report = json.loads(output.read_text(encoding='utf-8'))
+        assert len(report['findings']) == 1 and report['findings'][0]['status'] == fresh.BEHIND
+        assert report['findings'][0]['where'] == [
+            'bundle/posthog (paused)', 'registry/posthog (paused)']
+        assert report['unwatched'][0]['reason'] == 'unrecognized version'
+        assert report['unwatched'][0]['where'] == ['registry/extra']
+        assert len(fetcher.asked) == 1
+
+    def test_an_explicit_missing_registry_is_not_reported_current(self, tmp_path):
+        (tmp_path / 'templates').mkdir()
+        (tmp_path / 'templates/app.yaml').write_text('compose: {}\n')
+        policy = {'images': {'templates': 'templates', 'registry_templates': 'missing'}}
+        with pytest.raises(ValueError, match='No template YAML'):
+            fresh.collect_images(policy, tmp_path)
+
     @pytest.mark.parametrize('reference,expected', [
         ('mysql:8.4', ('docker.io', 'mysql', '8.4')),
         ('library/redis:7-alpine', ('docker.io', 'redis', '7-alpine')),
@@ -389,6 +455,21 @@ class TestTagLists:
                 return pages[url]
 
         assert Scripted().tags('ghcr.io', 'org/app') == ['1.0', '2.0']
+
+    def test_unexpected_pagination_and_empty_lists_fail_closed(self):
+        class Scripted(fresh.Fetcher):
+            def _get(self, url, extra_headers):
+                if '/token?' in url:
+                    return {'token': 't'}, None
+                assert url.startswith('https://ghcr.io/')
+                return self.page
+
+        fetcher = Scripted()
+        for page in [({'tags': ['1.0']}, '<https://example.org/next>; rel="next"'),
+                     ({'tags': []}, None), ({'tags': None}, None)]:
+            fetcher.page = page
+            with pytest.raises(fresh.FetchError):
+                fetcher.tags('ghcr.io', 'org/app')
 
     def test_full_tag_lists_catch_what_recent_pushes_hide(self, tmp_path):
         (tmp_path / 'templates').mkdir()

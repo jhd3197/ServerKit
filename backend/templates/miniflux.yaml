@@ -1,6 +1,7 @@
 id: miniflux
 name: Miniflux
-version: "1.0"
+version: "2.3.6"
+revision: 2
 description: Minimalist and fast self-hosted RSS feed reader backed by PostgreSQL.
 icon: https://serverkit.ai/imgs/template-icons/miniflux.svg
 website: https://miniflux.app
@@ -41,7 +42,7 @@ requirements:
 compose:
   services:
     miniflux:
-      image: miniflux/miniflux:2.3.5
+      image: miniflux/miniflux:2.3.6
       container_name: ${APP_NAME}
       restart: unless-stopped
       ports:

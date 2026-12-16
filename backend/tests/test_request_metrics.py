@@ -65,6 +65,21 @@ class TestParseLine:
     def test_uncached_request_has_no_cache_status(self):
         assert parse_line(_line(rt='0.010', cs='-'))['cache'] is None
 
+    @pytest.mark.parametrize('raw,expected', [
+        ('0.001, 0.010 : -, 0.002', 13), ('0.000', 0), ('-', None), ('...', None),
+    ])
+    def test_upstream_retries_and_cache_hits(self, raw, expected):
+        line = _line(rt='0.321').replace('urt="0.321"', f'urt="{raw}"')
+        record = parse_line(line.replace('GET /', 'GET /?secret=private'))
+        assert record['host'] == 'shop.example.com'
+        assert record['rt_ms'] == 321 and record['upstream_ms'] == expected
+        assert 'private' not in str(record)
+
+    def test_bad_timing_does_not_abort_the_tick(self):
+        rec = parse_line(_line(rt='1.2.3'))
+        assert rec['rt_ms'] is None and rec['upstream_ms'] is None
+        assert rec['status'] == 200
+
     def test_garbage_is_rejected(self):
         assert parse_line('not an access log line') is None
 
@@ -188,18 +203,106 @@ class TestSample:
         RequestMetricsService.sample(log_dir=str(tmp_path), now=NOW)
         assert _rows(site.id, 'minute')[0].requests == 4
 
-    def test_a_backlog_bigger_than_the_cap_skips_to_the_newest_lines(
+    def test_a_backlog_drains_oldest_first_across_restarts_and_rotation(
             self, app, tmp_path, monkeypatch):
         site = _make_app()
         line = _line(0, 1)
-        monkeypatch.setattr(rms, 'MAX_READ_BYTES', len(line) * 3)
-        _write(tmp_path / 'shop.access.log', [line] * 10, 'w')
+        size = len(line) + 1
+        monkeypatch.setattr(rms, 'MAX_READ_BYTES', size * 3 + 10)
+        log = tmp_path / 'shop.access.log'
+        _write(log, [_line(status=502)] * 2 + [line] * 8, 'w')
 
         stats = RequestMetricsService.sample(log_dir=str(tmp_path), now=NOW)
+        assert stats['skipped_bytes'] == 0 and stats['lag_bytes'] == 7 * size
+        data = RequestMetricsService.series(site.id, '1h', now=NOW)
+        assert data['summary']['requests'] == 3 and data['summary']['status_5xx'] == 2
+        assert data['coverage']['state'] == 'partial'
+        assert data['points'][-1]['requests'] is None
 
-        assert stats['skipped_bytes'] > 0
-        # The cap window holds 3 lines; the first is partial and dropped.
+        os.replace(log, str(log) + '.1')
+        _write(log, [line] * 2)
+        site_id = site.id
+        for remaining in [6, 3, 0]:
+            db.session.remove()
+            stats = RequestMetricsService.sample(log_dir=str(tmp_path), now=NOW)
+            assert stats['lines'] == 3
+            assert stats['skipped_bytes'] == 0 and stats['lag_bytes'] == remaining * size
+        data = RequestMetricsService.series(site_id, '1h', now=NOW)
+        assert data['summary']['requests'] == 12 and data['summary']['status_5xx'] == 2
+        assert data['points'][-1]['requests'] == 0
+
+    def test_disappearing_log_does_not_replay_consumed_records(self, app, tmp_path):
+        site = _make_app()
+        log = tmp_path / 'shop.access.log'
+        _write(log, [_line()])
+        RequestMetricsService.sample(str(tmp_path), NOW)
+        missing = tmp_path / 'missing'
+        os.replace(log, missing)
+        RequestMetricsService.sample(str(tmp_path), NOW)
+        assert RequestMetricsService.series(site.id, '1h', NOW)['coverage']['stale']
+        os.replace(missing, log)
+        _write(log, [_line()])
+        RequestMetricsService.sample(str(tmp_path), NOW)
         assert _rows(site.id, 'minute')[0].requests == 2
+
+    def test_missing_rotation_records_the_unread_bytes(self, app, tmp_path, monkeypatch):
+        site = _make_app()
+        log = tmp_path / 'shop.access.log'
+        size = len(_line()) + 1
+        monkeypatch.setattr(rms, 'MAX_READ_BYTES', size)
+        _write(log, [_line()] * 3)
+        RequestMetricsService.sample(str(tmp_path), NOW)
+        os.replace(log, str(log) + '.2')
+        _write(log, [_line()])
+        RequestMetricsService.sample(str(tmp_path), NOW)
+        data = RequestMetricsService.series(site.id, '1h', NOW)
+        assert data['coverage']['dropped_bytes'] == 2 * size
+        assert data['coverage']['gaps'] == 1
+        assert data['summary']['requests'] == 2
+        assert data['points'][-1]['coverage'] == 'partial'
+
+    def test_oversized_record_does_not_stall_or_parse_a_suffix(self, app, tmp_path, monkeypatch):
+        site = _make_app()
+        log = tmp_path / 'shop.access.log'
+        monkeypatch.setattr(rms, 'MAX_READ_BYTES', 128)
+        too_long = 'x' * 256 + _line(status=502)
+        _write(log, [too_long, _line()])
+        for _ in range(5):
+            RequestMetricsService.sample(str(tmp_path), NOW)
+        data = RequestMetricsService.series(site.id, '1h', NOW)
+        assert data['coverage']['dropped_bytes'] == len(too_long) + 1
+        assert data['coverage']['lag_bytes'] == 0
+        assert data['summary']['requests'] == 1 and data['summary']['status_5xx'] == 0
+
+    def test_protected_records_merge_with_old_histograms_and_dry_run(self, app, tmp_path):
+        site = _make_app()
+        log = tmp_path / 'shop.access.log'
+        bucket = datetime(2026, 7, 3, 10)
+        row = AppRequestMetric(app_id=site.id, level='minute', bucket=bucket,
+                               requests=1, timed_requests=1,
+                               latency_hist_json=str([1] + [0] * (rms.HIST_LEN - 1)))
+        db.session.add(row)
+        db.session.commit()
+        fast = _line(rt='0.400').replace('urt="0.400"', 'urt="0.003, 0.004"')
+        cached = _line(rt='0.010', cs='HIT').replace('urt="0.010"', 'urt="-"')
+        _write(log, [fast + ' lr=PASSED lc=REJECTED_DRY_RUN tg=public',
+                     cached + ' lr=- lc=- tg=excluded'])
+        RequestMetricsService.sample(str(tmp_path), NOW)
+        _write(log, [fast + ' lr=DELAYED_DRY_RUN lc=PASSED tg=public',
+                     _line(status=503, rt='0.001') + ' lr=REJECTED lc=- tg=public',
+                     cached + ' lr=REJECTED lc=- tg=arbitrary'])
+        RequestMetricsService.sample(str(tmp_path), NOW)
+        for period in ('1h', '7d'):
+            summary = RequestMetricsService.series(site.id, period, NOW)['summary']
+            assert summary['p95_ms'] == 500
+            assert summary['upstream_p95_ms'] == 10
+            assert summary['upstream_requests'] == 3
+            policy = summary['protection']
+            assert policy['observed'] == 4 and policy['passed'] == 0
+            assert policy['would_reject'] == policy['would_delay'] == policy['rejected'] == 1
+            assert policy['groups']['public']['status_5xx'] == 1
+            assert policy['groups']['excluded']['success_2xx'] == 1
+        assert sum(row.get_hist()) == 6
 
     def test_an_app_without_a_log_is_a_clean_no_op(self, app, tmp_path):
         _make_app()
@@ -238,9 +341,9 @@ def test_the_sampler_is_a_builtin_tick():
 
 # ── read side + API ──────────────────────────────────────────────────────────
 
-def test_series_is_zero_filled(app, tmp_path):
+def test_series_distinguishes_unknown_from_idle_and_stale(app, tmp_path):
     site = _make_app()
-    _write(tmp_path / 'shop.access.log', FIXTURE, 'w')
+    _write(tmp_path / 'shop.access.log', FIXTURE[:-1], 'w')
     RequestMetricsService.sample(log_dir=str(tmp_path), now=NOW)
 
     data = RequestMetricsService.series(site.id, '1h', now=NOW)
@@ -249,6 +352,19 @@ def test_series_is_zero_filled(app, tmp_path):
     by_t = {p['t'][:16]: p for p in data['points']}
     assert by_t['2026-07-03T10:00']['requests'] == 6
     assert by_t['2026-07-03T10:02']['requests'] == 0
+    assert by_t['2026-07-03T09:59']['requests'] is None
+    assert by_t['2026-07-03T09:59']['coverage'] == 'unknown'
+    assert data['coverage']['state'] == 'partial'
+    later = NOW + timedelta(hours=1)
+    data = RequestMetricsService.series(site.id, '1h', now=later)
+    assert data['coverage']['stale'] and data['coverage']['state'] == 'unknown'
+    RequestMetricsService.sample(str(tmp_path), later)
+    data = RequestMetricsService.series(site.id, '1h', now=later)
+    assert data['coverage']['state'] == 'complete'
+    assert all(p['requests'] == 0 for p in data['points'])
+    RequestMetricsService.sample(str(tmp_path), later + timedelta(seconds=30))
+    next_minute = RequestMetricsService.series(site.id, '1h', later + timedelta(seconds=70))
+    assert next_minute['coverage']['state'] == 'complete'
 
     assert len(RequestMetricsService.series(site.id, '7d', now=NOW)['points']) == 168
 
@@ -264,6 +380,7 @@ def test_api(app, client, auth_headers):
                     headers=auth_headers)
     assert ok.status_code == 200
     assert ok.get_json()['summary']['requests'] == 0
+    assert ok.get_json()['coverage']['state'] == 'unknown'
 
     bad = client.get(f'/api/v1/bandwidth/apps/{site.id}/requests?period=5y',
                      headers=auth_headers)

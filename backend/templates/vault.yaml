@@ -1,6 +1,7 @@
 id: vault
 name: HashiCorp Vault
 version: "2.2"
+revision: 2
 description: Secrets management and data protection platform for securing sensitive data
 icon: https://serverkit.ai/imgs/template-icons/vault.svg
 website: https://www.vaultproject.io

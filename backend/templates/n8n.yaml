@@ -1,6 +1,8 @@
 id: n8n
 name: n8n
 version: "3.5"
+revision: 2
+manual_upgrade_from: ["1.22"]
 description: Extendable workflow automation tool for connecting apps and services
 icon: https://serverkit.ai/imgs/template-icons/n8n.ico
 website: https://n8n.io

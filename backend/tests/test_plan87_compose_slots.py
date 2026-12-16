@@ -329,21 +329,42 @@ def test_a_template_update_on_slots_never_stops_the_live_stack(app, compose_worl
     w = compose_world
     row = _compose_app(w)
     (w.root / 'docker-compose.yml').write_text('services: {web: {image: old}}')
+    (w.root / 'Dockerfile').write_bytes(b'previous')
+    (w.root / '.env').write_bytes(b'EXISTING=keep')
+    marker = b'{"template_id":"t","template_version":"1","variables":{}}'
+    (w.root / '.serverkit-template.json').write_bytes(marker)
     SlotDeployService.set_enabled(row, True)
     monkeypatch.setattr(TemplateService, 'get_config', classmethod(
         lambda cls: {'installed': {str(row.id): {'template_id': 't'}}}))
     monkeypatch.setattr(TemplateService, 'save_config', classmethod(lambda cls, c: None))
     monkeypatch.setattr(TemplateService, 'get_template', classmethod(
-        lambda cls, tid: {'success': True, 'template': {'name': 't', 'version': '2'}}))
+        lambda cls, tid: {'success': True, 'template': {
+            'name': 't', 'version': '2', 'files': [
+                {'path': 'Dockerfile', 'content': 'candidate'},
+                {'path': 'new-file', 'content': 'candidate'},
+            ]}}))
     monkeypatch.setattr(TemplateService, 'generate_compose', classmethod(
         lambda cls, template, variables: 'services: {web: {image: new}}'))
 
     w.up_fails = True
     failed = TemplateService.update_app(row.id)
-    assert failed['success'] is False
+    assert failed['success'] is False and failed['restored'], failed
     assert (w.root / 'docker-compose.yml').read_text() == 'services: {web: {image: old}}'
+    assert (w.root / 'Dockerfile').read_bytes() == b'previous'
+    assert (w.root / '.env').read_bytes() == b'EXISTING=keep'
+    assert (w.root / '.serverkit-template.json').read_bytes() == marker
+    assert not (w.root / 'new-file').exists()
 
     w.up_fails = False
+    with monkeypatch.context() as patch:
+        patch.setattr(TemplateService, 'save_config', classmethod(
+            lambda cls, cfg: {'success': False, 'error': 'metadata commit failed'}))
+        reverted = TemplateService.update_app(row.id)
+        assert not reverted['success'] and reverted['restored'], reverted
+        assert row.active_slot == 'a'
+        assert (w.root / 'Dockerfile').read_bytes() == b'previous'
+        assert (w.root / '.serverkit-template.json').read_bytes() == marker
+
     assert TemplateService.update_app(row.id)['success']
     assert (w.root / 'docker-compose.yml').read_text() == 'services: {web: {image: new}}'
     assert 'IN-PLACE down' not in [e for e, _ in w.timeline] and w.outage() == []

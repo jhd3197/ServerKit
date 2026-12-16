@@ -290,6 +290,13 @@ def run_registrar_expiry():
     return None
 
 
+def run_dns_cert_renewal():
+    """Renew wildcard certificates, which certbot's own timer can't: it has no
+    DNS provider credentials. Twice daily, like that timer."""
+    from app.services.dns_cert_renewal_service import DnsCertRenewalService
+    return DnsCertRenewalService.sweep()
+
+
 def run_api_background():
     """Hourly API analytics aggregation + event delivery retry."""
     from app.services.api_analytics_service import ApiAnalyticsService
@@ -583,6 +590,7 @@ _BUILTINS = [
     ('builtin.api_background',      run_api_background,        'api-background',     3600,  3600),
     ('builtin.pairing_prune',       run_pairing_prune,         'pairing-prune',      3600,  60),
     ('builtin.registrar_expiry',    run_registrar_expiry,      'registrar-expiry',   86400, 300),
+    ('builtin.dns_cert_renewal',    run_dns_cert_renewal,      'dns-cert-renewal',   43200, 420),
     ('builtin.recycle_retention',   run_recycle_bin_retention, 'recycle-retention',  86400, 900),
     ('builtin.backup_scheduler',    run_backup_scheduler,      'backup-scheduler',   30,    30),
     ('builtin.extension_updates',   run_extension_update_check, 'extension-updates', 86400, 600),

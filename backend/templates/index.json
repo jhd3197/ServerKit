@@ -1,7 +1,7 @@
 {
   "name": "serverkit-official",
-  "schema_version": "1.0",
-  "generated_at": "2026-12-12T18:53:10.558792",
+  "schema_version": 1,
+  "updated": "2026-12-16",
   "count": 121,
   "templates": [
     {
@@ -13,7 +13,10 @@
       "categories": [
         "finance",
         "productivity"
-      ]
+      ],
+      "sha256": "9235ff9116ad31f3cb6e47f4ce2a04325b518fd9d3fa7d6cd35fe5753f9cfe36",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "agentsite",
@@ -25,7 +28,10 @@
         "ai",
         "website",
         "deployment"
-      ]
+      ],
+      "sha256": "676d031589303241e8f068626926ab692544585039849ab4bec9667c59ffdcbd",
+      "kind": "repo",
+      "revision": 1
     },
     {
       "id": "anythingllm",
@@ -38,7 +44,10 @@
         "llm",
         "chat",
         "rag"
-      ]
+      ],
+      "sha256": "2831d0b7c2552eaef52e15f1c7fe0977990446aaa5a02dde20e2dd0e8ac876ca",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "audiobookshelf",
@@ -49,7 +58,10 @@
       "categories": [
         "media",
         "audiobooks"
-      ]
+      ],
+      "sha256": "343f23a03b673359d4dc3bd8a864c4f01d36aec7b26f64a30f231698752c9a95",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "authelia",
@@ -61,19 +73,25 @@
         "security",
         "authentication",
         "sso"
-      ]
+      ],
+      "sha256": "e7088ba4d1aa3c9080d43d1192cc262e78bdf36b7de9b7332a30fe683ee23f91",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "authentik",
       "name": "Authentik",
-      "version": "1.0",
+      "version": "2026.11",
       "description": "Open-source identity provider for single sign-on with OIDC, SAML, and LDAP.",
       "icon": "https://serverkit.ai/imgs/template-icons/authentik.svg",
       "categories": [
         "security",
         "identity",
         "sso"
-      ]
+      ],
+      "sha256": "9da7e35198d142f70be9c2d6d080d0e03496824e1198054021901bb58a10a9d2",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "beszel",
@@ -83,31 +101,40 @@
       "icon": "https://serverkit.ai/imgs/template-icons/beszel.svg",
       "categories": [
         "monitoring"
-      ]
+      ],
+      "sha256": "128081624006becb40e112f922cb6e85468e0d791dbe3aa7e8370a9e0c9f774c",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "bookstack",
       "name": "BookStack",
-      "version": "23.12",
+      "version": "26.12",
       "description": "Simple, self-hosted platform for organizing and storing information",
       "icon": "https://serverkit.ai/imgs/template-icons/bookstack.png",
       "categories": [
         "productivity",
         "wiki",
         "documentation"
-      ]
+      ],
+      "sha256": "a85ae5590c1a6831dd7b108e98cd5d113edbd7c3ec35a6ca31d1be6edaba2612",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "caddy",
       "name": "Caddy",
-      "version": "2.7",
+      "version": "2.11",
       "description": "Fast, multi-platform web server with automatic HTTPS",
       "icon": "https://serverkit.ai/imgs/template-icons/caddy.svg",
       "categories": [
         "networking",
         "proxy",
         "ssl"
-      ]
+      ],
+      "sha256": "7c06aa5cb9e1b9037b27d70ac89697f12f3a16866ae7f18b278f17ea085ca6eb",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "calibre-web",
@@ -119,7 +146,10 @@
         "media",
         "ebooks",
         "productivity"
-      ]
+      ],
+      "sha256": "4b6a96d5e1e3f42f4062bfdc6dcbad3b6158d86d277c3e2a4eb7ae5a5f401689",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "chatwoot",
@@ -131,7 +161,10 @@
         "business",
         "support",
         "communication"
-      ]
+      ],
+      "sha256": "c13d37f1f06433252adb3cdf2ce32720c1df9d33ecbbb699def344ebc57b5f81",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "chroma",
@@ -143,7 +176,10 @@
         "ai",
         "database",
         "search"
-      ]
+      ],
+      "sha256": "c112aa491faa805e91cf0a8dab5e580294923618ccfa6af43b51154926766274",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "clickhouse",
@@ -155,6 +191,9 @@
         "database",
         "analytics"
       ],
+      "sha256": "39db019ac64b24a0722d3905fd60e58dfd8f3f6c0b53b68d6639b67812d41f82",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Analytics",
         "protocol": "none",
@@ -184,6 +223,9 @@
         "sql",
         "distributed"
       ],
+      "sha256": "3794873999f6e878579f1f9c4d9fa1a4171c79dc4ad8a08ae707845bfed79e8c",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Relational",
         "protocol": "postgresql",
@@ -213,7 +255,10 @@
         "development",
         "ide",
         "productivity"
-      ]
+      ],
+      "sha256": "ea7d16049d39d01333cd40681c3b870a67eb22405cab1170df387da70a015388",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "couchdb",
@@ -225,6 +270,9 @@
         "database",
         "nosql"
       ],
+      "sha256": "78f9b4ce47278bfae0192d5ede016bfa138a9a385b3092a219bc8b9d0028a1c7",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Document",
         "protocol": "none",
@@ -254,7 +302,10 @@
         "security",
         "firewall",
         "threat-detection"
-      ]
+      ],
+      "sha256": "3ae0230cfe610f6bf9f44373b346352cccdc22600412a00e4c747ed3e49f909e",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "directus",
@@ -267,7 +318,10 @@
         "headless",
         "api",
         "database"
-      ]
+      ],
+      "sha256": "c144f86cd37798ca2c956c394d675543d52842bc7960056e6d8ffb64c4408a26",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "documenso",
@@ -279,7 +333,10 @@
         "business",
         "documents",
         "productivity"
-      ]
+      ],
+      "sha256": "6a9b385c1b475a04d22b13add69acf3a8e88f4a53710b4b29cef9a162aeb276f",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "drone",
@@ -291,7 +348,10 @@
         "devops",
         "ci-cd",
         "docker"
-      ]
+      ],
+      "sha256": "aeb01f59435a279bfbb054b23b1c9ca4d00660a683eb81b3628a5e7a6dc267d5",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "duplicati",
@@ -303,7 +363,10 @@
         "storage",
         "backup",
         "encryption"
-      ]
+      ],
+      "sha256": "58c897f8a7d4c2c9bd9c1ea880223b231e06a60b700d833084a5324e8d5ed2a7",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "excalidraw",
@@ -315,7 +378,10 @@
         "productivity",
         "diagrams",
         "whiteboard"
-      ]
+      ],
+      "sha256": "acd112e9558ec69c9e9b02b5af9156ae72eca7b7a09ff2e2874278a3c30095df",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "filebrowser",
@@ -327,7 +393,10 @@
         "storage",
         "files",
         "management"
-      ]
+      ],
+      "sha256": "f65a36b0785c1bf46832d6ddc8f2eeaa13ed98e5c171e408b8a4c6268fd55db3",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "firefly-iii",
@@ -338,7 +407,10 @@
       "categories": [
         "finance",
         "productivity"
-      ]
+      ],
+      "sha256": "8d21e0c9d2a3839b83fc7807dd14c136d3d0b785544f592870b08231f07e1bcd",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "flask-hello-world",
@@ -350,7 +422,10 @@
         "development",
         "api",
         "testing"
-      ]
+      ],
+      "sha256": "7300794a0428fd0a984593bb67db02bcc4b535701d8ae8daa6ee51a81abcf980",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "flowise",
@@ -363,7 +438,10 @@
         "llm",
         "workflow",
         "low-code"
-      ]
+      ],
+      "sha256": "4011abd530ea6af1e81932f9fc0c5d73ec0d0f2279761f8c549fc6da98694f90",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "freshrss",
@@ -375,7 +453,10 @@
         "news",
         "rss",
         "productivity"
-      ]
+      ],
+      "sha256": "3d4d464b9abaf861d18552d8932efc0e71e8e13c3d3d577ef4e8ccc45b966f6d",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "garage",
@@ -386,7 +467,10 @@
       "categories": [
         "storage",
         "s3"
-      ]
+      ],
+      "sha256": "d984d6c6f52b0ee1898f86851ee61e7ea02d85c2c66ba4a69119dbf06b4553a1",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "ghost",
@@ -398,7 +482,10 @@
         "cms",
         "blog",
         "publishing"
-      ]
+      ],
+      "sha256": "a5edc93b1b62830d2385f7ae809be651da07674fece40ed401803590b3866bde",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "gitea",
@@ -410,19 +497,25 @@
         "devops",
         "git",
         "development"
-      ]
+      ],
+      "sha256": "ab0f67f8730f435bff542e2b693999715d06f7b05ecc203cd4915a2c014b71e5",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "gitlab-runner",
       "name": "GitLab Runner",
-      "version": "16.6",
+      "version": "19.6",
       "description": "Application that works with GitLab CI/CD to run jobs in a pipeline",
       "icon": "https://serverkit.ai/imgs/template-icons/gitlab-runner.png",
       "categories": [
         "devops",
         "ci-cd",
         "gitlab"
-      ]
+      ],
+      "sha256": "4cee0ce9bbb3bd9daadfb4c85be899311d1b6a6bfc10dea418961438a6afd4f8",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "gotify",
@@ -433,7 +526,10 @@
       "categories": [
         "notifications",
         "messaging"
-      ]
+      ],
+      "sha256": "09548bcac8f3aea6621c4628fb9b7b4e71361328594d044311ff89a7c47f0420",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "grafana",
@@ -445,7 +541,10 @@
         "monitoring",
         "analytics",
         "visualization"
-      ]
+      ],
+      "sha256": "89bf8455579cd88f430b9cebcfcd4f2a0124c2389719ae9beb84bf952165bba9",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "grav",
@@ -457,7 +556,10 @@
         "cms",
         "flat-file",
         "blog"
-      ]
+      ],
+      "sha256": "a98f7dc6b86a9528f7204198e739f5c8c2d51d87be34d97309edc0530cc04104",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "homeassistant",
@@ -469,7 +571,10 @@
         "home-automation",
         "iot",
         "smart-home"
-      ]
+      ],
+      "sha256": "c4f230f64ce2e1a3092ed9c6dd30c8a3475214294d7daaa14795ddc4c6f5bbc0",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "immich",
@@ -481,7 +586,10 @@
         "media",
         "photos",
         "backup"
-      ]
+      ],
+      "sha256": "1013545ccb414c9956242b7b432e3f338b6068c8f0f01654026153daaa5393b8",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "influxdb",
@@ -494,6 +602,9 @@
         "timeseries",
         "monitoring"
       ],
+      "sha256": "67b03c7a9ed216567ec6500964f00f71d91d0310d400b52651e13769698337da",
+      "kind": "compose",
+      "revision": 2,
       "engine": {
         "family": "Time-series",
         "protocol": "none",
@@ -523,7 +634,10 @@
         "monitoring",
         "tracing",
         "observability"
-      ]
+      ],
+      "sha256": "2b07cadf80b9e8141d57a0127733b44b4f31e57241ae431fa685917e97f9fe41",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "jellyfin",
@@ -535,7 +649,10 @@
         "media",
         "streaming",
         "entertainment"
-      ]
+      ],
+      "sha256": "b93a6dbb60722ada02f12b50ffc75a45b0a5a66f83f8fd650338a4de4e7e3c88",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "jellyseerr",
@@ -546,19 +663,25 @@
       "categories": [
         "media",
         "automation"
-      ]
+      ],
+      "sha256": "80b65d38c969201751ceb9c6e3127e3e464b9f7153b75aaa527af5b2b6fed5b3",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "jenkins",
       "name": "Jenkins",
-      "version": "2.426",
+      "version": "2.580.3",
       "description": "Leading open-source automation server for building, deploying, and automating projects",
       "icon": "https://serverkit.ai/imgs/template-icons/jenkins.svg",
       "categories": [
         "devops",
         "ci-cd",
         "automation"
-      ]
+      ],
+      "sha256": "c9b2a5182a23c016dfcb3479c0616a530ccc6e5fd34285e2a550bd9ff9137108",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "jitsi",
@@ -570,7 +693,10 @@
         "collaboration",
         "video",
         "conferencing"
-      ]
+      ],
+      "sha256": "e49dc9b2f4d69d7c6c7bd18983a6e727ac9e92c0abb8423b957faf79b7a26767",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "karakeep",
@@ -581,7 +707,10 @@
       "categories": [
         "productivity",
         "bookmarks"
-      ]
+      ],
+      "sha256": "aa20ba0fcb23dc8d0a612231e7138610db55f8654d57b8810f9f55655710f13b",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "keycloak",
@@ -593,7 +722,10 @@
         "security",
         "authentication",
         "sso"
-      ]
+      ],
+      "sha256": "b6134482f1133001815e12f30cf33dc183b3c5a8a55300d1fefbed8dc695ff00",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "langflow",
@@ -606,7 +738,10 @@
         "llm",
         "workflow",
         "rag"
-      ]
+      ],
+      "sha256": "62f87add8a4e07ecbc13b9433120ecbf5d1c324b37a2617ece337857552c7a51",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "librechat",
@@ -618,7 +753,10 @@
         "ai",
         "llm",
         "chat"
-      ]
+      ],
+      "sha256": "ae7ce5bb0d7739e6189dc70d55496cc5436819ef75f9c104569ac36231f88812",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "linkding",
@@ -629,7 +767,10 @@
       "categories": [
         "productivity",
         "bookmarks"
-      ]
+      ],
+      "sha256": "6250470b47546f0488ad31d0efc33597260d1f0a9609d0606ec99b49a464e909",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "litellm",
@@ -641,7 +782,10 @@
         "ai",
         "llm",
         "gateway"
-      ]
+      ],
+      "sha256": "baa88e14978ee3e99b8b2708a5f828260af345bdcbc3bdb1e742b5fd2fb7ea1e",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "loki",
@@ -653,7 +797,10 @@
         "monitoring",
         "logging",
         "observability"
-      ]
+      ],
+      "sha256": "027379b57e71eb63f6926f370a58803542934d3eec41b259c9209a15ba2644ab",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "mariadb",
@@ -665,6 +812,9 @@
         "database",
         "sql"
       ],
+      "sha256": "5852db3415d770a66e78ddc9e316cbf93772d527709b28b9754735f206b128e5",
+      "kind": "compose",
+      "revision": 2,
       "engine": {
         "family": "Relational",
         "protocol": "mysql",
@@ -694,19 +844,25 @@
         "collaboration",
         "chat",
         "federation"
-      ]
+      ],
+      "sha256": "9cff9cc6c8d71992b108fca07b01bb65c1f430573ec16737a90fa79cb4f1a181",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "mattermost",
       "name": "Mattermost",
-      "version": "9.2",
+      "version": "12.2",
       "description": "Open-source Slack alternative for secure team collaboration and messaging",
       "icon": "https://serverkit.ai/imgs/template-icons/mattermost.png",
       "categories": [
         "collaboration",
         "chat",
         "communication"
-      ]
+      ],
+      "sha256": "e26089bdbbbce229b8e3bc952176291cf47698010c2502e0544b8c8aac506e76",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "meilisearch",
@@ -718,6 +874,9 @@
         "search",
         "database"
       ],
+      "sha256": "39a89545df98600d48acf51bcf0028e2925134074ca0573a9386060698cdbfec",
+      "kind": "compose",
+      "revision": 2,
       "engine": {
         "family": "Search",
         "protocol": "none",
@@ -745,7 +904,10 @@
       "categories": [
         "notes",
         "productivity"
-      ]
+      ],
+      "sha256": "391d845758b0ebb492286ae113151a5d51d4d2be402e009184d62ab10a0de663",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "metabase",
@@ -757,18 +919,24 @@
         "analytics",
         "business",
         "productivity"
-      ]
+      ],
+      "sha256": "b38831900876f88ba61b2591856ad35acbb95b26b3937b8b3647e550686f7d61",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "miniflux",
       "name": "Miniflux",
-      "version": "1.0",
+      "version": "2.3.6",
       "description": "Minimalist and fast self-hosted RSS feed reader backed by PostgreSQL.",
       "icon": "https://serverkit.ai/imgs/template-icons/miniflux.svg",
       "categories": [
         "news",
         "rss"
-      ]
+      ],
+      "sha256": "d39536c0f105d6e6078e9ccba7541522ff3d9479ed596a2ff849f44a543e425c",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "minio",
@@ -780,7 +948,12 @@
         "storage",
         "s3",
         "cloud"
-      ]
+      ],
+      "sha256": "dd395098fcad1b980bbfc0559eac926c613e1081c6d16d4fe749a42dfb2c41df",
+      "kind": "compose",
+      "revision": 2,
+      "installable": false,
+      "unavailable_reason": "The pinned MinIO image requires registry access. New installs are paused until the image is verified."
     },
     {
       "id": "mongo-express",
@@ -792,7 +965,10 @@
         "database",
         "mongodb",
         "management"
-      ]
+      ],
+      "sha256": "a9fce521aa6f124b8f2830bc7909cef7dc2e485aa58e6cba03396767e06bbfb7",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "mongodb",
@@ -804,6 +980,9 @@
         "database",
         "nosql"
       ],
+      "sha256": "d16bf0451a5ff3e8c8a752658d41b1200349bf3527d6af767b8aef12da6a9fe7",
+      "kind": "compose",
+      "revision": 2,
       "engine": {
         "family": "Document",
         "protocol": "mongodb",
@@ -833,7 +1012,10 @@
         "home-automation",
         "iot",
         "messaging"
-      ]
+      ],
+      "sha256": "48e469aeb9d918426623184e904c980d8af4a8b7bb1d5a3148ca1ad47f32f11f",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "mysql",
@@ -845,6 +1027,9 @@
         "database",
         "sql"
       ],
+      "sha256": "1f77626df0d8c85587d3a6c5c885fdacc62db128f4a9bb4d418e393499a5a00b",
+      "kind": "compose",
+      "revision": 2,
       "engine": {
         "family": "Relational",
         "protocol": "mysql",
@@ -874,7 +1059,10 @@
         "productivity",
         "automation",
         "integration"
-      ]
+      ],
+      "sha256": "fac3e1029c9404c6063585849382639b0e55efe02392f6ad65e8a218b2d8b129",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "navidrome",
@@ -886,7 +1074,10 @@
         "media",
         "music",
         "streaming"
-      ]
+      ],
+      "sha256": "18dd508b2c859d6282909675862db180e0542d7914fff515cc339810af829701",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "neo4j",
@@ -898,6 +1089,9 @@
         "database",
         "graph"
       ],
+      "sha256": "09227c4e2ca934b8fd079323e68003d74aa34345d42c5dfcadf1ad333e1bb794",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Graph",
         "protocol": "none",
@@ -920,14 +1114,17 @@
     {
       "id": "netdata",
       "name": "Netdata",
-      "version": "2.12",
+      "version": "2.13",
       "description": "Real-time performance and health monitoring for systems and applications",
       "icon": "https://serverkit.ai/imgs/template-icons/netdata.ico",
       "categories": [
         "monitoring",
         "metrics",
         "realtime"
-      ]
+      ],
+      "sha256": "98f7bf8363aede01848d177ca840395279a9cb7b9edc5b126f1a8401e6ac9996",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "nextcloud",
@@ -939,7 +1136,10 @@
         "storage",
         "collaboration",
         "productivity"
-      ]
+      ],
+      "sha256": "9210692d9171904152f94eee331d94b5ae95a4eefae02c0cabc9fd2b3a1b8d4e",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "nginx-proxy-manager",
@@ -951,7 +1151,10 @@
         "networking",
         "proxy",
         "ssl"
-      ]
+      ],
+      "sha256": "b1161ab1ef9404110e94d1cd935f3562351659dc5da991546a848731367f69c8",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "node-app",
@@ -963,7 +1166,10 @@
         "development",
         "api",
         "custom"
-      ]
+      ],
+      "sha256": "4e73259eec32ccd0881053888504c5e5ec0017381a3b0ddd50ed289c95b91ca2",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "nodebb",
@@ -975,7 +1181,10 @@
         "community",
         "forum",
         "business"
-      ]
+      ],
+      "sha256": "59d5ec17411f619fdad3b10088efc675aa8af8a4f82c7b19b065a72858fa3ad6",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "nodered",
@@ -987,7 +1196,10 @@
         "home-automation",
         "automation",
         "iot"
-      ]
+      ],
+      "sha256": "2f80dbf662b19e154dc23e4f41767ab3eb905cb8246a8d169f7162140ac1bc72",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "ntfy",
@@ -998,7 +1210,10 @@
       "categories": [
         "notifications",
         "messaging"
-      ]
+      ],
+      "sha256": "7a62735c19758359d4934c6bc3cdbfbe8029113d4b62ef545fe8be93729a2436",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "ollama-webui",
@@ -1010,7 +1225,10 @@
         "ai",
         "llm",
         "chat"
-      ]
+      ],
+      "sha256": "1219ea41613719082216d983bb83178b19f83c9ce5cc6355158bfff66b8129ad",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "otel-collector",
@@ -1022,19 +1240,25 @@
         "monitoring",
         "tracing",
         "observability"
-      ]
+      ],
+      "sha256": "78559c6ccb21d421cb48141694f6973063cbe842139b884c782c2fd6798924d2",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "outline",
       "name": "Outline",
-      "version": "0.74",
+      "version": "1.13",
       "description": "Beautiful, real-time collaborative team wiki and knowledge base",
       "icon": "https://serverkit.ai/imgs/template-icons/outline.svg",
       "categories": [
         "productivity",
         "wiki",
         "collaboration"
-      ]
+      ],
+      "sha256": "8e4aada1dfd05c85ecef7e85127b502a2f4bd4e8b75c8e8db996fb8c7f723cd0",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "paperless-ngx",
@@ -1045,7 +1269,10 @@
       "categories": [
         "documents",
         "productivity"
-      ]
+      ],
+      "sha256": "de0d6e4eda1a85bd5a3793c682436b42d560cea77902a708b8adfb270fd34110",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "payload",
@@ -1057,7 +1284,10 @@
         "cms",
         "headless",
         "typescript"
-      ]
+      ],
+      "sha256": "4b4fdfd652c79c4269cb20a733f28718c5e43d9b877268c37642c54221aee856",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "pgadmin",
@@ -1069,7 +1299,10 @@
         "database",
         "postgresql",
         "management"
-      ]
+      ],
+      "sha256": "89bd44f0d6919a428f5ae41c00df0254b403ff1ccbaf238a7eea2d4327623f55",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "photoprism",
@@ -1081,7 +1314,10 @@
         "media",
         "photos",
         "ai"
-      ]
+      ],
+      "sha256": "28ce5a8d1f1c8428ec8e2ac1524c5143eee06e97b54cd6d69bcdeecfd5c891e8",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "php-app",
@@ -1093,7 +1329,10 @@
         "development",
         "web",
         "custom"
-      ]
+      ],
+      "sha256": "8f24edb5e63973212f8c3f80922e70f06d640a1e813fd3dc02d27170be028555",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "phpmyadmin",
@@ -1105,7 +1344,10 @@
         "database",
         "mysql",
         "management"
-      ]
+      ],
+      "sha256": "fbf661b542edeb5f505677ea6a3775522e04fd8ef609d52e491c334f6caece04",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "pihole",
@@ -1117,7 +1359,10 @@
         "networking",
         "dns",
         "security"
-      ]
+      ],
+      "sha256": "0a3373b2aed4391e957260f0395a3b3c27c0e5eb72966242b7c80f3b314fbe7e",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "plane",
@@ -1128,7 +1373,10 @@
       "categories": [
         "productivity",
         "project-management"
-      ]
+      ],
+      "sha256": "56368a087e8736ed07d0ed10622b55fc58ed5f026c818a9f95942c4bcbe07573",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "plausible",
@@ -1140,7 +1388,10 @@
         "analytics",
         "privacy",
         "monitoring"
-      ]
+      ],
+      "sha256": "4c06439eb87fb168493ca942524ebfe3d407549196bea394f3baec9585a200dc",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "plex",
@@ -1152,7 +1403,10 @@
         "media",
         "streaming",
         "entertainment"
-      ]
+      ],
+      "sha256": "d0f722d4e729b4016bb0103aec3d097ef2fec9bb797746c4c7a5d8bbf5f3cbc6",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "portainer",
@@ -1164,7 +1418,10 @@
         "devops",
         "docker",
         "management"
-      ]
+      ],
+      "sha256": "b2e624248955da56e8d95bee294b2f9a8f8be3bd73ddebd29cfcd7f5bbc3fa1b",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "postgresql-pgvector",
@@ -1177,6 +1434,9 @@
         "sql",
         "ai"
       ],
+      "sha256": "4a09984410bff25df639a465eb62bea5f2636a1f3735984e53ff25ecb3c1774c",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Relational",
         "protocol": "postgresql",
@@ -1207,6 +1467,9 @@
         "database",
         "sql"
       ],
+      "sha256": "bd381ac411e14efc26d4157be2d4288071804f3c52f5893f1052665293f6dcf3",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Relational",
         "protocol": "postgresql",
@@ -1236,7 +1499,12 @@
       "categories": [
         "analytics",
         "business"
-      ]
+      ],
+      "sha256": "0119135aaff77987cb04fd36c8492242620190cc9d96992ad7032b7726fe2223",
+      "kind": "compose",
+      "revision": 2,
+      "installable": false,
+      "unavailable_reason": "The bundled MinIO image requires registry access. New installs are paused pending a full stack review."
     },
     {
       "id": "prometheus",
@@ -1248,7 +1516,10 @@
         "monitoring",
         "metrics",
         "alerting"
-      ]
+      ],
+      "sha256": "72a500c6ba0a9f89569ca06275dbf0199a5bded1f66e07cc9b4f56c81b0e7c9b",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "prompture-hub",
@@ -1261,7 +1532,11 @@
         "llm",
         "gateway",
         "prompture"
-      ]
+      ],
+      "sha256": "2d98930e84491bf40977f00a1c9d337905becd04e350c6741745f8ecaa75c2b7",
+      "kind": "compose",
+      "revision": 1,
+      "featured": true
     },
     {
       "id": "prowlarr",
@@ -1272,7 +1547,10 @@
       "categories": [
         "media",
         "automation"
-      ]
+      ],
+      "sha256": "432424bdecfd99a7c61a9f39a0aa5d48d995e02bc3fc0d2393df760a8e2e860f",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "python-app",
@@ -1284,7 +1562,10 @@
         "development",
         "api",
         "custom"
-      ]
+      ],
+      "sha256": "440537608cb23b0de257dd1ea1ad9df135c385df1df636969569549fb5ca55a1",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "qbittorrent",
@@ -1295,7 +1576,10 @@
       "categories": [
         "media",
         "downloads"
-      ]
+      ],
+      "sha256": "724fdc0e4c2a8282799b07515d4928a35b08a3fc8e103371c7eac22199ac7753",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "qdrant",
@@ -1307,7 +1591,10 @@
         "ai",
         "database",
         "search"
-      ]
+      ],
+      "sha256": "af94f1002a62428ececdd604e7798ff0768147a5367133a8d3129385cd5c9653",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "rabbitmq",
@@ -1318,7 +1605,10 @@
       "categories": [
         "queue",
         "messaging"
-      ]
+      ],
+      "sha256": "64e185beedeb3d2837611baa55c68f456b4e0a66aad36a0643216bdd15891a79",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "radarr",
@@ -1329,7 +1619,10 @@
       "categories": [
         "media",
         "automation"
-      ]
+      ],
+      "sha256": "f0db90bc409d54884f1072a4b8f40556e16abb2670dbd08442e80ffb523fe5ce",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "redis-commander",
@@ -1341,7 +1634,10 @@
         "database",
         "redis",
         "management"
-      ]
+      ],
+      "sha256": "c48e83069522f760ade16ee24e7d3fedd0199662b2d303a9b98d8c23e20e210a",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "redis",
@@ -1353,6 +1649,9 @@
         "database",
         "cache"
       ],
+      "sha256": "bda1d05e452aa5b061be6173e00d4e23dc368d0745776514d7d5b10f4ef0512a",
+      "kind": "compose",
+      "revision": 2,
       "engine": {
         "family": "Key-value",
         "protocol": "redis",
@@ -1382,7 +1681,10 @@
         "devops",
         "docker",
         "registry"
-      ]
+      ],
+      "sha256": "a1cedc3903ac4094f4fa9e2b2dfc29781432cb135a5dad75a1534fab07a13f34",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "rocketchat",
@@ -1394,7 +1696,10 @@
         "collaboration",
         "chat",
         "communication"
-      ]
+      ],
+      "sha256": "3303a21dd1cfc62328a424a03d896f7d1b8580e23f687bb136c4edc424746bdf",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "seafile",
@@ -1406,7 +1711,10 @@
         "storage",
         "sync",
         "collaboration"
-      ]
+      ],
+      "sha256": "0e58d6262dac44cb489aef0c44368fb6b79affa90b834921d67c16f72dbddcd8",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "searxng",
@@ -1417,7 +1725,10 @@
       "categories": [
         "search",
         "privacy"
-      ]
+      ],
+      "sha256": "f4677de1b6a642f093f487ea2956529077fd1e58d16592155506b7feafcf9da1",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "signoz",
@@ -1429,7 +1740,10 @@
         "monitoring",
         "observability",
         "apm"
-      ]
+      ],
+      "sha256": "5e5a4c31583e8192520a82c801bdcad5232d0de379f1341f6ca09503f2d7f7fd",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "sonarqube",
@@ -1441,7 +1755,10 @@
         "devops",
         "code-quality",
         "security"
-      ]
+      ],
+      "sha256": "8f7985eaea0f01055a76bac1be3c427a1e1345c642a1e5d8d8cc1f13602d8aec",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "sonarr",
@@ -1452,7 +1769,10 @@
       "categories": [
         "media",
         "automation"
-      ]
+      ],
+      "sha256": "734f8faa453fb9c2802284222150f39c1647fb099c85ce7f44a558c8219d3701",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "stirling-pdf",
@@ -1464,7 +1784,10 @@
         "documents",
         "productivity",
         "pdf"
-      ]
+      ],
+      "sha256": "b2aa7fc6e9963a969bef3882a321d4b482ff5f6195dd22c7f1ba7548f5c3f3b5",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "strapi",
@@ -1476,7 +1799,10 @@
         "cms",
         "headless",
         "api"
-      ]
+      ],
+      "sha256": "b1734b21f449deda597942e5c2ad41c754c7bcefb70ffb64343f05ee35053196",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "syncthing",
@@ -1488,7 +1814,10 @@
         "storage",
         "sync",
         "backup"
-      ]
+      ],
+      "sha256": "ef6c9cfe654c9af567824a996964ec89d42ecb876febcd1da334a64de6723cae",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "traefik",
@@ -1500,7 +1829,10 @@
         "networking",
         "proxy",
         "ssl"
-      ]
+      ],
+      "sha256": "e23075a3cc20bb33c24c0d1d56fda4bf75a66c858a33a1d4ee82f243f187c6a8",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "typesense",
@@ -1511,7 +1843,10 @@
       "categories": [
         "search",
         "database"
-      ]
+      ],
+      "sha256": "b4177f92d98e45083871f9ec34c8ca8b66ebf0cb4bc7937415313de234740c74",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "umami",
@@ -1523,7 +1858,10 @@
         "analytics",
         "privacy",
         "monitoring"
-      ]
+      ],
+      "sha256": "1ad1f3423e12ee9b15b92c5c250a4f44e605a06a90bce0cd87146fe778648821",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "uptime-kuma",
@@ -1534,7 +1872,10 @@
       "categories": [
         "monitoring",
         "devops"
-      ]
+      ],
+      "sha256": "e28db997880e50798989709133838d486a6369339180bee7a68fda66780ee9d1",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "valkey",
@@ -1546,6 +1887,9 @@
         "database",
         "cache"
       ],
+      "sha256": "d62bd5715f1161920cf3c62f206975cadfc1089da8ff0293d8cdd0bb28e579b9",
+      "kind": "compose",
+      "revision": 1,
       "engine": {
         "family": "Key-value",
         "protocol": "redis",
@@ -1575,7 +1919,10 @@
         "devops",
         "security",
         "secrets"
-      ]
+      ],
+      "sha256": "526018d899794f0752e6b96742b817411e5ebcc5a2690f7e6fd34345f41f633e",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "vaultwarden",
@@ -1587,7 +1934,10 @@
         "security",
         "passwords",
         "privacy"
-      ]
+      ],
+      "sha256": "60d21bfe4478a835bccc5af076b6832595c9b7800f14bb45b33f4a933caec562",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "vikunja",
@@ -1598,19 +1948,25 @@
       "categories": [
         "productivity",
         "tasks"
-      ]
+      ],
+      "sha256": "511cb4ae3b7e316385073c399abc7e76ec96b51f4354b700da21a8ba7a1ff448",
+      "kind": "compose",
+      "revision": 1
     },
     {
       "id": "wg-easy",
       "name": "WG-Easy",
-      "version": "1.0",
+      "version": "15",
       "description": "The easiest way to run WireGuard VPN with a web admin UI.",
       "icon": "https://serverkit.ai/imgs/template-icons/wg-easy.svg",
       "categories": [
         "networking",
         "vpn",
         "security"
-      ]
+      ],
+      "sha256": "6fbd0ac0ad438e291eecd680f443ecc0d47100d739fcdf100803536215518262",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "wikijs",
@@ -1622,12 +1978,15 @@
         "productivity",
         "wiki",
         "documentation"
-      ]
+      ],
+      "sha256": "1ae963591b5e39885dfe501795a9fae7531ddd4ea4494128c6bdc3e381a4a057",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "wordpress-external-db",
       "name": "WordPress (External Database)",
-      "version": "7.1.4",
+      "version": "7.1.5",
       "description": "WordPress CMS connecting to an existing external MySQL database. Use this for dev/prod setups sharing the same database with different table prefixes.",
       "icon": "https://serverkit.ai/imgs/template-icons/wordpress-external-db.png",
       "categories": [
@@ -1635,19 +1994,25 @@
         "blog",
         "website",
         "development"
-      ]
+      ],
+      "sha256": "ce9b4f0794503c2cba62d0e16ed2f20b2d3f31efa475ac2c7702f1d33c2761fb",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "wordpress",
       "name": "WordPress",
-      "version": "7.1.4",
+      "version": "7.1.5",
       "description": "World's most popular content management system for blogs and websites",
       "icon": "https://serverkit.ai/imgs/template-icons/wordpress.png",
       "categories": [
         "cms",
         "blog",
         "website"
-      ]
+      ],
+      "sha256": "56ccec277813b915e615adcd351fafa49f3a33301c5c0062523ed4f22e65cf21",
+      "kind": "compose",
+      "revision": 2
     },
     {
       "id": "zigbee2mqtt",
@@ -1659,7 +2024,10 @@
         "home-automation",
         "iot",
         "zigbee"
-      ]
+      ],
+      "sha256": "2c288877ecf6cf3e7f8c3a16cf1d10a03f62b70a13370cc29b47eeb8d2dc8b6e",
+      "kind": "compose",
+      "revision": 2
     }
   ]
 }

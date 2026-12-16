@@ -1,6 +1,7 @@
 id: duplicati
 name: Duplicati
 version: "2.0"
+revision: 2
 description: Free backup software to store encrypted backups online
 icon: https://serverkit.ai/imgs/template-icons/duplicati.svg
 website: https://www.duplicati.com

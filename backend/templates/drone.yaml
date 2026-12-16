@@ -1,6 +1,7 @@
 id: drone
 name: Drone CI
 version: "2.28"
+revision: 2
 description: Container-native continuous integration platform with simple pipeline configuration
 icon: https://serverkit.ai/imgs/template-icons/drone.svg
 website: https://www.drone.io

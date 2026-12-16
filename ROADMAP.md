@@ -6,9 +6,14 @@ This document outlines the development roadmap for ServerKit. Features are organ
 
 ---
 
-## Current Version: v1.7.x (In Development)
+## Current development line · v1.11.x
 
-### Recently Completed (v1.7.x)
+The [VERSION file](VERSION) identifies the version in this checkout. See the
+[release history](https://github.com/jhd3197/ServerKit/releases) for published
+builds and the [December audit](docs/audits/2026-12-16-serverkit-and-templates.md)
+for the catalog recovery, traffic measurement and protection work.
+
+### Completed work
 
 - **WordPress Multisite Networks** - A running WordPress site can become a multisite network from Settings > Multisite, as subdirectories (`example.com/news/`) or subdomains (`news.example.com`). The conversion takes a backup first and rolls back to the single site if any step fails. For subdomains, ServerKit adds the `*.` DNS record through a connected provider, issues a wildcard certificate over DNS when the site uses HTTPS, and keeps the wildcard in the site's nginx config across deploys and repairs; anything it cannot do itself is listed with the exact record to add. New WordPress sites also get the SOAP extension, which WooCommerce and SOAP payment gateways need; existing sites get it from the PHP update.
 - **See Where an App Is Slow** - Every site nginx serves now logs how long each request took, what the upstream took and whether the cache answered, and the panel rolls that up per app: requests, 4xx/5xx, p50/p95/p99 latency and cache hit ratio on the app's Overview, kept for two days by the minute and a month by the hour. A rule-based check reads those numbers together with the app's and its database's CPU and names the likely bottleneck (a busy app over an idle database, one query dominating a busy database, errors during deploys, a cache that misses), with the fix and that fix's failure mode, and never adds anything on its own. Apps whose containers keep crashing and restarting are flagged with an incident instead of looking "running" between crashes, and each database container gets an Insights tab with its top queries, connections in use and buffer-cache hit ratio.
@@ -696,7 +701,7 @@ happen live, and debug failures entirely from the UI.
 | v2.0.0 | Status pages, server provisioning, performance | Completed |
 | v3.0.0 | Mobile app, Marketplace | Completed |
 
-Current released line: **v1.7.x** — see **Active Development** above for what's in flight.
+These milestones group features by their original targets. See [Active Development](#active-development-h2-2026) for ongoing work and [VERSION](VERSION) for the checkout version.
 
 ---
 

@@ -347,6 +347,12 @@ def test_a_compose_rollback_recreates_the_containers(app, monkeypatch):
 def test_a_failed_template_update_says_when_the_restore_failed_too(app, monkeypatch, tmp_path):
     from app.services.template_service import TemplateService
     row = _image_app(root_path=str(tmp_path))
+    monkeypatch.setattr(DockerService, 'compose_ps', classmethod(
+        lambda cls, *a, **k: [{'Service': 'web', 'ID': 'web', 'State': 'running'}]))
+    monkeypatch.setattr(DockerService, 'get_container', staticmethod(
+        lambda cid: {'Image': 'sha256:old-web'}))
+    monkeypatch.setattr(DockerService, 'tag_image', staticmethod(lambda *a: {'success': True}))
+    monkeypatch.setattr(DockerService, 'remove_image', staticmethod(lambda *a: {'success': True}))
     (tmp_path / 'docker-compose.yml').write_text('services: {web: {image: old}}')
     monkeypatch.setattr(TemplateService, 'get_config', classmethod(
         lambda cls: {'installed': {str(row.id): {'template_id': 't'}}}))

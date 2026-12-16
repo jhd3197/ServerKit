@@ -39,6 +39,7 @@ export default function AttachmentsCard({ app }) {
     const [kind, setKind] = useState(null);
     const [choices, setChoices] = useState(null);
     const [selected, setSelected] = useState('');
+    const [target, setTarget] = useState('');
     const [busy, setBusy] = useState(false);
     const [needsRedeploy, setNeedsRedeploy] = useState(false);
 
@@ -79,9 +80,11 @@ export default function AttachmentsCard({ app }) {
         setKind(next);
         setChoices(null);
         setSelected('');
+        setTarget('');
         try {
-            const data = await api.getAttachableServices(next);
+            const data = await api.getAttachableServices(next, app.id);
             setChoices(data);
+            if (data.targets?.length === 1) setTarget(data.targets[0]);
             if (data.services?.length) setSelected(String(data.services[0].id));
         } catch (err) {
             toastError(toast, t('app.attachments.couldntLoadAttachable', "Couldn't load the services you can attach."), err);
@@ -92,13 +95,15 @@ export default function AttachmentsCard({ app }) {
     async function attach(serviceId) {
         setBusy(true);
         try {
-            await api.attachService(app.id, kind, serviceId);
+            await api.attachService(app.id, kind, serviceId, target);
             toast.success(t('app.attachments.attached', 'Attached. Redeploy to apply.'));
             setNeedsRedeploy(true);
             setKind(null);
             load();
         } catch (err) {
             toastError(toast, t('app.attachments.couldntAttach', "Couldn't attach the service."), err);
+            setKind(null);
+            load();
         } finally {
             setBusy(false);
         }
@@ -123,20 +128,24 @@ export default function AttachmentsCard({ app }) {
     }
 
     async function detach(row) {
-        if (!await confirm({
+        if (!row.cleanup_pending && !await confirm({
             title: t('app.attachments.detachTitle', 'Detach {{name}}?', { name: row.service_name }),
-            message: row.kind === 'storage'
+            message: [row.kind === 'storage'
                 ? t('app.attachments.detachStorage', 'The service loses its key and S3 settings. The bucket and its files are kept.')
                 : t('app.attachments.detachConnection', 'The service loses the settings that point at the attached one.'),
+            t('app.attachments.keepEdits', 'Edited settings and settings with unverified ownership are kept.')].join(' '),
             confirmText: t('app.attachments.detach', 'Detach'),
         })) return;
+        setBusy(true);
         try {
             const res = await api.detachService(app.id, row.id);
             if (res.warning) toast.warning(res.warning);
-            setNeedsRedeploy(true);
+            if (res.redeploy_required) setNeedsRedeploy(true);
             load();
         } catch (err) {
             toastError(toast, t('app.attachments.couldntDetach', "Couldn't detach the service."), err);
+        } finally {
+            setBusy(false);
         }
     }
 
@@ -155,6 +164,9 @@ export default function AttachmentsCard({ app }) {
 
     const attachedKinds = new Set((attachments || []).map((a) => a.kind));
     const open = kinds.filter((k) => !attachedKinds.has(k));
+    const preview = choices?.services?.find((s) => String(s.id) === selected) || choices?.install;
+    const conflicts = [...new Set([...(preview?.conflicts || []), ...(preview?.target_conflicts?.[target] || [])])];
+    const blocked = busy || conflicts.length > 0 || (choices?.targets?.length > 0 && !target);
 
     return (
         <div className="overview-tab__card attachments">
@@ -196,14 +208,16 @@ export default function AttachmentsCard({ app }) {
                             <span className="attachments__kind">{kindLabel(row.kind)}</span>
                             <span className="attachments__service">{row.service_name}</span>
                             <code className="attachments__env">
-                                {row.kind === 'storage' && `S3_BUCKET=${row.bucket}`}
-                                {(row.kind === 'metrics' || row.kind === 'logs')
+                                {row.cleanup_pending && t('app.attachments.pending', 'Cleanup pending')}
+                                {row.target_service && `${row.target_service} · `}
+                                {!row.cleanup_pending && row.kind === 'storage' && `S3_BUCKET=${row.bucket}`}
+                                {!row.cleanup_pending && (row.kind === 'metrics' || row.kind === 'logs')
                                     && t('app.attachments.grafanaDataSource', 'Grafana data source')}
                                 {row.env_keys.length > 0 && row.kind !== 'storage' && row.env_keys.join(', ')}
                             </code>
-                            <Button variant="ghost" size="sm" onClick={() => detach(row)}
-                                aria-label={t('app.attachments.detach', 'Detach')}>
-                                <Unplug size={14} />
+                            <Button variant="ghost" size="sm" onClick={() => detach(row)} disabled={busy}
+                                aria-label={row.cleanup_pending ? t('app.attachments.retry', 'Retry cleanup') : t('app.attachments.detach', 'Detach')}>
+                                {row.cleanup_pending ? t('app.attachments.retry', 'Retry cleanup') : <Unplug size={14} />}
                             </Button>
                         </li>
                     ))}
@@ -218,19 +232,19 @@ export default function AttachmentsCard({ app }) {
                 open={kind !== null}
                 onClose={() => !busy && setKind(null)}
                 title={kind ? t('app.attachments.attachKind', 'Attach {{kind}}', { kind: kindLabel(kind).toLowerCase() }) : ''}
-                footer={choices && (choices.services?.length ? (
-                    <Button onClick={() => attach(Number(selected))} disabled={busy || !selected}>
+                footer={kind && choices && (choices.services?.length ? (
+                    <Button onClick={() => attach(Number(selected))} disabled={blocked || !selected}>
                         {t('app.attachments.attach', 'Attach')}
                     </Button>
-                ) : isAdmin && (
-                    <Button onClick={installAndAttach} disabled={busy}>
+                ) : isAdmin && !app.server_id && (
+                    <Button onClick={installAndAttach} disabled={blocked}>
                         {busy
                             ? t('app.attachments.installing', 'Installing…')
                             : t('app.attachments.installAndAttach', 'Install {{template}} and attach', { template: DEFAULT_TEMPLATES[kind].name })}
                     </Button>
                 ))}
             >
-                {choices === null ? (
+                {!kind || choices === null ? (
                     <p>{t('common.loading', 'Loading…')}</p>
                 ) : (
                     <div className="attachments__dialog">
@@ -247,9 +261,33 @@ export default function AttachmentsCard({ app }) {
                             </Select>
                         ) : (
                             <p>
-                                {isAdmin
+                                {isAdmin && !app.server_id
                                     ? t('app.attachments.noneInstalled', 'No {{kind}} service is installed yet. ServerKit can install one now.', { kind: kindLabel(kind).toLowerCase() })
                                     : t('app.attachments.noneInstalledAskAdmin', 'No {{kind}} service is installed yet. Ask an admin to install one.', { kind: kindLabel(kind).toLowerCase() })}
+                            </p>
+                        )}
+                        {choices.targets?.length > 0 && (
+                            <Select value={target} onValueChange={setTarget}>
+                                <SelectTrigger aria-label={t('app.attachments.consumer', 'Consumer service')}>
+                                    <SelectValue placeholder={t('app.attachments.chooseConsumer', 'Choose the service that receives these settings')} />
+                                </SelectTrigger>
+                                <SelectContent>
+                                    {choices.targets.map((name) => (
+                                        <SelectItem key={name} value={name}>{name}</SelectItem>
+                                    ))}
+                                </SelectContent>
+                            </Select>
+                        )}
+                        {preview?.env_keys?.length > 0 && (
+                            <p>{t('app.attachments.preview', 'Settings added on redeploy to {{target}} · {{keys}}', {
+                                target: target || app.name, keys: preview.env_keys.join(', '),
+                            })}</p>
+                        )}
+                        {conflicts.length > 0 && (
+                            <p className="error-message" role="alert">
+                                {t('app.attachments.conflicts', 'Resolve these existing settings before attaching · {{keys}}', {
+                                    keys: conflicts.join(', '),
+                                })}
                             </p>
                         )}
                         <p className="attachments__failure-mode">{failureMode(kind)}</p>

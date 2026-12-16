@@ -1,6 +1,7 @@
 id: plausible
 name: Plausible Analytics
 version: "3.2.1"
+revision: 2
 description: Privacy-friendly, lightweight alternative to Google Analytics
 icon: https://serverkit.ai/imgs/template-icons/plausible.svg
 website: https://plausible.io

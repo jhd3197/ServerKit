@@ -180,8 +180,11 @@ def compliance_summary():
     return jsonify(summary)
 
 
-@server_templates_bp.route('/server/<int:server_id>', methods=['GET'])
+@server_templates_bp.route('/server/<server_id>', methods=['GET'])
 @jwt_required()
 def get_server_templates(server_id):
+    from app.services.workspace_service import WorkspaceService
+    if WorkspaceService.get_accessible_server(get_current_user(), server_id) is None:
+        raise not_found('server')
     assignments = ServerTemplateService.get_server_assignments(server_id)
     return jsonify({'assignments': [a.to_dict() for a in assignments]})

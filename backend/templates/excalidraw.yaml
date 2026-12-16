@@ -1,6 +1,7 @@
 id: excalidraw
 name: Excalidraw
 version: "0.17"
+revision: 2
 description: Virtual whiteboard for sketching hand-drawn like diagrams
 icon: https://serverkit.ai/imgs/template-icons/excalidraw.png
 website: https://excalidraw.com

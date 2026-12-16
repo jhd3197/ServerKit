@@ -1,6 +1,7 @@
 id: photoprism
 name: PhotoPrism
 version: "261029"
+revision: 2
 description: AI-powered photo management application with face recognition and auto-tagging
 icon: https://serverkit.ai/imgs/template-icons/photoprism.svg
 website: https://photoprism.app

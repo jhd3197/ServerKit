@@ -367,6 +367,12 @@ systemctl list-timers | grep certbot
 sudo certbot renew --dry-run
 ```
 
+Wildcard certificates are the exception: they are validated through your DNS
+provider, and certbot's timer has no credentials for it. The panel renews those
+itself twice a day (the `dns-cert-renewal` job) using the Cloudflare or Route 53
+account connected in ServerKit, so keep that account connected. `certbot renew`
+run by hand reports an error for them.
+
 Only if the timer is missing, add a cron entry that reloads host nginx:
 
 ```bash

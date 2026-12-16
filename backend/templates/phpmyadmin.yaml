@@ -1,6 +1,7 @@
 id: phpmyadmin
 name: phpMyAdmin
 version: "5.2"
+revision: 2
 description: Web-based MySQL and MariaDB administration tool
 icon: https://serverkit.ai/imgs/template-icons/phpmyadmin.png
 website: https://www.phpmyadmin.net

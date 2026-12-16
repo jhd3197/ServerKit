@@ -1,6 +1,8 @@
 id: jenkins
 name: Jenkins
-version: "2.426"
+version: "2.580.3"
+revision: 2
+manual_upgrade_from: ["2.426"]
 description: Leading open-source automation server for building, deploying, and automating projects
 icon: https://serverkit.ai/imgs/template-icons/jenkins.svg
 website: https://www.jenkins.io
@@ -9,6 +11,13 @@ categories:
   - devops
   - ci-cd
   - automation
+
+endpoint:
+  service: jenkins
+  protocol: http
+  port_var: HTTP_PORT
+  path: /login
+  timeout: 120
 
 variables:
   - name: HTTP_PORT
@@ -26,10 +35,10 @@ variables:
     default: "-Xmx2048m"
 
 ports:
-  - port: 8080
-    protocol: tcp
+  - port: "${HTTP_PORT}"
+    protocol: http
     description: Web interface
-  - port: 50000
+  - port: "${AGENT_PORT}"
     protocol: tcp
     description: Agent connections
 
@@ -45,15 +54,13 @@ requirements:
 compose:
   services:
     jenkins:
-      image: jenkins/jenkins:${VERSION:-2.426-lts}
+      image: jenkins/jenkins:2.580.3-jdk21
       container_name: ${APP_NAME}
       restart: unless-stopped
-      user: root
       environment:
         - JAVA_OPTS=${JAVA_OPTS}
       volumes:
         - jenkins_home:/var/jenkins_home
-        - /var/run/docker.sock:/var/run/docker.sock
       ports:
         - "${HTTP_PORT}:8080"
         - "${AGENT_PORT}:50000"

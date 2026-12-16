@@ -1,6 +1,7 @@
 id: rabbitmq
 name: RabbitMQ
 version: "4.4"
+revision: 2
 description: Message broker for background jobs and queues (AMQP), used by Celery, Sidekiq-style workers and most job libraries
 icon: https://serverkit.ai/imgs/template-icons/rabbitmq.svg
 website: https://www.rabbitmq.com

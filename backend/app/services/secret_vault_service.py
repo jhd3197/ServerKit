@@ -167,7 +167,7 @@ class SecretService:
 
     @classmethod
     def upsert_internal_secret(cls, vault_id: int, name: str, value: str, *,
-                               description: str = None, expires_at=None) -> Secret:
+                               description: str = None, expires_at=None, commit=True) -> Secret:
         """Create-or-update a service-owned secret, returning the model row.
 
         For internal writers (Recipe run handoffs today) that namespace their
@@ -184,7 +184,10 @@ class SecretService:
         if description is not None:
             secret.description = description
         secret.expires_at = expires_at
-        db.session.commit()
+        if commit:
+            db.session.commit()
+        else:
+            db.session.flush()
         return secret
 
     @classmethod

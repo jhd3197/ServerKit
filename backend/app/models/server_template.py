@@ -154,7 +154,7 @@ class ServerTemplateAssignment(JsonColumnMixin, db.Model):
 
     id = db.Column(db.Integer, primary_key=True)
     template_id = db.Column(db.Integer, db.ForeignKey('server_templates.id'), nullable=False, index=True)
-    server_id = db.Column(db.Integer, db.ForeignKey('servers.id'), nullable=False, index=True)
+    server_id = db.Column(db.String(36), db.ForeignKey('servers.id'), nullable=False, index=True)
 
     # Compliance status
     STATUS_COMPLIANT = 'compliant'

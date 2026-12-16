@@ -1,6 +1,8 @@
 id: plane
 name: Plane
 version: "1.0"
+revision: 2
+one_shot_services: [migrator]
 description: Open-source project management and issue tracking with cycles, modules, and views (a Jira/Linear alternative).
 icon: https://serverkit.ai/imgs/template-icons/plane.svg
 website: https://plane.so

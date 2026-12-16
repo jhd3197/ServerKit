@@ -104,7 +104,9 @@ class DeploymentJobService:
         db.session.commit()
 
         if wait:
-            cls.run_job(job.id)
+            result = cls.run_job(job.id)
+            if not result.get('success'):
+                return {**result, 'job_id': job.id, 'job': job.to_dict(include_logs=True)}
         else:
             try:
                 cls._enqueue_install(job)
@@ -230,7 +232,9 @@ class DeploymentJobService:
         try:
             return cls._finalize_template_install(job)
         except Exception as exc:
+            db.session.rollback()
             job.mark_failed(str(exc))
+            job.set_result({**job.get_result(), 'readiness': 'failed', 'port_accessible': None})
             db.session.commit()
             # Stream already closed after a successful run(); flush this line now.
             append_log(job, 'error', f'Failed to finalize deployment: {exc}')
@@ -402,34 +406,46 @@ class DeploymentJobService:
         app_path = plan.get('app_path')
         app_port = plan.get('port')
         template_name = plan.get('template_name')
+        outcome = job.get_result()
+        readiness = outcome.get('readiness')
+        if readiness not in ('ready', 'degraded'):
+            raise RuntimeError('No successful startup check for this installation')
+        port_accessible = outcome.get('port_accessible')
+        if not job.target_server_id and app_port:
+            if not port_accessible or not DockerService.check_port_accessible(app_port).get('accessible'):
+                raise RuntimeError(f'The service is not listening on port {app_port}')
+        probe = next((s['readiness'] for s in plan.get('steps', [])
+                      if s.get('type') == 'docker.compose.ready'), {})
 
         app = Application(
             name=app_name,
             app_type='docker',
-            status='running',
+            status='running' if readiness == 'ready' else 'degraded',
             root_path=app_path,
             docker_image=template_name,
             user_id=job.requested_by or 1,
             port=app_port,
+            healthcheck_path=probe.get('path') if probe.get('protocol') == 'http' else None,
             server_id=job.target_server_id,
         )
         db.session.add(app)
+        db.session.flush()
+
+        with TemplateService._config_lock:
+            config = TemplateService.get_config()
+            config.setdefault('installed', {})[str(app.id)] = {
+                'template_id': plan.get('template_id'),
+                'template_version': plan.get('template_version'),
+                'template_identity': plan.get('template_identity'),
+                'app_id': app.id,
+                'app_name': app_name,
+                'server_id': job.target_server_id,
+                'installed_at': datetime.utcnow().isoformat(),
+            }
+            saved = TemplateService.save_config(config)
+        if saved and not saved.get('success'):
+            raise RuntimeError(saved.get('error') or 'Failed to save template installation')
         db.session.commit()
-
-        port_accessible = None
-        if not job.target_server_id and app_port:
-            port_accessible = DockerService.check_port_accessible(app_port).get('accessible', False)
-
-        config = TemplateService.get_config()
-        config.setdefault('installed', {})[str(app.id)] = {
-            'template_id': plan.get('template_id'),
-            'template_version': plan.get('template_version'),
-            'app_id': app.id,
-            'app_name': app_name,
-            'server_id': job.target_server_id,
-            'installed_at': datetime.utcnow().isoformat(),
-        }
-        TemplateService.save_config(config)
 
         result = {
             'success': True,
@@ -439,6 +455,7 @@ class DeploymentJobService:
             'server_id': job.target_server_id,
             'port': app_port,
             'port_accessible': port_accessible,
+            'readiness': readiness,
         }
 
         # Optional auto-domain: when the template opts in (top-level `auto_domain: true`)
@@ -448,13 +465,8 @@ class DeploymentJobService:
         # forces SSL. Best-effort and non-fatal; remote-server installs are skipped
         # (the panel's nginx can't proxy a container on another host). See
         # SiteDomainService.give_subdomain.
-        auto_domain = bool(plan.get('auto_domain'))
-        if not auto_domain:
-            try:
-                tmpl = TemplateService.get_template(plan.get('template_id'))
-                auto_domain = bool(tmpl.get('success') and tmpl['template'].get('auto_domain'))
-            except Exception:
-                auto_domain = False
+        auto_domain = (readiness == 'ready' and plan.get('web_endpoint', True)
+                       and plan.get('auto_domain'))
         if auto_domain and not job.target_server_id and app.app_type == 'docker' and app.port:
             try:
                 from app.services.site_domain_service import SiteDomainService

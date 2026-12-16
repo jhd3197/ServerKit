@@ -1,6 +1,8 @@
 id: wg-easy
 name: WG-Easy
-version: "1.0"
+version: "15"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: The easiest way to run WireGuard VPN with a web admin UI.
 icon: https://serverkit.ai/imgs/template-icons/wg-easy.svg
 website: https://github.com/wg-easy/wg-easy
@@ -38,17 +40,35 @@ requirements:
 compose:
   services:
     wg-easy:
-      image: ghcr.io/wg-easy/wg-easy:13
+      image: ghcr.io/wg-easy/wg-easy:15
       container_name: ${APP_NAME}
       restart: unless-stopped
+      # An install made before v15 keeps its server keys and peers in
+      # wg0.json, which only the setup wizard can import. The unattended setup
+      # below would generate new server keys instead and lock out every
+      # existing client, so it is skipped when that file is present.
+      command:
+        - /bin/sh
+        - -c
+        - >-
+          if [ -f /etc/wireguard/wg0.json ]; then export INIT_ENABLED=false; fi;
+          exec /usr/bin/dumb-init node server/index.mjs
       ports:
         - "51820:51820/udp"
         - "${HTTP_PORT}:51821"
       environment:
-        WG_HOST: "${WG_HOST}"
-        PASSWORD: "${ADMIN_PASSWORD}"
-        WG_PORT: "51820"
-        WG_DEFAULT_DNS: "1.1.1.1"
+        # Read on the first start only, in place of the setup wizard. After
+        # that every setting lives in the admin panel.
+        INIT_ENABLED: "true"
+        INIT_USERNAME: "admin"
+        INIT_PASSWORD: "${ADMIN_PASSWORD}"
+        INIT_HOST: "${WG_HOST}"
+        INIT_PORT: "51820"
+        INIT_DNS: "1.1.1.1"
+        # The web UI is published on a plain HTTP port.
+        INSECURE: "true"
+        # The compose network has no IPv6.
+        DISABLE_IPV6: "true"
       cap_add:
         - NET_ADMIN
         - SYS_MODULE
@@ -57,6 +77,7 @@ compose:
         net.ipv4.conf.all.src_valid_mark: "1"
       volumes:
         - wg-easy-config:/etc/wireguard
+        - /lib/modules:/lib/modules:ro
 
   volumes:
     wg-easy-config:
@@ -65,9 +86,13 @@ post_install: |
   WG-Easy is installed and running!
 
   - Web UI: http://your-server:${HTTP_PORT}
-  - Login with the admin password: ${ADMIN_PASSWORD}
+  - Login: admin / ${ADMIN_PASSWORD}
 
   IMPORTANT:
-  - You MUST set WG_HOST to your server's public IP or hostname. If you left it
-    blank, edit the app's environment now and set it, then restart.
+  - WG_HOST must be your server's public IP or hostname; VPN clients connect
+    to it. Change it later under Admin Panel > Config.
   - UDP port 51820 must be open in your firewall for VPN clients to connect.
+  - An install made before v15 opens the setup wizard after updating: create
+    the admin user, choose that you already have a configuration, and upload
+    wg0.json from the app's /etc/wireguard volume. That keeps the server keys,
+    so existing clients keep working.

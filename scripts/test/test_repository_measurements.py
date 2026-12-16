@@ -37,12 +37,14 @@ def dynamic(): pass
         source = {'measured_at_utc': '2026-09-05T12:00:00Z', 'core_route_declarations': 1234,
                   'core_blueprint_declarations': 99, 'bundled_app_templates': 118,
                   'backend_tests_clean_collected': 5678}
-        build = {'html_linked_code': {'gzip_bytes': 800_000},
+        build = {'measured_at_utc': '2026-09-03T12:00:00Z',
+                 'html_linked_code': {'gzip_bytes': 800_000},
                  'all_code': {'gzip_bytes': 3_200_000}}
         blocks = readmes.blocks(source, build)
         self.assertEqual(len(blocks), 4)
         for block in blocks.values():
             self.assertIn('2026-09-05', block)
+            self.assertIn('2026-09-03', block)
             self.assertIn('**118**', block)
             self.assertIn('**99**', block)
             self.assertNotIn('180 MB', block)

@@ -1,6 +1,7 @@
 import logging
 from logging.config import fileConfig
 
+import sqlalchemy as sa
 from flask import current_app
 from alembic import context
 
@@ -91,6 +92,20 @@ def run_migrations_online():
         )
 
         with context.begin_transaction():
+            # Alembic defaults to VARCHAR(32). Several published revision IDs
+            # exceed that length, starting with revision 007. Prepare the
+            # ledger before Alembic tries to record any of those revisions.
+            if connection.dialect.name == 'postgresql':
+                inspector = sa.inspect(connection)
+                if not inspector.has_table('alembic_version'):
+                    sa.Table('alembic_version', sa.MetaData(),
+                             sa.Column('version_num', sa.String(128), primary_key=True)
+                             ).create(connection, checkfirst=True)
+                else:
+                    kind = inspector.get_columns('alembic_version')[0]['type']
+                    if getattr(kind, 'length', None) and kind.length < 128:
+                        connection.exec_driver_sql(
+                            'ALTER TABLE alembic_version ALTER COLUMN version_num TYPE VARCHAR(128)')
             context.run_migrations()
 
 

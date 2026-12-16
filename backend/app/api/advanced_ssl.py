@@ -2,6 +2,7 @@ import logging
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 from app.services.advanced_ssl_service import AdvancedSSLService
+from app.services.dns_cert_renewal_service import DnsCertRenewalService
 from app.services.audit_service import AuditService
 from app.models.audit_log import AuditLog
 from app.middleware.rbac import get_current_user
@@ -34,6 +35,11 @@ def issue_wildcard():
         return jsonify({'error': 'domain and dns_provider required'}), 400
 
     result = AdvancedSSLService.issue_wildcard_cert(domain, provider, creds)
+    # Credentials typed here are used once and never stored.
+    if result.get('success') and not DnsCertRenewalService.config_for(domain):
+        result['warning'] = (
+            f'This certificate will not renew automatically: no connected DNS provider '
+            f'manages {domain}. Connect Cloudflare or Route 53 to keep it renewed.')
     AuditService.log(
         action=AuditLog.ACTION_RESOURCE_CREATE, user_id=user.id,
         target_type='ssl_wildcard', target_id=0,

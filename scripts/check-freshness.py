@@ -15,6 +15,7 @@ nothing; the report is the product.
     python scripts/check-freshness.py
     python scripts/check-freshness.py --markdown report.md --json report.json
     python scripts/check-freshness.py --only images,releases
+    python scripts/check-freshness.py --only images --registry-templates ../serverkit-templates/templates
 
 Exit code is 1 when anything is behind, 0 otherwise (``--exit-zero`` to always
 exit 0). A source that could not be reached is reported as "could not be
@@ -23,6 +24,7 @@ checked" and never as current: a check that fails open reads green forever.
 Set GITHUB_TOKEN (or GH_TOKEN) to lift the GitHub API's anonymous rate limit.
 """
 import argparse
+import ast
 import concurrent.futures
 import datetime as dt
 import json
@@ -90,17 +92,26 @@ class Fetcher:
         anonymous pull token, following its pagination. Docker Hub's web API
         lists only the most recent pushes, so an old pin looks current there."""
         auth, base = REGISTRIES[registry]
-        token = self.json(auth.format(repository=repository)).get('token')
-        if not token:
+        response = self.json(auth.format(repository=repository))
+        token = response.get('token') if isinstance(response, dict) else None
+        if not isinstance(token, str) or not token:
             raise FetchError('no pull token')
-        url, tags = f'{base}/v2/{repository}/tags/list?n=1000', []
+        endpoint = f'{base}/v2/{repository}/tags/list'
+        url, tags = endpoint + '?n=1000', []
         for _ in range(100):
             data, link = self._get(url, {'Authorization': f'Bearer {token}'})
-            tags.extend(data.get('tags') or [])
+            page = data.get('tags') if isinstance(data, dict) else None
+            if not isinstance(page, list) or not all(isinstance(t, str) for t in page):
+                raise FetchError('invalid tag list')
+            tags.extend(page)
             following = re.search(r'<([^>]+)>\s*;\s*rel="next"', link or '')
             if not following:
+                if not tags:
+                    raise FetchError('empty tag list')
                 return tags
-            url = urllib.parse.urljoin(base, following.group(1))
+            url = urllib.parse.urljoin(url, following.group(1))
+            if url.partition('?')[0] != endpoint:
+                raise FetchError('unexpected registry pagination link')
         raise FetchError('tag list runs past 100 pages')
 
     def _get(self, url, extra_headers):
@@ -365,10 +376,22 @@ _IMAGE_LINE = re.compile(r'''^[ \t]*image:[ \t]*["']?([^\s"'#]+)''', re.M)
 
 
 def embedded_images(text):
-    """Images named on compose ``image:`` lines inside any text file, for the
-    stacks that are written out by code rather than shipped as a template."""
-    return [image for image in _IMAGE_LINE.findall(text)
-            if '$' not in image and '{' not in image]
+    """Read generated Compose snippets and literal *_IMAGE constants without
+    importing or executing a service module."""
+    images = _IMAGE_LINE.findall(text)
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        tree = None  # A source can also be a non-Python Compose snippet.
+    if tree:
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if (any(isinstance(t, ast.Name) and t.id.endswith('_IMAGE') for t in targets)
+                    and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)):
+                images.append(node.value.value)
+    return [image for image in images if image and '$' not in image and '{' not in image]
 
 
 def parse_image(reference):
@@ -392,13 +415,26 @@ def collect_images(policy, root):
     rules = policy.get('images') or {}
     used = {}
     templates = root / rules.get('templates', 'backend/templates')
-    for path in sorted(templates.glob('*.yaml')):
-        try:
-            template = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
-        except yaml.YAMLError:
-            continue
-        for image in template_images(template):
-            used.setdefault(image, set()).add(path.stem)
+    registry = rules.get('registry_templates')
+    catalogs = [('', templates)]
+    if registry and (root / registry).resolve() != templates.resolve():
+        catalogs = [('bundle/', templates), ('registry/', root / registry)]
+    for prefix, directory in catalogs:
+        paths = sorted([*directory.glob('*.yaml'), *directory.glob('*.yml')])
+        if prefix and not paths:
+            raise ValueError(f'No template YAML found in {directory}')
+        for path in paths:
+            try:
+                template = yaml.safe_load(path.read_text(encoding='utf-8')) or {}
+            except yaml.YAMLError as exc:
+                raise ValueError(f'Cannot read template {path}') from exc
+            if not isinstance(template, dict):
+                raise ValueError(f'Expected a template mapping in {path}')
+            label = prefix + path.stem
+            if template.get('installable') is False:
+                label += ' (paused)'
+            for image in template_images(template):
+                used.setdefault(image, set()).add(label)
     for name in rules.get('dockerfiles') or []:
         path = root / name
         if path.is_file():
@@ -594,7 +630,8 @@ def check_images(policy, root, fetcher, today):
         elif version and registry in REGISTRIES:
             pass   # judged by its full tag list alone, below
         elif not watched:
-            reason = 'floating tag' if tag in ('', 'latest') or not version else f'{registry} is not listed'
+            reason = ('floating tag' if tag in ('', 'latest') else
+                      'unrecognized version' if not version else f'{registry} is not listed')
             unwatched.append({'image': image, 'reason': reason, 'where': where})
 
     def url(kind, key):
@@ -825,8 +862,7 @@ def render_markdown(findings, unwatched, today, new=None, policy_url=None):
                 f.area, f'`{f.name}`', f.have, f.latest, f.why, _where(f.where))) + ' |')
     if unwatched:
         lines += ['', f'## Not watched ({len(unwatched)})', '',
-                  'Images this check cannot judge: floating tags pull whatever is newest, and '
-                  'some registries cannot be listed. They are not counted either way.', '',
+                  'These images use floating tags, unrecognized versions or unsupported registries.', '',
                   '<details><summary>Show the list</summary>', '',
                   '| Image | Reason | Where |', '|---|---|---|']
         for item in unwatched:
@@ -872,6 +908,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--policy', type=Path, default=DEFAULT_POLICY)
     parser.add_argument('--root', type=Path, default=ROOT)
+    parser.add_argument('--registry-templates', type=Path,
+                        default=os.environ.get('SERVERKIT_TEMPLATES_DIR') or None,
+                        help='also check a local registry templates directory (SERVERKIT_TEMPLATES_DIR)')
     parser.add_argument('--only', default=','.join(AREAS),
                         help=f'comma-separated areas ({", ".join(AREAS)})')
     parser.add_argument('--markdown', type=Path, help='write the report as Markdown')
@@ -889,8 +928,13 @@ def main(argv=None):
     if unknown:
         parser.error(f'unknown area(s): {", ".join(unknown)}')
     policy = yaml.safe_load(args.policy.read_text(encoding='utf-8'))
+    if args.registry_templates:
+        policy.setdefault('images', {})['registry_templates'] = args.registry_templates.resolve()
     fetcher = Fetcher(token=os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN'))
-    findings, unwatched = run(policy, args.root, fetcher, args.today, only)
+    try:
+        findings, unwatched = run(policy, args.root, fetcher, args.today, only)
+    except ValueError as exc:
+        parser.error(str(exc))
 
     previous = ''
     if args.previous and args.previous.is_file():

@@ -22,19 +22,18 @@ Cursor handling:
   * on rotation (the inode changed), the tail of ``<log>.1`` is finished first
     when it is still the file we were reading, then the new file is read from 0;
   * on truncation (``copytruncate``) reading restarts from 0;
-  * one tick reads at most ``MAX_READ_BYTES`` per file. A larger backlog skips
-    ahead to the newest data, because a first run on a busy box must not
-    stall the scheduler;
+  * one tick drains at most ``MAX_READ_BYTES`` per app, oldest records first,
+    sharing that budget across the rotated and current files;
   * only complete lines are consumed. A half-written last line waits for the
     next tick.
 """
 import logging
 import math
 import os
-import re
 from datetime import datetime, timedelta, timezone
 
 from app import db
+from app.services.access_log import parse_line
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +42,7 @@ CURSOR_SETTING_KEY = 'request_metrics_cursors'
 MINUTE_RETENTION_HOURS = 48
 HOUR_RETENTION_DAYS = 30
 MAX_READ_BYTES = 16 * 1024 * 1024
+STALE_AFTER = timedelta(minutes=2)
 
 # Upper bounds (ms) of the latency histogram buckets; one extra overflow
 # bucket follows the last bound. Percentiles are reported as the upper bound
@@ -50,17 +50,6 @@ MAX_READ_BYTES = 16 * 1024 * 1024
 LATENCY_BUCKETS_MS = (1, 2, 5, 10, 25, 50, 100, 250, 500,
                       1000, 2500, 5000, 10000, 30000)
 HIST_LEN = len(LATENCY_BUCKETS_MS) + 1
-
-_LINE_RE = re.compile(
-    r'^\S+ \S+ \S+ \[(?P<time>[^\]]+)\] '
-    r'"[^"]*" (?P<status>\d{3}) (?P<bytes>\d+|-)'
-)
-_TIMED_TAIL_RE = re.compile(
-    r' rt=(?P<rt>[\d.]+|-) urt="[^"]*" cs=(?P<cs>\S+) h=\S+\s*$')
-
-_MONTHS = {m: i for i, m in enumerate(
-    ('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-     'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'), start=1)}
 
 # $upstream_cache_status → the four counters kept per row.
 _CACHE_CLASS = {
@@ -80,51 +69,6 @@ PERIODS = {
     '7d': ('hour', timedelta(days=7)),
     '30d': ('hour', timedelta(days=30)),
 }
-
-
-def _parse_time(raw):
-    """``'03/Jul/2026:10:00:07 +0200'`` → naive UTC datetime, or None."""
-    try:
-        day, mon, rest = raw.split('/', 2)
-        year, hh, mm, ss_tz = rest.split(':', 3)
-        ss, tz = ss_tz.split(' ')
-        sign = -1 if tz[0] == '-' else 1
-        offset = timedelta(hours=int(tz[1:3]), minutes=int(tz[3:5])) * sign
-        local = datetime(int(year), _MONTHS[mon], int(day),
-                         int(hh), int(mm), int(ss))
-        return local - offset
-    except (ValueError, KeyError, IndexError):
-        return None
-
-
-def parse_line(line):
-    """One access-log line → dict, or None when it isn't a combined line.
-
-    Keys: ``time`` (naive UTC), ``status``, ``bytes``, ``rt_ms`` (None for
-    plain combined lines or ``-``), ``cache`` (upper-cased status or None).
-    """
-    match = _LINE_RE.match(line)
-    if not match:
-        return None
-    when = _parse_time(match.group('time'))
-    if when is None:
-        return None
-    raw_bytes = match.group('bytes')
-    out = {
-        'time': when,
-        'status': int(match.group('status')),
-        'bytes': int(raw_bytes) if raw_bytes.isdigit() else 0,
-        'rt_ms': None,
-        'cache': None,
-    }
-    tail = _TIMED_TAIL_RE.search(line)
-    if tail:
-        rt = tail.group('rt')
-        if rt != '-':
-            out['rt_ms'] = float(rt) * 1000.0
-        cs = tail.group('cs').upper()
-        out['cache'] = cs if cs != '-' else None
-    return out
 
 
 def hist_index(ms):
@@ -161,7 +105,32 @@ def _empty_acc():
     acc = {k: 0 for k in _COUNTERS}
     acc['latency_sum_ms'] = 0.0
     acc['hist'] = [0] * HIST_LEN
+    acc['upstream'] = [0] * HIST_LEN
+    acc['groups'] = {}
     return acc
+
+
+_DECISIONS = ('observed', 'passed', 'rejected', 'delayed', 'would_reject',
+              'would_delay', 'success_2xx', 'status_5xx')
+
+
+def _merge_distributions(target, source):
+    """Merge the same bounded histograms and group counters on write and read."""
+    for key in ('hist', 'upstream'):
+        hist = source.get(key)
+        if (isinstance(hist, list) and len(hist) == HIST_LEN
+                and all(isinstance(n, int) and n >= 0 for n in hist)):
+            target[key] = [a + b for a, b in zip(target[key], hist)]
+    groups = source.get('groups')
+    if not isinstance(groups, dict):
+        return
+    for group in ('public', 'excluded'):
+        counts = groups.get(group)
+        if isinstance(counts, dict):
+            bucket = target['groups'].setdefault(group, dict.fromkeys(_DECISIONS, 0))
+            for key in _DECISIONS:
+                if isinstance(counts.get(key), int):
+                    bucket[key] += counts[key]
 
 
 def _add_line(acc, rec):
@@ -174,9 +143,85 @@ def _add_line(acc, rec):
         acc['timed_requests'] += 1
         acc['latency_sum_ms'] += rec['rt_ms']
         acc['hist'][hist_index(rec['rt_ms'])] += 1
+    if rec['upstream_ms'] is not None:
+        acc['upstream'][hist_index(rec['upstream_ms'])] += 1
+    if rec['group']:
+        groups = acc['groups']
+        if rec['group'] not in groups:
+            groups[rec['group']] = dict.fromkeys(_DECISIONS, 0)
+        counts = groups[rec['group']]
+        counts['observed'] += 1
+        if rec['decision']:
+            counts[rec['decision']] += 1
+        if cls == 2:
+            counts['success_2xx'] += 1
+        elif cls == 5:
+            counts['status_5xx'] += 1
     counter = _CACHE_CLASS.get(rec['cache'] or '')
     if counter:
         acc[counter] += 1
+
+
+def _record_coverage(cursor, previous, app_id, now, rolled, dropped, bad):
+    """Keep a bounded history of uncertain intervals with the committed offset."""
+    stamp = _floor(now, 'minute').isoformat()
+    first = min((b for level, b in rolled if level == 'minute'), default=now)
+    first = _floor(min(first, now), 'minute').isoformat()
+    cursor.update(
+        app_id=app_id, last_sample_at=now.isoformat(),
+        since=previous.get('since', first),
+        through=previous.get('through') if cursor['lag_bytes'] else stamp,
+    )
+    cutoff = (now - timedelta(days=HOUR_RETENTION_DAYS)).isoformat()
+    gaps = [g for g in previous.get('gaps', []) if g[1] >= cutoff]
+    gap = cursor.pop('gap', False)
+    if bad or dropped or gap:
+        start = min(previous.get('through') or cursor['since'], first)
+        gaps.append([start, stamp, dropped, bad])
+    # Merge the oldest spans conservatively if errors persist. Never let a
+    # noisy app grow the settings row indefinitely or turn loss into zeros.
+    if len(gaps) > 64:
+        a, b = gaps[:2]
+        gaps[:2] = [[min(a[0], b[0]), b[1], a[2] + b[2], a[3] + b[3]]]
+    cursor['gaps'] = gaps
+
+
+def _app_cursor(app_id):
+    from app.models.system_settings import SystemSettings
+
+    cursors = SystemSettings.get(CURSOR_SETTING_KEY)
+    cursors = cursors.values() if isinstance(cursors, dict) else []
+    return next((c for c in cursors if isinstance(c, dict) and c.get('app_id') == app_id), {})
+
+
+def _coverage(cursor, start, end, level, now):
+    last = cursor.get('last_sample_at')
+    stale = not last or cursor.get('unavailable') or now - datetime.fromisoformat(last) > STALE_AFTER
+    through = cursor.get('through')
+    since = cursor.get('since')
+    gaps = [g for g in cursor.get('gaps', []) if g[1] >= start.isoformat()]
+    coverage = {
+        'last_sample_at': last + 'Z' if last else None,
+        'lag_bytes': cursor.get('lag_bytes', 0),
+        'dropped_bytes': sum(g[2] for g in gaps),
+        'unparsed': sum(g[3] for g in gaps),
+        'gaps': len(gaps),
+        'stale': bool(stale),
+    }
+    step = timedelta(hours=1) if level == 'hour' else timedelta(minutes=1)
+
+    def state(at, has_data):
+        low = at.isoformat()
+        high = (at + step).isoformat()
+        if not since or high <= since or not through or low > through:
+            return 'partial' if has_data else 'unknown'
+        if (low < since or (at == end and (stale or coverage['lag_bytes']))
+                or (at < end and (at + step - timedelta(minutes=1)).isoformat() > through)
+                or any(a < high and b >= low for a, b, _, _ in gaps)):
+            return 'partial'
+        return 'complete'
+
+    return coverage, state
 
 
 class RequestMetricsService:
@@ -186,73 +231,79 @@ class RequestMetricsService:
     # ------------------------------------------------------------------ #
 
     @staticmethod
-    def _read_from(path, offset):
-        """Complete lines of ``path`` after ``offset``.
-
-        Returns ``(lines, new_offset, skipped_bytes)``. At most
-        ``MAX_READ_BYTES`` are read; a bigger backlog jumps ahead to the
-        newest data and drops the partial line it lands in.
-        """
-        try:
-            size = os.path.getsize(path)
-            skipped = 0
-            start = offset
-            if size - start > MAX_READ_BYTES:
-                skipped = size - MAX_READ_BYTES - start
-                start = size - MAX_READ_BYTES
-            with open(path, 'rb') as fh:
-                fh.seek(start)
-                data = fh.read(size - start)
-        except OSError:
-            return [], offset, 0
-        if skipped:
-            nl = data.find(b'\n')
-            if nl < 0:
-                return [], start, skipped
-            skipped += nl + 1
-            start += nl + 1
-            data = data[nl + 1:]
-        end = data.rfind(b'\n')
-        if end < 0:
-            return [], start, skipped
-        chunk = data[:end + 1]
-        lines = chunk.decode('utf-8', errors='replace').splitlines()
-        return lines, start + len(chunk), skipped
+    def _read_from(path, st, offset, budget, discarding, rotated=False):
+        """Drain whole lines without crossing a tick's shared byte budget."""
+        with open(path, 'rb') as fh:
+            opened = os.fstat(fh.fileno())
+            if opened.st_ino != st.st_ino or opened.st_size < st.st_size:
+                # The file changed between stat and open. Retry from the last
+                # committed cursor next tick instead of reading another inode.
+                raise OSError('log changed during sampling')
+            fh.seek(offset)
+            data = fh.read(min(budget, st.st_size - offset))
+        consumed = len(data)
+        at_end = offset + consumed == st.st_size
+        dropped = 0
+        if discarding or (b'\n' not in data and consumed == MAX_READ_BYTES):
+            # A line longer than the entire budget would stall every tick.
+            # Discard through its newline, even when it spans several reads.
+            end = data.find(b'\n')
+            discarding = end < 0
+            dropped = consumed if discarding else end + 1
+            data = data[dropped:]
+        end = data.rfind(b'\n') + 1
+        if rotated and at_end:
+            # A closed rotation cannot finish a torn last record.
+            dropped += len(data) - end
+        lines = data[:end].decode('utf-8', errors='replace').splitlines()
+        return lines, offset + dropped + end, dropped, discarding, consumed
 
     @classmethod
     def read_new_lines(cls, path, cursor):
-        """New lines of one log since ``cursor`` (``{'ino', 'off'}`` or None).
-
-        Returns ``(lines, new_cursor, skipped_bytes)``. ``new_cursor`` is None
-        when the log does not exist.
-        """
+        """Read oldest first. No cursor result means retry the committed offset."""
+        path = os.fspath(path)
+        cursor = cursor or {}
+        offset = int(cursor.get('off') or 0)
+        discarding = cursor.get('discarding', False)
+        budget = MAX_READ_BYTES
+        dropped = 0
+        gap = False
+        lines = []
         try:
-            st = os.stat(path)
+            current = os.stat(path)
+            if cursor.get('ino') not in (None, current.st_ino):
+                try:
+                    old = os.stat(path + '.1')
+                except FileNotFoundError:
+                    old = None
+                if old and old.st_ino == cursor['ino'] and old.st_size >= offset:
+                    lines, offset, dropped, discarding, used = cls._read_from(
+                        path + '.1', old, offset, budget, discarding, rotated=True)
+                    budget -= used
+                    remaining = old.st_size - offset
+                    if remaining:
+                        return lines, {
+                            'ino': old.st_ino, 'off': offset, 'discarding': discarding,
+                            'pending': remaining, 'lag_bytes': remaining + current.st_size,
+                        }, dropped
+                else:
+                    gap = True
+                    dropped = cursor.get('pending', cursor.get('lag_bytes', 0))
+                offset, discarding = 0, False
+            elif current.st_size < offset:
+                gap = True
+                dropped = cursor.get('lag_bytes', 0)
+                offset, discarding = 0, False
+
+            new, offset, lost, discarding, _ = cls._read_from(
+                path, current, offset, budget, discarding)
+            lines.extend(new)
+            return lines, {
+                'ino': current.st_ino, 'off': offset, 'discarding': discarding,
+                'lag_bytes': current.st_size - offset, 'gap': gap,
+            }, dropped + lost
         except OSError:
             return [], None, 0
-        lines = []
-        skipped = 0
-        offset = 0
-        if cursor:
-            if cursor.get('ino') == st.st_ino:
-                offset = int(cursor.get('off') or 0)
-                if st.st_size < offset:      # copytruncate
-                    offset = 0
-            else:
-                # Rotated: finish the old file if it is still at <log>.1.
-                rotated = path + '.1'
-                try:
-                    if os.stat(rotated).st_ino == cursor.get('ino'):
-                        old, _off, skip = cls._read_from(
-                            rotated, int(cursor.get('off') or 0))
-                        lines.extend(old)
-                        skipped += skip
-                except OSError:
-                    pass
-        new, new_off, skip = cls._read_from(path, offset)
-        lines.extend(new)
-        skipped += skip
-        return lines, {'ino': st.st_ino, 'off': new_off}, skipped
 
     # ------------------------------------------------------------------ #
     # Ingest
@@ -303,10 +354,8 @@ class RequestMetricsService:
             for key in _COUNTERS:
                 setattr(row, key, int(getattr(row, key) or 0) + acc[key])
             row.latency_sum_ms = float(row.latency_sum_ms or 0) + acc['latency_sum_ms']
-            hist = row.get_hist()
-            if len(hist) != HIST_LEN:
-                hist = [0] * HIST_LEN
-            row.set_hist([a + b for a, b in zip(hist, acc['hist'])])
+            _merge_distributions(acc, row.get_distributions())
+            row.set_distributions({key: acc[key] for key in ('hist', 'upstream', 'groups')})
         return len(rolled)
 
     @classmethod
@@ -332,24 +381,28 @@ class RequestMetricsService:
         from app.services.nginx_service import NginxService
 
         log_dir = log_dir or NginxService.LOG_DIR
+        now = now or datetime.utcnow()
         cursors = SystemSettings.get(CURSOR_SETTING_KEY) or {}
         if not isinstance(cursors, dict):
             cursors = {}
         new_cursors = {}
         stats = {'apps': 0, 'lines': 0, 'unparsed': 0, 'rows': 0,
-                 'skipped_bytes': 0}
+                 'skipped_bytes': 0, 'lag_bytes': 0}
 
         for app_row in Application.query_active().all():
             path = os.path.join(log_dir, f'{app_row.name}.access.log')
-            lines, cursor, skipped = cls.read_new_lines(path, cursors.get(path))
+            previous = cursors.get(path) or {}
+            lines, cursor, skipped = cls.read_new_lines(path, previous)
             if cursor is None:
+                if previous:
+                    new_cursors[path] = {**previous, 'unavailable': True}
                 continue
+            rolled, bad = cls.rollup(lines)
+            _record_coverage(cursor, previous, app_row.id, now, rolled, skipped, bad)
             new_cursors[path] = cursor
             stats['apps'] += 1
             stats['skipped_bytes'] += skipped
-            if not lines:
-                continue
-            rolled, bad = cls.rollup(lines)
+            stats['lag_bytes'] += cursor['lag_bytes']
             stats['lines'] += len(lines)
             stats['unparsed'] += bad
             stats['rows'] += cls._merge_into_db(app_row.id, rolled)
@@ -361,8 +414,7 @@ class RequestMetricsService:
                                description='Request-metrics log offsets')
         db.session.commit()
         if stats['skipped_bytes']:
-            logger.info('request metrics skipped %d backlog bytes',
-                        stats['skipped_bytes'])
+            logger.warning('request metrics dropped at least %d bytes', stats['skipped_bytes'])
         return stats
 
     # ------------------------------------------------------------------ #
@@ -377,7 +429,7 @@ class RequestMetricsService:
 
     @classmethod
     def series(cls, app_id, period='24h', now=None):
-        """Zero-filled series plus window totals for one app.
+        """Series plus observed totals. Only covered, idle intervals are zero.
 
         Hit ratio counts STALE/UPDATING as served from cache and leaves BYPASS
         out: a bypassed request was never cacheable.
@@ -390,7 +442,16 @@ class RequestMetricsService:
         level, span = PERIODS[period]
         now = now or datetime.utcnow()
         step = timedelta(hours=1) if level == 'hour' else timedelta(minutes=1)
-        end = _floor(now, level)
+        cursor = _app_cursor(int(app_id))
+        # A healthy once-per-minute sampler can still be in the preceding
+        # minute. End at the last observed instant instead of fabricating
+        # a fresh gap on every clock rollover. Stalls remain visible.
+        as_of = now
+        if cursor.get('last_sample_at') and not cursor.get('unavailable') and not cursor.get('lag_bytes'):
+            sampled = datetime.fromisoformat(cursor['last_sample_at'])
+            if timedelta(0) <= now - sampled < timedelta(minutes=1):
+                as_of = sampled
+        end = _floor(as_of, level)
         start = end - span + step
 
         rows = {
@@ -403,25 +464,34 @@ class RequestMetricsService:
         }
 
         totals = _empty_acc()
+        coverage, point_state = _coverage(cursor, start, end, level, now)
         points = []
         at = start
         while at <= end:
             row = rows.get(at)
-            hist = row.get_hist() if row else []
-            if len(hist) != HIST_LEN:
-                hist = [0] * HIST_LEN
-            point = {'t': at.replace(tzinfo=timezone.utc).isoformat()}
-            for key in ('requests', 'status_4xx', 'status_5xx'):
-                point[key] = int(getattr(row, key) or 0) if row else 0
-            point['p95_ms'] = percentile(hist, 0.95)
+            state = point_state(at, row is not None)
+            point = {'t': at.replace(tzinfo=timezone.utc).isoformat(), 'coverage': state}
+            for key in ('requests', 'status_4xx', 'status_5xx', 'timed_requests'):
+                point[key] = int(getattr(row, key) or 0) if row else (0 if state == 'complete' else None)
+            point.update(p95_ms=None, upstream_p95_ms=None)
             points.append(point)
             if row:
                 for key in _COUNTERS:
                     totals[key] += int(getattr(row, key) or 0)
                 totals['latency_sum_ms'] += float(row.latency_sum_ms or 0)
-                totals['hist'] = [a + b for a, b in zip(totals['hist'], hist)]
+                dist = _empty_acc()
+                _merge_distributions(dist, row.get_distributions())
+                point['p95_ms'] = percentile(dist['hist'], 0.95)
+                point['upstream_p95_ms'] = percentile(dist['upstream'], 0.95)
+                _merge_distributions(totals, dist)
             at += step
 
+        states = {p['coverage'] for p in points}
+        coverage['state'] = ('complete' if states == {'complete'} else
+                             'unknown' if states == {'unknown'} else 'partial')
+        groups = totals['groups']
+        protection = {k: sum(group[k] for group in groups.values()) for k in _DECISIONS}
+        protection['groups'] = groups
         cached = totals['cache_hit'] + totals['cache_stale']
         cacheable = cached + totals['cache_miss']
         timed = totals['timed_requests']
@@ -433,7 +503,10 @@ class RequestMetricsService:
             'p50_ms': percentile(totals['hist'], 0.50),
             'p95_ms': percentile(totals['hist'], 0.95),
             'p99_ms': percentile(totals['hist'], 0.99),
+            'upstream_requests': sum(totals['upstream']),
+            'upstream_p95_ms': percentile(totals['upstream'], 0.95),
+            'protection': protection,
             'cache_hit_ratio': cached / cacheable if cacheable else None,
         })
         return {'app_id': int(app_id), 'period': period, 'level': level,
-                'points': points, 'summary': summary}
+                'points': points, 'summary': summary, 'coverage': coverage}

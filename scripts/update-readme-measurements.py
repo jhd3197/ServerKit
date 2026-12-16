@@ -18,6 +18,7 @@ END = '<!-- END GENERATED MEASUREMENTS -->'
 
 def blocks(source, build):
     date = source['measured_at_utc'][:10]
+    build_date = build.get('measured_at_utc', date)[:10]
     routes = source['core_route_declarations']
     blueprints = source['core_blueprint_declarations']
     templates = source['bundled_app_templates']
@@ -26,7 +27,7 @@ def blocks(source, build):
         raise ValueError('Refresh repository.json with --collect-tests before publishing counts')
     total = build['all_code']['gzip_bytes'] / 1_000_000
     en = [
-        f'Snapshot: **{date}**. [Definitions, raw measurements and reproduction commands](docs/METRICS.md).',
+        f'Source inventory **{date}** · Frontend build **{build_date}** · [Definitions and reproduction commands](docs/METRICS.md)',
         f'| **{routes:,}** core route declarations | in **{blueprints}** blueprint declarations under `backend/app/api`; source inventory, excluding extensions |',
         f'| **{templates}** bundled app templates | root-level app YAML files; database extension templates counted separately |',
         f'| **{tests:,}** backend test cases collected | clean-checkout collection; this is not a claim that every case passed or ran |',
@@ -35,7 +36,7 @@ def blocks(source, build):
         'The total sums files individually compressed with gzip at level 9; it is not a measured page-load time. RAM usage and image size depend on the build, platform and workload; no universal footprint is claimed.',
     ]
     es = [
-        f'Instantánea: **{date}**. [Definiciones, medidas y comandos para reproducirlas](METRICS.md).',
+        f'Inventario del código **{date}** · Compilación de la interfaz **{build_date}** · [Definiciones y comandos de reproducción](METRICS.md)',
         f'| **{routes:,}** declaraciones de rutas del núcleo | en **{blueprints}** declaraciones de blueprints de `backend/app/api`; inventario del código, sin extensiones |',
         f'| **{templates}** plantillas de apps incluidas | archivos YAML de apps en el directorio raíz; las plantillas de extensiones de bases de datos se cuentan aparte |',
         f'| **{tests:,}** casos de prueba de backend recopilados | recopilación de un checkout limpio; no significa que todos se hayan ejecutado o aprobado |',
@@ -44,7 +45,7 @@ def blocks(source, build):
         'Los valores gzip suman archivos comprimidos por separado a nivel 9; no son tiempos de carga medidos. La RAM y el tamaño de imagen dependen de la compilación, plataforma y carga de trabajo.',
     ]
     pt = [
-        f'Registro: **{date}**. [Definições, medições e comandos de reprodução](METRICS.md).',
+        f'Inventário do código **{date}** · Compilação da interface **{build_date}** · [Definições e comandos de reprodução](METRICS.md)',
         f'| **{routes:,}** declarações de rotas do núcleo | em **{blueprints}** declarações de blueprints em `backend/app/api`; inventário do código, sem extensões |',
         f'| **{templates}** templates de apps incluídos | arquivos YAML de apps no diretório raiz; templates de extensões de banco são contados separadamente |',
         f'| **{tests:,}** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |',
@@ -53,7 +54,7 @@ def blocks(source, build):
         'Os valores gzip somam arquivos comprimidos separadamente no nível 9; não são tempos de carregamento medidos. A RAM e o tamanho da imagem dependem da compilação, plataforma e carga de trabalho.',
     ]
     zh = [
-        f'测量快照：**{date}**。[定义、原始测量结果和复现命令](METRICS.md)。',
+        f'源码清单 **{date}** · 前端构建 **{build_date}** · [定义和复现命令](METRICS.md)',
         f'| **{routes:,}** 个核心路由声明 | 来自 `backend/app/api` 中 **{blueprints}** 个蓝图声明；这是源码清单，不包括扩展 |',
         f'| **{templates}** 个内置应用模板 | 模板目录根层级的应用 YAML 文件；数据库扩展模板另计 |',
         f'| **{tests:,}** 个已收集的后端测试用例 | 基于干净检出的测试收集结果；不代表所有用例均已运行或通过 |',

@@ -1,6 +1,7 @@
 id: immich
 name: Immich
 version: "3.4"
+revision: 2
 description: High-performance self-hosted photo and video backup solution with mobile apps
 icon: https://serverkit.ai/imgs/template-icons/immich.svg
 website: https://immich.app

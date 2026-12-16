@@ -473,10 +473,9 @@ def _describe(app) -> Optional[Dict]:
     template_id = engines.app_template_id(app)
     if not template_id:
         return None
-    fetched = TemplateService.get_template(template_id)
-    if not fetched.get('success'):
+    template = engines.installed_template(app)
+    if not template:
         return None
-    template = fetched['template']
     # No `engine:` block, no engine -- an ordinary app cannot host an extension.
     engine = TemplateService.engine_metadata(template)
     if not engine:

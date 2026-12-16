@@ -3,7 +3,7 @@ from flask_jwt_extended import jwt_required
 from app.services.agent_plugin_service import AgentPluginService
 from app.services.audit_service import AuditService
 from app.models.audit_log import AuditLog
-from app.middleware.rbac import get_current_user
+from app.middleware.rbac import get_current_user, require_admin_user
 from app.api._request import json_object
 
 agent_plugins_bp = Blueprint('agent_plugins', __name__)
@@ -222,9 +222,11 @@ def update_install_config(install_id):
     return jsonify(install.to_dict())
 
 
-@agent_plugins_bp.route('/server/<int:server_id>', methods=['GET'])
+@agent_plugins_bp.route('/server/<server_id>', methods=['GET'])
 @jwt_required()
 def get_server_plugins(server_id):
+    # Install details include the plugin's private configuration.
+    require_admin_user()
     installs = AgentPluginService.get_server_plugins(server_id)
     return jsonify({'plugins': [i.to_dict() for i in installs]})
 

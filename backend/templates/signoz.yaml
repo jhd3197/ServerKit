@@ -1,6 +1,8 @@
 id: signoz
 name: SigNoz
 version: "1.0"
+revision: 2
+one_shot_services: [init-clickhouse, schema-migrator-sync, schema-migrator-async]
 description: OpenTelemetry-native observability platform for traces, metrics, and logs (an open-source APM alternative to Datadog).
 icon: https://serverkit.ai/imgs/template-icons/signoz.svg
 website: https://signoz.io

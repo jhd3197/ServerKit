@@ -56,6 +56,9 @@ jobs:
       - name: Settings surfaces and assistant browser regressions
         working-directory: frontend
         run: npm run test:settings-ui
+      - name: Traffic protection preview, enforcement and profile reuse
+        working-directory: frontend
+        run: npm run test:traffic
       - name: Shared controls browser regressions
         working-directory: frontend
         run: npm run test:controls

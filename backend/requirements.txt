@@ -10,7 +10,9 @@ Flask-SQLAlchemy==3.1.1
 # attributes and SQLAlchemy's TypingOnly guard rejected them. Debian 13 ships
 # only 3.13, so this pin is what lets the panel install there at all.
 # Verified: 3542 passed / 0 failed on 3.11 with 2.0.52, identical to 2.0.23.
-SQLAlchemy==2.0.59
+SQLAlchemy==2.1.10
+# SQLAlchemy 2.1 uses Psycopg 3 for postgresql:// URLs.
+psycopg[binary]==3.3.10
 Flask-Migrate==4.1.0
 
 # Authentication
@@ -26,7 +28,7 @@ python-socketio==5.19.0
 python-engineio==4.15.2
 # WebSocket CLIENT for the ServerKit Cloud relay (see
 # app/services/connect_client.py). The server-side stack above cannot dial out.
-websockets==16.1.1
+websockets==17.4
 
 # System monitoring
 psutil==7.2.2
@@ -80,8 +82,9 @@ python3-saml==1.16.0
 tzlocal>=5.4.5
 
 # OpenAPI documentation
-apispec==6.10.0
-marshmallow==4.3.1
+packaging==26.3
+apispec==6.10.1
+marshmallow==4.4.0
 
 # AI assistant (core primitive — powered by Prompture)
 # Multi-provider LLM orchestration: Conversation, ToolRegistry, ask_live streaming,

@@ -1,6 +1,7 @@
 id: keycloak
 name: Keycloak
 version: "23.0"
+revision: 2
 description: Open-source identity and access management for modern applications
 icon: https://serverkit.ai/imgs/template-icons/keycloak.svg
 website: https://www.keycloak.org

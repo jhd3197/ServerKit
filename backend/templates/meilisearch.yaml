@@ -1,6 +1,8 @@
 id: meilisearch
 name: Meilisearch
 version: "1.56"
+revision: 2
+manual_upgrade_from: ["1.0"]
 description: Lightning-fast, typo-tolerant search engine that many apps rely on for instant full-text search.
 icon: https://serverkit.ai/imgs/template-icons/meilisearch.svg
 website: https://www.meilisearch.com

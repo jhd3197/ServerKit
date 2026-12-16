@@ -401,9 +401,17 @@ def test_api_purge_failure_is_500_with_error(client, auth_headers, app, monkeypa
 
 # ── purge service ────────────────────────────────────────────────────────────
 
+def _nginx_platform(monkeypatch, name):
+    # Changing os.name process-wide also changes pathlib's concrete class,
+    # breaking pytest itself on Windows. Restrict the fake to nginx.
+    from types import SimpleNamespace
+    monkeypatch.setattr('app.services.nginx_service.os',
+                        SimpleNamespace(name=name, path=os.path))
+
+
 def test_purge_wipes_and_recreates_cache_dirs(fake_subprocess, monkeypatch):
     import os as _os
-    monkeypatch.setattr(_os, 'name', 'posix')   # force the Linux branch
+    _nginx_platform(monkeypatch, 'posix')
     fake_subprocess.script(['rm'])
     fake_subprocess.script(['mkdir'])
 
@@ -416,8 +424,7 @@ def test_purge_wipes_and_recreates_cache_dirs(fake_subprocess, monkeypatch):
 
 
 def test_purge_is_linux_guarded(fake_subprocess, monkeypatch):
-    import os as _os
-    monkeypatch.setattr(_os, 'name', 'nt')
+    _nginx_platform(monkeypatch, 'nt')
     # Nothing is scripted: any exec at all would raise UnscriptedCommand.
     res = NginxService.purge_micro_cache()
     assert res['success'] is False
@@ -456,7 +463,7 @@ def test_per_site_purge_removes_only_that_hosts_files(tmp_path, monkeypatch):
     """Real grep over real cache-shaped files: nginx writes the key as a
     `KEY: ...` header line near the start of each cache file."""
     import subprocess as _sp
-    monkeypatch.setattr(os, 'name', 'posix')
+    _nginx_platform(monkeypatch, 'posix')
     monkeypatch.setattr(NginxService, 'MICROCACHE_DIR', str(tmp_path))
     monkeypatch.setattr('app.services.nginx_service.run_privileged',
                         lambda argv, **kw: _sp.run(argv, capture_output=True, text=True,
@@ -482,7 +489,7 @@ def test_per_site_purge_removes_only_that_hosts_files(tmp_path, monkeypatch):
 
 
 def test_per_site_purge_rejects_a_bad_host(monkeypatch, fake_subprocess):
-    monkeypatch.setattr(os, 'name', 'posix')
+    _nginx_platform(monkeypatch, 'posix')
     res = NginxService.purge_micro_cache(['shop.lvh.me; rm -rf /'])
     assert res['success'] is False
     assert fake_subprocess.commands() == []

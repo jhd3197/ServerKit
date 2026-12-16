@@ -1,6 +1,7 @@
 id: payload
 name: Payload CMS
 version: "2.5"
+revision: 2
 description: Modern TypeScript headless CMS with powerful admin panel and customization
 icon: https://serverkit.ai/imgs/template-icons/payload.svg
 website: https://payloadcms.com

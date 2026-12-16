@@ -1,6 +1,7 @@
 id: mongo-express
 name: Mongo Express
 version: "1.0"
+revision: 2
 description: Web-based MongoDB admin interface for managing databases and collections
 icon: https://serverkit.ai/imgs/template-icons/mongo-express.ico
 website: https://github.com/mongo-express/mongo-express

@@ -4,8 +4,8 @@ Attaching ``metrics`` (Prometheus) or ``logs`` (Loki) to a Grafana install
 creates the data source through Grafana's HTTP API, at the loopback port its
 template publishes, with the admin credentials recorded at install. A metrics
 attach also imports one bundled dashboard of the panel's own fleet metrics.
-Data sources get a fixed uid per attached service, so re-attaching updates in
-place and detaching deletes exactly what was created.
+Data sources get a fixed uid per attached service. A pre-existing source
+without an attachment record is treated as operator-owned.
 
 Grafana reaches the data source by container name over the shared service
 network (the attachment makes Grafana join it on its next deploy).
@@ -69,10 +69,9 @@ class GrafanaProvisioner:
                 'type': DATASOURCE_TYPES[kind], 'access': 'proxy', 'url': url,
                 'isDefault': False}
         status, _ = self._call('GET', f'/api/datasources/uid/{uid}', ok=(200, 404))
-        if status == 404:
-            self._call('POST', '/api/datasources', body)
-        else:
-            self._call('PUT', f'/api/datasources/uid/{uid}', body)
+        if status != 404:
+            raise GrafanaError('A data source with this uid already exists')
+        self._call('POST', '/api/datasources', body)
         return uid
 
     def delete_datasource(self, uid: str) -> None:
