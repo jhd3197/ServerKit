@@ -190,7 +190,8 @@ These are the features that make a user say "this is a managed platform, not a f
 
 ### #19 — Multisite detection `[S]` 🟡 — ✅ Done
 - **Today:** `WordPressSite.multisite` is a decorative boolean (`models/wordpress_site.py:25`), never populated from reality.
-- **Do:** Populate it via `wp core is-multisite` during create/health.
+- **Do:** Populate it from WordPress during create/health. WP-CLI has no `core is-multisite`, so detection asks `is_multisite()` through `wp eval`.
+- **Since:** Settings > Multisite converts a site into a subdirectory or subdomain network (issue 286); `multisite_mode`/`network_domain` record the type so the vhost answers `*.<host>` for subdomain networks.
 - **Reuse:** `wp_cli`.
 - **Done when:** The flag reflects the actual install.
 

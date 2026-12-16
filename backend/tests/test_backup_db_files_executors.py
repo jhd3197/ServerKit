@@ -63,7 +63,7 @@ def test_execute_database_backup_routes_and_builds_meta(app, monkeypatch):
     from app.services.backup_service import BackupService
     calls = {}
 
-    def fake_backup_database(db_type, db_name, user=None, password=None, host='localhost'):
+    def fake_backup_database(db_type, db_name, user=None, password=None, host='localhost', port=None):
         calls['db'] = (db_type, db_name, user, host)
         return {'success': True, 'backup': {'name': f'{db_name}.sql.gz',
                                             'path': '/var/backups/databases/shop.sql.gz',

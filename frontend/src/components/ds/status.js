@@ -101,6 +101,7 @@ const STATUS_KIND = {
     exited: 'gray',
     inactive: 'gray',
     skipped: 'gray',
+    superseded: 'gray', // a release the next deploy replaced
     unknown: 'gray',
     low: 'gray',
     none: 'gray',

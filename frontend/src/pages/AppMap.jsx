@@ -265,7 +265,7 @@ function Diagram({ viewId }) {
             nodes={nodes}
             edges={edges}
             fitView
-            fitViewOptions={{ padding: 0.15 }}
+            fitViewOptions={{ padding: '7%' }}
             proOptions={{ hideAttribution: true }}
             nodesDraggable
             nodesConnectable={false}

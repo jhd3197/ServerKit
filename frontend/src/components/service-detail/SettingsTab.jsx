@@ -225,6 +225,23 @@ const SettingsTab = ({ app, deployConfig, domains, primaryDomain, onUpdate }) =>
         onUpdate();
     }
 
+    // Same config save, with only auto_deploy changed; the backend keeps the
+    // webhook token, so existing webhook URLs keep working.
+    async function handleAutoDeployChange(enabled) {
+        await api.configureDeployment(
+            app.id,
+            deployConfig.repo_url,
+            deployConfig.branch || 'main',
+            enabled,
+            deployConfig.pre_deploy_script || null,
+            deployConfig.post_deploy_script || null
+        );
+        toast.success(enabled
+            ? t('app.settingsTab.autoDeployEnabled', 'Auto deploy enabled')
+            : t('app.settingsTab.autoDeployDisabled', 'Auto deploy disabled'));
+        onUpdate();
+    }
+
     async function handleDisconnectRepo() {
         await api.removeDeployment(app.id);
         toast.success(t('app.settingsTab.repositoryDisconnected', 'Repository disconnected'));
@@ -374,6 +391,7 @@ where a new release is asked, and for how long. */}
                             gitStatus={gitStatus}
                             onConnect={handleConnectRepo}
                             onDisconnect={handleDisconnectRepo}
+                            onAutoDeployChange={handleAutoDeployChange}
                             intro={{
                                 titleKey: 'app.settingsTab.connectAGitRepository', title: 'Connect a Git repository',
                                 subtitleKey: 'app.settingsTab.linkARepoSoServerkitCan', subtitle: 'Link a repo so ServerKit can pull your code and redeploy on every push.',
