@@ -44,6 +44,36 @@ logger = logging.getLogger(__name__)
 # recorded install info.
 _PUBLIC_VARIABLE_KEYS = ('BIND_ADDRESS', 'PORT', 'HTTP_PORT', 'DB_NAME')
 
+# Historical registry recipes at serverkit-templates@ff1befb, before engine
+# identities were recorded. These are aliases for existing installs only.
+# (image, container port, admin credential variable, initial database variable)
+_REGISTRY_V1 = {
+    'mysql': ('mysql:8.4', 3306, 'MYSQL_ROOT_PASSWORD', 'MYSQL_DATABASE'),
+    'mariadb': ('mariadb:11', 3306, 'MARIADB_ROOT_PASSWORD', 'MARIADB_DATABASE'),
+    'mongodb': ('mongo:8', 27017, 'MONGO_PASSWORD', None),
+    'redis': ('redis:7-alpine', 6379, 'REDIS_PASSWORD', None),
+    'influxdb': ('influxdb:2', 8086, 'ADMIN_PASSWORD', 'BUCKET'),
+    'meilisearch': ('getmeili/meilisearch:v1.56', 7700, 'MASTER_KEY', None),
+}
+
+
+def _registry_v1_contract(template):
+    """Reconstruct the old container contract without copying any install values."""
+    tid = template['id']
+    image, port, password_var, database_var = _REGISTRY_V1[tid]
+    port_var = 'HTTP_PORT' if tid in ('influxdb', 'meilisearch') else 'DB_PORT'
+    engine = dict(template['engine'], default_port=port, port_var=port_var,
+                  admin_password_var=password_var, database_var=database_var,
+                  versions=[image.rsplit(':', 1)[1]])
+    engine.pop('version_var', None)
+    if tid == 'mongodb':
+        engine.update(admin_user=None, admin_user_var='MONGO_USER')
+    return {
+        'id': tid, 'version': '1.0', 'name': template.get('name'), 'icon': template.get('icon'),
+        'engine': engine, '_registry_v1': True,
+        'compose': {'services': {tid: {'image': image, 'ports': ['${' + port_var + '}:' + str(port)]}}},
+    }
+
 
 # ── template <-> application mapping ─────────────────────────────────────────
 def app_template_id(app) -> Optional[str]:
@@ -67,7 +97,7 @@ def app_template_id(app) -> Optional[str]:
 def _install_info(app) -> Optional[Dict]:
     """Parsed ``.serverkit-template.json`` from the app directory, or ``None``."""
     root = getattr(app, 'root_path', None)
-    if not root:
+    if not root or getattr(app, 'server_id', None):
         return None
     path = os.path.join(root, '.serverkit-template.json')
     try:
@@ -78,14 +108,63 @@ def _install_info(app) -> Optional[Dict]:
         return None
 
 
-def is_engine_app(app) -> bool:
-    """True when ``app`` was installed from a template declaring ``engine:``."""
-    template_id = app_template_id(app)
+def installed_template(app, records=None, cache=None):
+    """Prefer the installed contract. Resolve pre-snapshot installs offline."""
+    if records is None:
+        records = TemplateService.get_config().get('installed') or {}
+    record = records.get(str(app.id)) or {}
+    if not record.get('template_identity'):
+        marker = _install_info(app) or {}
+        if not record or marker.get('template_id') == record.get('template_id'):
+            record = {**record, **marker}
+    template_id = record.get('template_id')
     if not template_id:
+        return None
+    identity = record.get('template_identity')
+    if isinstance(identity, dict) and identity.get('id') == template_id:
+        return identity
+    if cache is None:
+        cache = {}
+    if template_id not in cache:
+        cache[template_id] = TemplateService.local_template(template_id)
+    template = cache[template_id]
+    if (template_id in _REGISTRY_V1 and str(record.get('template_version')) == '1.0'
+            and TemplateService.is_engine_template(template)):
+        return _registry_v1_contract(template)
+    return template
+
+
+def is_engine_app(app) -> bool:
+    return TemplateService.is_engine_template(installed_template(app) or {})
+
+
+def default_remove_data(app) -> bool:
+    """Only known ordinary apps may implicitly discard volumes on purge."""
+    if getattr(app, 'app_type', 'docker') != 'docker':
+        return True
+    try:
+        if is_engine_app(app):
+            return False
+        config = TemplateService.get_config()
+        if config.get('_unreadable'):
+            return False
+        record = config.get('installed', {}).get(str(app.id))
+        root = getattr(app, 'root_path', None)
+        marker = root and os.path.join(root, '.serverkit-template.json')
+        if record is None and not (marker and os.path.lexists(marker)):
+            # Corrupt or missing config + missing marker on a template install.
+            return not getattr(app, 'docker_image', None) and getattr(app, 'source', None) != 'template'
+        # Keep ambiguous legacy installs, even when today's catalog entry
+        # looks stateless. Only trust the policy captured at install time.
+        identity = (record or {}).get('template_identity') or {}
+        return (bool(record) and bool(identity.get('id'))
+                and identity['id'] == record.get('template_id')
+                and identity.get('retain_data') is False
+                and not identity.get('engine'))
+    except Exception:
+        logger.warning('Could not establish data ownership for app %s, preserving data',
+                       getattr(app, 'id', None), exc_info=True)
         return False
-    result = TemplateService.get_template(template_id)
-    return bool(result.get('success')
-                and TemplateService.is_engine_template(result['template']))
 
 
 # ── catalog ──────────────────────────────────────────────────────────────────
@@ -129,14 +208,13 @@ def installed_engines(live_status: bool = True) -> List[Dict]:
     from app.models import Application
 
     results = []
+    records = TemplateService.get_config().get('installed') or {}
+    cache = {}
     for app in Application.query_active().order_by(Application.created_at.asc()).all():
-        template_id = app_template_id(app)
-        if not template_id:
+        template = installed_template(app, records, cache)
+        if not template:
             continue
-        fetched = TemplateService.get_template(template_id)
-        if not fetched.get('success'):
-            continue
-        template = fetched['template']
+        template_id = template['id']
         engine = TemplateService.engine_metadata(template)
         if not engine:
             continue
@@ -146,13 +224,25 @@ def installed_engines(live_status: bool = True) -> List[Dict]:
 
 
 def _describe_instance(app, template_id, template, engine, live_status=True) -> Dict:
-    variables = ((_install_info(app) or {}).get('variables') or {})
+    marker = _install_info(app) or {}
+    variables = marker.get('variables')
+    if not isinstance(variables, dict) or marker.get('template_id') != template_id:
+        variables = {}
     bind = variables.get(engine.get('bind_var') or TemplateService.ENGINE_DEFAULT_BIND_VAR)
+    port = app.port
+    public = {k: v for k, v in variables.items() if k in _PUBLIC_VARIABLE_KEYS}
+    if template.get('_registry_v1'):
+        # All six recipes published HOST_PORT:CONTAINER_PORT without a host
+        # address. Do not infer a private bind from a missing BIND_ADDRESS.
+        raw = str(variables.get(engine['port_var'], ''))
+        port = int(raw) if re.fullmatch(r'[0-9]{1,5}', raw) and 1 <= int(raw) <= 65535 else None
+        bind = '0.0.0.0' if port else None
+        public = {engine['port_var']: str(port), 'BIND_ADDRESS': bind} if port else {}
     data = {
         'app_id': app.id,
         'name': app.name,
         'status': app.status,
-        'port': app.port,
+        'port': port,
         'server_id': app.server_id,
         'root_path': app.root_path,
         'created_at': app.created_at.isoformat() if app.created_at else None,
@@ -163,11 +253,11 @@ def _describe_instance(app, template_id, template, engine, live_status=True) -> 
         'engine': engine,
         # Explicitly derived, not guessed: anything other than a loopback bind
         # means the port is reachable off-host.
-        'exposed_public': bool(bind) and bind not in ('127.0.0.1', 'localhost', '::1'),
+        'exposed_public': bind not in ('127.0.0.1', 'localhost', '::1') if bind else None,
         # Never echo the admin secret; say only that one exists.
         'has_secret': bool(engine.get('admin_password_var')
                            and variables.get(engine['admin_password_var'])),
-        'variables': {k: v for k, v in variables.items() if k in _PUBLIC_VARIABLE_KEYS},
+        'variables': public,
     }
     data['container'] = _container_state(app) if live_status else None
     return data

@@ -12,7 +12,7 @@ import {
 } from '@/components/ds/grid';
 import { useTableSort } from '@/hooks/useTableSort';
 import { useColumnVisibility } from '@/hooks/useColumnVisibility';
-import ConfirmDialog from '@/components/ConfirmDialog';
+import { useConfirm } from '@/hooks/useConfirm';
 import { useTranslation } from 'react-i18next';
 import { toastError } from '@/utils/errorMessage';
 import { formatDate } from '@/utils/intl';
@@ -50,9 +50,48 @@ const RECYCLEBIN_VIEWS = [
     },
 ];
 
-// Everything the panel has soft-deleted, in one place. Type-agnostic on
-// purpose: `kind` comes from the server's registry, so a newly restorable model
-// shows up here with no change to this file.
+function PurgeImpact({ impact }) {
+    const { t } = useTranslation();
+    const removing = impact.volumes.filter(v => v.remove).map(v => v.name);
+    const keeping = impact.volumes.filter(v => !v.remove).map(v => v.name);
+    return (
+        <span className="recyclebin__impact">
+            {impact.remote ? (
+                <span>{t('app.recycleBinTab.remoteData', 'Remote files and volumes will remain on the target server.')}</span>
+            ) : (
+                <>
+                    {impact.remove_directory && (
+                        <strong>{t('app.recycleBinTab.deleteTree', 'The managed service directory and its contents will be deleted.')}</strong>
+                    )}
+                    {!impact.remove_data && (
+                        <span>{t('app.recycleBinTab.keepData', 'The service directory and data volumes will be kept.')}</span>
+                    )}
+                    {removing.length > 0 && (
+                        <strong>{t('app.recycleBinTab.removeVolumes', 'Docker will try to delete {{names}}.', { names: removing.join(', ') })}</strong>
+                    )}
+                    {keeping.length > 0 && (
+                        <span>{t('app.recycleBinTab.keepVolumes', 'Docker will keep {{names}}.', { names: keeping.join(', ') })}</span>
+                    )}
+                    {!impact.volumes_verified && (
+                        <strong>{t('app.recycleBinTab.unverified', 'Some volume names could not be verified. Check the Compose project first.')}</strong>
+                    )}
+                </>
+            )}
+            {impact.consumers.length > 0 && (
+                <span>
+                    <strong>{t('app.recycleBinTab.lostAttachments', 'These services will lose their attachments.')}</strong>
+                    {impact.consumers.map(consumer => (
+                        <span key={`${consumer.app_id}-${consumer.kind}`}>
+                            {consumer.name} · {consumer.kind}
+                            {consumer.in_recycle_bin && t('app.recycleBinTab.alreadyDeleted', ' (in the recycle bin)')}
+                        </span>
+                    ))}
+                </span>
+            )}
+        </span>
+    );
+}
+
 export default function RecycleBinTab() {
     const { t } = useTranslation();
     const toast = useToast();
@@ -63,7 +102,7 @@ export default function RecycleBinTab() {
     const [loadError, setLoadError] = useState(null);
     const [loaded, setLoaded] = useState(false);
     const [busyId, setBusyId] = useState(null);
-    const [purgeTarget, setPurgeTarget] = useState(null);
+    const { confirm } = useConfirm();
 
     // Lifted out of <DataTable> so a saved view can capture them. The storage
     // keys are the ones DataTable derived from storageKey="serverkit-table-
@@ -118,6 +157,19 @@ export default function RecycleBinTab() {
     const purge = async (row) => {
         setBusyId(rowKey(row));
         try {
+            const impact = row.kind === 'application' ? await api.getAppPurgeImpact(row.id) : null;
+            if (impact && !impact.in_recycle_bin) {
+                await load();
+                return;
+            }
+            const approved = await confirm({
+                variant: 'danger',
+                title: t('app.recycleBinTab.permanentlyDelete', 'Permanently delete "{{value}}"?', { value: row.label }),
+                message: t('app.recycleBinTab.thisCannotBeUndoneTheRecord', 'This cannot be undone. The record is removed from the database for good.'),
+                details: impact ? <PurgeImpact impact={impact} /> : `${row.noun} · deleted ${row.deleted_at?.slice(0, 10) || ''}`,
+                confirmText: t('app.recycleBinTab.deletePermanently', 'Delete permanently'),
+            });
+            if (!approved) return;
             await api.purgeRecord(row.kind, row.id);
             toast.success(t('app.recycleBinTab.permanentlyDeleted', 'Permanently deleted "{{label}}"', { label: row.label }));
             await load();
@@ -125,7 +177,6 @@ export default function RecycleBinTab() {
             toastError(toast, t('app.recycleBinTab.deleteFailed', "Couldn't delete it."), err);
         } finally {
             setBusyId(null);
-            setPurgeTarget(null);
         }
     };
 
@@ -201,8 +252,8 @@ export default function RecycleBinTab() {
                             variant="ghost"
                             size="sm"
                             className="recyclebin__purge"
-                            disabled={busyId === rowKey(r)}
-                            onClick={() => setPurgeTarget(r)}
+                            disabled={busyId !== null}
+                            onClick={() => purge(r)}
                             title={t('app.recycleBinTab.deletePermanently', 'Delete permanently')}
                             aria-label={t('app.recycleBinTab.deletePermanently2', 'Delete {{label}} permanently', { label: r.label })}
                         >
@@ -281,16 +332,6 @@ export default function RecycleBinTab() {
 
             <GridFilterDrawer {...chrome.drawerProps} />
 
-            <ConfirmDialog
-                isOpen={!!purgeTarget}
-                variant="danger"
-                title={t('app.recycleBinTab.permanentlyDelete', 'Permanently delete "{{value}}"?', { value: purgeTarget?.label ?? '' })}
-                message={t('app.recycleBinTab.thisCannotBeUndoneTheRecord', 'This cannot be undone. The record is removed from the database for good.')}
-                details={purgeTarget ? `${purgeTarget.noun} · deleted ${purgeTarget.deleted_at?.slice(0, 10) || ''}` : ''}
-                confirmText={t('app.recycleBinTab.deletePermanently', 'Delete permanently')}
-                onConfirm={() => purgeTarget && purge(purgeTarget)}
-                onCancel={() => setPurgeTarget(null)}
-            />
         </div>
     );
 }

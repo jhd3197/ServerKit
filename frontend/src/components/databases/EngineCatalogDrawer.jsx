@@ -7,6 +7,8 @@ import api from '../../services/api';
 import { Drawer, SearchField, CatalogCard, CatalogGrid } from '@/components/ds';
 import EmptyState from '../EmptyState';
 import { useToast } from '../../contexts/useToast.js';
+import { useAuth } from '../../contexts/useAuth.js';
+import { usePolling } from '@/hooks/usePolling';
 import EngineGlyph from './EngineGlyph';
 import { useTranslation } from 'react-i18next';
 import {
@@ -51,6 +53,7 @@ function StatusBadge({ status }) {
 }
 
 function RunningRow({ instance }) {
+    const { t } = useTranslation();
     const meta = engineMeta(instance);
     return (
         <li className="dbx-eng-row">
@@ -62,7 +65,9 @@ function RunningRow({ instance }) {
                         instance.template_name || instance.template_id,
                         engineLocation(instance),
                         meta.family,
-                        instance.exposed_public ? 'public' : null,
+                        instance.exposed_public === null
+                            ? t('app.engineCatalogDrawer.bindUnknown', 'bind unknown')
+                            : instance.exposed_public ? 'public' : null,
                     ].filter(Boolean).join(' · ')}
                 </span>
             </span>
@@ -123,9 +128,11 @@ export default function EngineCatalogDrawer({
 }) {
     const { t } = useTranslation();
     const toast = useToast();
+    const { isAdmin } = useAuth();
     const [query, setQuery] = useState('');
     const [family, setFamily] = useState(null);
-    const [syncing, setSyncing] = useState(false);
+    const [sync, setSync] = useState(null);
+    const [starting, setStarting] = useState(false);
 
     // Only on open/preset change — typing while open must not be overwritten. A
     // scoped open also drops a family filter left over from a previous visit,
@@ -135,6 +142,11 @@ export default function EngineCatalogDrawer({
         setQuery(presetQuery);
         if (presetQuery) setFamily(null);
     }, [open, presetQuery]);
+
+    // Resume a running refresh on reopen, including one started by another admin.
+    useEffect(() => {
+        if (open) setSync((previous) => previous?.status === 'running' ? previous : null);
+    }, [open]);
 
     const families = useMemo(
         () => (providedFamilies?.length ? providedFamilies : familiesOf(catalog)),
@@ -154,17 +166,38 @@ export default function EngineCatalogDrawer({
     }, [catalog, query, family]);
 
     const filtering = Boolean(query.trim() || family);
+    const syncing = starting || sync?.status === 'running';
+    const report = sync?.result;
+    const retry = report?.partial || ['expired', 'failed', 'unavailable'].includes(sync?.status);
+    const summary = (result) => t('app.engineCatalogDrawer.syncResult',
+        '{{synced}} updated, {{unchanged}} unchanged, {{conflicted}} conflicts, {{unverified}} unverified, {{failed}} failed.',
+        { synced: result.synced, unchanged: result.unchanged, conflicted: result.conflicted,
+            unverified: result.unverified, failed: result.failed });
+
+    usePolling(async () => {
+        const response = await api.getTemplateSyncStatus(sync?.id);
+        setSync(response);
+        if (!sync?.id || response.status !== 'completed') return;
+        const result = response.result;
+        if (result.partial || result.unverified) {
+            toast.warning(summary(result));
+        } else {
+            toast.success(t('app.engineCatalogDrawer.templateRepositoriesSynced', 'Template repositories synced'));
+        }
+        await onSynced?.();
+    }, 2000, {
+        enabled: open && isAdmin && !starting && (!sync || sync.status === 'running'),
+        onError: () => setSync((current) => current?.result ? current : { status: 'unavailable' }),
+    });
 
     async function syncRepos() {
-        setSyncing(true);
+        setStarting(true);
         try {
-            await api.syncTemplates();
-            toast.success(t('app.engineCatalogDrawer.templateRepositoriesSynced', 'Template repositories synced'));
-            await onSynced?.();
+            setSync(await api.syncTemplates({ background: true }));
         } catch (err) {
             toastError(toast, t('app.engineCatalogDrawer.couldNotSyncTemplateRepositories', "Couldn't sync template repositories."), err);
         } finally {
-            setSyncing(false);
+            setStarting(false);
         }
     }
 
@@ -215,6 +248,27 @@ export default function EngineCatalogDrawer({
                 </div>
 
                 <div className="dbx-drawer__scroll">
+                    {isAdmin && (report || retry) && (
+                        <section className="dbx-eng-section" role="status">
+                            {report ? (
+                                <>
+                                    <p>{summary(report)}</p>
+                                    {report.partial && (
+                                        <details>
+                                            <summary>{t('app.engineCatalogDrawer.syncDetails', 'Review failed entries and conflicts')}</summary>
+                                            <ul>
+                                                {[...report.errors, ...report.conflicts].map((item, index) => (
+                                                    <li key={index}>{item}</li>
+                                                ))}
+                                            </ul>
+                                        </details>
+                                    )}
+                                </>
+                            ) : (
+                                <p>{t('app.engineCatalogDrawer.syncUnavailable', 'Sync failed or its status is unavailable. Retry to check for missing or changed templates.')}</p>
+                            )}
+                        </section>
+                    )}
                     {unavailable ? (
                         <EmptyState
                             icon={PackageX}
@@ -259,15 +313,17 @@ export default function EngineCatalogDrawer({
                 </div>
 
                 <footer className="dbx-drawer__foot dbx-drawer__foot--split">
-                    <SharedButton variant="unstyled"
+                    {isAdmin && <SharedButton variant="unstyled"
                         type="button"
                         className="dbx-inline-link"
                         onClick={syncRepos}
-                        disabled={syncing}
+                        disabled={syncing || !sync}
                     >
                         <RefreshCw size={13} className={syncing ? 'dbx-spin' : undefined} aria-hidden="true" />
-                        {syncing ? t('app.engineCatalogDrawer.syncing', 'Syncing…') : t('app.engineCatalogDrawer.syncTemplateRepositories', 'Sync template repositories')}
-                    </SharedButton>
+                        {syncing ? t('app.engineCatalogDrawer.syncing', 'Syncing…')
+                            : retry ? t('app.engineCatalogDrawer.retrySync', 'Retry sync')
+                                : t('app.engineCatalogDrawer.syncTemplateRepositories', 'Sync template repositories')}
+                    </SharedButton>}
                     <Link
                         className="dbx-inline-link"
                         to="/templates"

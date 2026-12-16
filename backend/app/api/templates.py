@@ -12,14 +12,16 @@ Provides REST endpoints for:
 
 from flask import Blueprint, current_app, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from app.middleware.rbac import admin_required, developer_required
+from app.middleware.rbac import admin_required, developer_required, get_current_user
 from app.models import User, Application
 from app.services.deployment_job_service import DeploymentJobService
 from app.services.template_service import TemplateService
+from app.services.template_sync import template_sync
+from app.services.template_readiness import web_endpoint
 from app.services.repository_manifest_service import RepositoryManifestService
 from app.services.resource_grant_service import ResourceGrantService
 from app.utils.slug import app_name_clash_error, validate_app_name
-from app.exceptions import not_found, permission_denied
+from app.exceptions import ValidationError, not_found, permission_denied
 from app.api._request import json_object
 
 templates_bp = Blueprint('templates', __name__)
@@ -113,6 +115,12 @@ def get_template(template_id):
             'kind': template.get('kind', 'compose'),
             'repo': template.get('repo') if template.get('kind') == 'repo' else None,
             'source': template.get('source'),
+            'revision': template.get('revision', 1),
+            'installable': template.get('installable', True),
+            'unavailable_reason': template.get('unavailable_reason'),
+            'endpoint': template.get('endpoint'),
+            'web_endpoint': web_endpoint(template),
+            'post_install': TemplateService.setup_instructions(template),
             'documentation': template.get('documentation'),
             'website': template.get('website'),
             'variables': variables,
@@ -315,7 +323,7 @@ def catalog_schema():
 @admin_required
 def install_template(template_id):
     """Install a template as a new application."""
-    current_user_id = get_jwt_identity()
+    current_user_id = get_current_user().id
     data = json_object()
 
     if not data:
@@ -413,6 +421,10 @@ def validate_installation():
             errors.append('Template not found')
         else:
             template = result['template']
+            if template.get('installable') is False:
+                errors.append(template.get('unavailable_reason') or 'Template temporarily unavailable')
+            if server_id and template.get('kind') == 'repo':
+                errors.append('Git templates can only be installed on the local server')
             raw_vars = template.get('variables', [])
 
             # Handle both list and dict formats
@@ -519,7 +531,7 @@ def check_app_update(app_id):
 @admin_required
 def update_app(app_id):
     """Update an app to the latest template version."""
-    current_user_id = get_jwt_identity()
+    current_user_id = get_current_user().id
     app = Application.query_active().filter_by(id=app_id).first()
 
     if not app:
@@ -596,9 +608,18 @@ def remove_repository():
 @templates_bp.route('/sync', methods=['POST'])
 @admin_required
 def sync_templates():
-    """Sync templates from all repositories."""
-    result = TemplateService.sync_templates()
-    return jsonify(result), 200
+    """Sync repositories. Opt into polling with a JSON background flag."""
+    background = json_object(optional=True).get('background', False)
+    if not isinstance(background, bool):
+        raise ValidationError('background must be a boolean')
+    return jsonify(template_sync.start(background)), 202 if background else 200
+
+
+@templates_bp.route('/sync/status', methods=['GET'])
+@admin_required
+def template_sync_status():
+    """Return the active or most recent sync, or poll a specific ID."""
+    return jsonify(template_sync.status(request.args.get('id')))
 
 
 @templates_bp.route('/repos/index', methods=['GET'])

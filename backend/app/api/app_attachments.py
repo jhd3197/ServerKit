@@ -3,21 +3,22 @@
 """Attach services an app uses. Mounted under ``/api/v1/apps``.
 
   GET    /<app_id>/attachments                 — this app's attachments
-  GET    /attachments/services?kind=<kind>     — installed services for a kind
-  POST   /<app_id>/attachments/<kind>          — {service_app_id}; kind is
-                                                 storage, cache or queue
-  DELETE /<app_id>/attachments/<attachment_id> — detach (keeps the bucket)
+  GET    /attachments/services?kind=<kind>     — installed providers. Pass
+          app_id to check consumer targets and conflicting keys.
+  POST   /<app_id>/attachments/<kind>          — service_app_id and optionally
+          target_service (required for multiple eligible Compose services)
+  DELETE /<app_id>/attachments/<attachment_id> — detach or retry pending cleanup
 
 Attach and detach change the app's env; it applies on the next deploy or
 restart, so responses say ``redeploy_required``.
 """
 from flask import Blueprint, jsonify, request
 
-from app.exceptions import NotFoundError, ValidationError, not_found
+from app.exceptions import ConflictError, NotFoundError, ValidationError, not_found
 from app.middleware.rbac import developer_required, get_current_user, viewer_required
 from app.models.app_attachment import AppAttachment
 from app.services.app_attachment_service import (
-    FAILURE_MODES, AppAttachmentService, AttachmentError)
+    FAILURE_MODES, GRAFANA_KINDS, AppAttachmentService, AttachmentConflict, AttachmentError)
 from app.services.resource_grant_service import ResourceGrantService
 from app.api._request import json_object
 
@@ -45,11 +46,31 @@ def _kind_or_400(kind):
 def list_services():
     kind = _kind_or_400(request.args.get('kind', ''))
     user = get_current_user()
+    consumer = None
+    keys, targets = {}, []
+    if 'app_id' in request.args:
+        consumer = AppAttachmentService.live_app(request.args.get('app_id', type=int))
+        if consumer is None or not ResourceGrantService.can_edit_app(user, consumer):
+            raise not_found('service')
+        if consumer.server_id and kind in ('storage', *GRAFANA_KINDS):
+            raise ConflictError('This provisioner requires a local service')
+        if kind not in GRAFANA_KINDS:
+            try:
+                targets, keys = AppAttachmentService.consumer_options(consumer)
+            except AttachmentConflict as exc:
+                raise ConflictError(str(exc)) from exc
     services = [s for s in AppAttachmentService.services_for(kind)
-                if ResourceGrantService.can_access_app(user, s)]
+                if ResourceGrantService.can_access_app(user, s)
+                and (not consumer or (s.id != consumer.id and s.server_id == consumer.server_id))]
+    previews = []
+    for service in services:
+        item = {'id': service.id, 'name': service.name, 'status': service.status}
+        if consumer:
+            item.update(AppAttachmentService.preview(service, kind, keys))
+        previews.append(item)
     return jsonify({'kind': kind, 'failure_mode': FAILURE_MODES.get(kind),
-                    'services': [{'id': s.id, 'name': s.name, 'status': s.status}
-                                 for s in services]})
+                    'services': previews, 'targets': targets,
+                    'install': AppAttachmentService.preview(None, kind, keys) if consumer else None})
 
 
 @app_attachments_bp.route('/<int:app_id>/attachments/<kind>', methods=['POST'])
@@ -67,8 +88,14 @@ def attach_service(app_id, kind):
     service = AppAttachmentService.live_app(service_app_id)
     if service is None or not ResourceGrantService.can_access_app(user, service):
         raise not_found('service')
+    target = data.get('target_service')
+    if target is not None and (not isinstance(target, str) or not target or len(target) > 120):
+        raise ValidationError('Invalid target_service')
     try:
-        row, created = AppAttachmentService.attach(app, service, kind, user_id=user.id)
+        row, created = AppAttachmentService.attach(app, service, kind, user_id=user.id,
+                                                   target_service=target)
+    except AttachmentConflict as exc:
+        raise ConflictError(str(exc)) from exc
     except AttachmentError as exc:
         raise ValidationError(str(exc)) from exc
     return jsonify({'attachment': row.to_dict(), 'redeploy_required': created}), (201 if created else 200)
@@ -84,8 +111,10 @@ def detach(app_id, attachment_id):
     attachment = AppAttachmentService.get(app, attachment_id)
     if attachment is None:
         raise NotFoundError('Attachment not found')
+    retry = attachment.details.get('cleanup_pending')
     warning = AppAttachmentService.detach(attachment, user_id=user.id)
-    body = {'success': True, 'redeploy_required': True}
+    body = {'success': True, 'redeploy_required': not retry,
+            'cleanup_pending': bool(warning and AppAttachmentService.get(app, attachment_id))}
     if warning:
         body['warning'] = warning
     return jsonify(body)

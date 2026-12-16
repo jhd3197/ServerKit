@@ -5,6 +5,12 @@ import copy
 import hashlib
 import json
 import os
+import re
+import tempfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from packaging.version import InvalidVersion, Version
 import requests
 import time
 import yaml
@@ -12,7 +18,94 @@ from typing import Any, Dict, List, Optional
 from datetime import datetime
 
 
+# SHA-256 values from the last published catalog before sync tracked ownership
+# (serverkit-templates ff1befba). Only exact matches can be adopted.
+_LEGACY_REGISTRY = json.loads(
+    Path(__file__).with_name('legacy_template_hashes.json').read_text(encoding='utf-8'))
+
+
 class TemplateCatalogMixin:
+    _sync_lock = threading.Lock()
+    _config_lock = threading.RLock()
+    _template_slug = re.compile(r'[a-zA-Z0-9][a-zA-Z0-9_-]*')
+
+    @staticmethod
+    def _atomic_write(path, data):
+        fd, temporary = tempfile.mkstemp(dir=os.path.dirname(path))
+        try:
+            with os.fdopen(fd, 'wb') as output:
+                output.write(data)
+                output.flush()
+                os.fsync(output.fileno())
+            os.replace(temporary, path)
+        finally:
+            if os.path.exists(temporary):
+                os.unlink(temporary)
+
+    @classmethod
+    def install_identity(cls, template):
+        """Freeze the non-secret connection contract, never rendered credentials."""
+        identity = {key: template.get(key) for key in ('id', 'name', 'icon', 'version')}
+        services = (template.get('compose') or {}).get('services') or {}
+        identity.update({
+            'revision': template.get('revision', 1),
+            'source': template.get('_origin', 'local'),
+            'sha256': template.get('_sha256'),
+            'definition_sha256': template.get('_definition_sha256'),
+            'retain_data': bool(template.get('engine') or template.get('retain_data')
+                                or any(service.get('volumes') for service in services.values())),
+        })
+        if template.get('connection') or template.get('engine'):
+            identity['compose'] = {'services': {
+                name: {k: svc[k] for k in ('image', 'ports') if k in svc}
+                for name, svc in services.items()
+            }}
+            if template.get('connection'):
+                identity['connection'] = template['connection']
+            if template.get('engine'):
+                identity['engine'] = {**template['engine'], **cls.engine_metadata(template)}
+        return identity
+
+    @classmethod
+    def update_conflict(cls, installed, template):
+        """Used by both discovery and execution, including pre-snapshot installs."""
+        previous = installed.get('template_identity') or {}
+        current = cls.install_identity(template)
+        old = str(installed.get('template_version') or '')
+        new = str(template.get('version') or '')
+        if template.get('installable') is False:
+            return template.get('unavailable_reason') or 'Template is currently unavailable.'
+        if previous.get('source') and previous['source'] != current['source']:
+            return 'Template source changed. Review the new source before migrating.'
+        if current['id'] and current['id'] != installed.get('template_id'):
+            return 'Template ID changed.'
+        if old in (template.get('manual_upgrade_from') or []) and (
+                old != new or previous.get('revision', 1) < current['revision']):
+            return 'This release requires a manual data migration and a verified backup.'
+        if previous.get('engine') or current.get('engine'):
+            if not current.get('engine') or (previous and not previous.get('engine')):
+                return 'Database classification changed. Review the installed definition.'
+            if old != new or (previous and (
+                    previous['engine'] != current['engine']
+                    or previous.get('compose') != current.get('compose'))):
+                return 'Database changes require a reviewed data migration and a verified backup.'
+        if old and new and old != new:
+            try:
+                if Version(new) <= Version(old):
+                    return 'Refusing a downgrade or an equivalent version.'
+            except InvalidVersion:
+                return 'Cannot establish version order. Review this release manually.'
+        if old == new:
+            revision = previous.get('revision', 1)
+            if current['revision'] < revision:
+                return 'Refusing a template revision downgrade.'
+            if (current['revision'] == revision and previous.get('sha256')
+                    and previous['sha256'] != current['sha256']
+                    and (not previous.get('definition_sha256')
+                         or previous['definition_sha256'] != current['definition_sha256'])):
+                return 'Template contents changed without a revision bump.'
+        return None
+
     @classmethod
     def extension_dirs(cls) -> List[str]:
         """Where extension YAMLs are looked for, highest precedence first.
@@ -176,11 +269,11 @@ class TemplateCatalogMixin:
         Parsing is memoized per file (see the cache block near the top of the
         class); a repeat listing stats each file instead of re-parsing it.
         """
-        templates = []
-        seen_ids = set()
+        templates = {}
         seen_paths = set()
 
-        for templates_dir in [cls.TEMPLATES_DIR, cls.LOCAL_TEMPLATES_DIR]:
+        for templates_dir in [cls.LOCAL_TEMPLATES_DIR, cls.TEMPLATES_DIR]:
+            seen_ids = set()
             if not os.path.isdir(templates_dir):
                 continue
 
@@ -216,10 +309,21 @@ class TemplateCatalogMixin:
                     # the id, so a valid file of the same name in the fallback
                     # directory can still supply it.
                     seen_ids.add(template_id)
-                    templates.append(entry)
+                    # Bundled engine IDs are reserved. Already-synced legacy
+                    # files and operator overrides remain untouched on disk.
+                    bundled = templates.get(template_id)
+                    if (bundled and _LEGACY_REGISTRY.get(template_id) == entry.get('sha256')
+                            and bundled.get('revision', 1) > entry.get('revision', 1)):
+                        continue
+                    if not cls._reserved(bundled):
+                        templates[template_id] = entry
 
         cls._prune_local_cache(seen_paths)
-        return templates
+        return list(templates.values())
+
+    @staticmethod
+    def _reserved(entry):
+        return entry and (entry.get('engine') or entry.get('installable') is False)
 
     @classmethod
     def invalidate_local_cache(cls) -> None:
@@ -269,8 +373,14 @@ class TemplateCatalogMixin:
             return None
 
         template = result['template']
+        if template.get('id', template_id) != template_id:
+            return None
         kind = template.get('kind', 'compose')
         entry = {
+            'sha256': result.get('sha256'),
+            'revision': template.get('revision', 1),
+            'installable': template.get('installable', True),
+            'unavailable_reason': template.get('unavailable_reason'),
             'id': template_id,
             'name': template.get('name'),
             'version': template.get('version'),
@@ -332,6 +442,9 @@ class TemplateCatalogMixin:
                 'icon': t.get('icon'),
                 'categories': t.get('categories', []),
             }
+            entry.update({k: t[k] for k in ('sha256', 'kind', 'revision')})
+            if t.get('installable') is False:
+                entry.update(installable=False, unavailable_reason=t['unavailable_reason'])
             if t.get('featured'):
                 entry['featured'] = True
             # Carried in the index so a panel that syncs this repo can list the
@@ -342,7 +455,7 @@ class TemplateCatalogMixin:
         return {
             'name': repo_name,
             'schema_version': cls.SCHEMA_VERSION,
-            'generated_at': datetime.now().isoformat(),
+            'updated': datetime.now().date().isoformat(),
             'count': len(templates),
             'templates': templates,
         }
@@ -354,8 +467,9 @@ class TemplateCatalogMixin:
         index = cls.build_repo_index()
         path = dest_path or os.path.join(cls.LOCAL_TEMPLATES_DIR, 'index.json')
         try:
-            with open(path, 'w', encoding='utf-8') as f:
+            with open(path, 'w', encoding='utf-8', newline='\n') as f:
                 json.dump(index, f, indent=2)
+                f.write('\n')
             return {'success': True, 'path': path, 'count': index['count']}
         except Exception as e:
             return {'success': False, 'error': str(e)}
@@ -503,65 +617,127 @@ class TemplateCatalogMixin:
                 'error': f"Template '{template_id}' is provided by the "
                          f"'{owner}' extension, which is not installed or not active",
             }
-        # Check local directories (system dir, then bundled fallback)
-        for templates_dir in [cls.TEMPLATES_DIR, cls.LOCAL_TEMPLATES_DIR]:
-            for ext in ['.yaml', '.yml']:
-                filepath = os.path.join(templates_dir, f"{template_id}{ext}")
-                if os.path.exists(filepath):
-                    result = cls.parse_template(filepath)
-                    if result.get('success'):
-                        template = result['template']
-                        template['source'] = 'local'
-                        template['filepath'] = filepath
-                        return {'success': True, 'template': template}
-                    return result
-
-        # Check remote repos
-        config = cls.get_config()
-        for repo in config.get('repos', []):
-            if not repo.get('enabled', True):
-                continue
-
-            try:
-                url = f"{repo['url']}/templates/{template_id}.yaml"
-                response = requests.get(url, timeout=30)
-                if response.status_code == 200:
-                    template = yaml.safe_load(response.text)
-                    validation = cls.validate_template(template)
-                    if validation['valid']:
-                        template['source'] = 'remote'
-                        template['repo_url'] = repo['url']
-                        return {'success': True, 'template': template}
-            except Exception:
-                continue
-
+        if not isinstance(template_id, str) or not cls._template_slug.fullmatch(template_id):
+            return {'success': False, 'error': 'Invalid template ID'}
+        local = cls.local_template(template_id)
+        if local:
+            return {'success': True, 'template': local}
+        for repo in cls.get_config().get('repos', []):
+            if repo.get('enabled', True):
+                for entry in cls.fetch_remote_templates(repo['url']):
+                    if entry.get('id') == template_id:
+                        try:
+                            template, _ = cls._download(repo['url'], entry)
+                            return {'success': True, 'template': template}
+                        except Exception as exc:
+                            return {'success': False, 'error': str(exc)}
         return {'success': False, 'error': 'Template not found'}
+
+    @classmethod
+    def local_template(cls, template_id):
+        """Same precedence as the catalog, with no network fallback."""
+        if not isinstance(template_id, str) or not cls._template_slug.fullmatch(template_id):
+            return None
+        chosen = None
+        for folder in (cls.LOCAL_TEMPLATES_DIR, cls.TEMPLATES_DIR):
+            for ext in ('.yaml', '.yml'):
+                path = os.path.join(folder, template_id + ext)
+                if not os.path.isfile(path):
+                    continue
+                result = cls.parse_template(path)
+                template = result.get('template')
+                if not template or template.get('id', template_id) != template_id:
+                    continue
+                origin = 'bundle'
+                if folder == cls.TEMPLATES_DIR:
+                    managed = cls.get_config().get('synced', {}).get(template_id, {})
+                    origin = (managed.get('source') if managed.get('sha256') == result['sha256']
+                              else 'operator')
+                    if _LEGACY_REGISTRY.get(template_id) == result['sha256'] and (
+                            not managed or origin == 'bundle'):
+                        if chosen and chosen.get('revision', 1) > template.get('revision', 1):
+                            return chosen
+                        origin = 'bundle'
+                chosen = dict(template, id=template_id, filepath=path, source='local',
+                              _origin=origin, _sha256=result['sha256'],
+                              _definition_sha256=cls._definition_hash(template))
+                if cls._reserved(chosen):
+                    return chosen
+                break
+        return chosen
+
+    @staticmethod
+    def _definition_hash(template):
+        # A second, semantic comparison avoids false changes when a published
+        # copy has different comments or line endings. It NEVER verifies bytes.
+        return hashlib.sha256(yaml.safe_dump(template, sort_keys=True).encode()).hexdigest()
+
+    @classmethod
+    def _origin(cls, url):
+        # Bundled and official synced releases belong to the same publisher.
+        # Do not copy repository credentials into the install marker.
+        if url.rstrip('/') == cls.DEFAULT_REPOS[0]['url']:
+            return 'bundle'
+        return 'registry:' + hashlib.sha256(url.rstrip('/').encode()).hexdigest()
+
+    @classmethod
+    def _download(cls, url, entry):
+        template_id = entry['id']
+        if not cls._template_slug.fullmatch(template_id):
+            raise ValueError('Invalid template ID')
+        response = requests.get(f"{url}/templates/{template_id}.yaml", timeout=30)
+        response.raise_for_status()
+        raw = response.content
+        actual = hashlib.sha256(raw).hexdigest()
+        expected = (entry.get('sha256') or '').strip().lower()
+        if expected and expected != actual:
+            raise ValueError(f"Checksum mismatch for {template_id}")
+        if not expected and cls._origin(url) == 'bundle':
+            raise ValueError('Missing official template checksum')
+        template = yaml.safe_load(raw)
+        validation = cls.validate_template(template)
+        if not validation['valid']:
+            raise ValueError(', '.join(validation['errors']))
+        if 'compose' in template and not template['compose']['services']:
+            raise ValueError('Remote Compose templates must declare at least one service')
+        if template.get('id') != template_id:
+            raise ValueError('Template ID does not match index')
+        for field, default in (('version', None), ('revision', 1), ('kind', 'compose'),
+                               ('installable', True)):
+            if field in entry and str(entry[field]) != str(template.get(field, default)):
+                raise ValueError(f'Template {field} does not match index')
+        template.update(source='remote', repo_url=url, _sha256=actual,
+                        _origin=cls._origin(url), _verified=bool(expected),
+                        _definition_sha256=cls._definition_hash(template))
+        return template, raw
 
     @classmethod
     def add_repository(cls, name: str, url: str) -> Dict:
         """Add a template repository."""
-        config = cls.get_config()
+        with cls._config_lock:
+            config = cls.get_config()
 
-        # Check if already exists
-        for repo in config.get('repos', []):
-            if repo['url'] == url:
-                return {'success': False, 'error': 'Repository already exists'}
+            # Check if already exists
+            for repo in config.get('repos', []):
+                if repo['url'] == url:
+                    return {'success': False, 'error': 'Repository already exists'}
 
-        config.setdefault('repos', []).append({
-            'name': name,
-            'url': url.rstrip('/'),
-            'enabled': True,
-            'added_at': datetime.now().isoformat()
-        })
+            config.setdefault('repos', []).append({
+                'name': name,
+                'url': url.rstrip('/'),
+                'enabled': True,
+                'added_at': datetime.now().isoformat()
+            })
 
-        return cls.save_config(config)
+            return cls.save_config(config)
 
     @classmethod
     def remove_repository(cls, url: str) -> Dict:
         """Remove a template repository."""
-        config = cls.get_config()
-        config['repos'] = [r for r in config.get('repos', []) if r['url'] != url]
-        return cls.save_config(config)
+        with cls._config_lock:
+            config = cls.get_config()
+            config['repos'] = [r for r in config.get('repos', []) if r['url'] != url]
+            return cls.save_config(config)
 
     @classmethod
     def list_repositories(cls) -> List[Dict]:
@@ -571,82 +747,91 @@ class TemplateCatalogMixin:
 
     @classmethod
     def sync_templates(cls) -> Dict:
-        """Sync templates from all repositories."""
-        os.makedirs(cls.TEMPLATES_DIR, exist_ok=True)
+        """Refresh changed definitions, keeping local edits and last-good bytes."""
+        with cls._sync_lock:
+            return cls._sync_catalog()
 
+    @classmethod
+    def _sync_catalog(cls):
+        folder = Path(cls.TEMPLATES_DIR)
+        folder.mkdir(parents=True, exist_ok=True)
         config = cls.get_config()
-        synced = 0
-        unverified = 0  # saved, but the index pinned no sha256 for them
-        errors = []
-
+        owned = dict(config.get('synced', {}))
+        claimed = {}
+        errors, conflicts = [], []
+        counts = dict(synced=0, unchanged=0, unverified=0)
         for repo in config.get('repos', []):
             if not repo.get('enabled', True):
                 continue
-
             try:
-                # Fetch index
-                index_url = f"{repo['url']}/index.json"
-                response = requests.get(index_url, timeout=30)
+                response = requests.get(f"{repo['url']}/index.json", timeout=30)
                 response.raise_for_status()
-
                 index = response.json()
+                if not isinstance(index.get('templates'), list):
+                    raise ValueError('Invalid template index')
+                for entry in index['templates']:
+                    tid = entry.get('id') if isinstance(entry, dict) else None
+                    if not isinstance(tid, str) or not cls._template_slug.fullmatch(tid):
+                        errors.append('Invalid template ID in index')
+                    else:
+                        claimed.setdefault(tid, (repo['url'], entry))
+            except Exception as exc:
+                errors.append(f"Failed to sync from {repo.get('name', 'repository')}: {exc}")
 
-                # Download each template
-                for template_info in index.get('templates', []):
-                    template_id = template_info.get('id')
-                    if not template_id:
-                        continue
+        def refresh(item):
+            tid, (url, entry) = item
+            try:
+                path = folder / (tid + '.yaml')
+                expected = (entry.get('sha256') or '').strip().lower()
+                origin = cls._origin(url)
+                for ext in ('.yaml', '.yml'):
+                    bundled = Path(cls.LOCAL_TEMPLATES_DIR) / (tid + ext)
+                    if bundled.is_file():
+                        result = cls.parse_template(str(bundled))
+                        if cls._reserved(result.get('template')):
+                            if expected == result.get('sha256'):
+                                return 'unchanged', None
+                            return 'conflict', 'Bundled definition is reserved'
+                if path.is_symlink() or path.with_suffix('.yml').exists():
+                    return 'conflict', 'Local override'
+                before = hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None
+                legacy = (origin == 'bundle' and tid not in owned
+                          and before and _LEGACY_REGISTRY.get(tid) == before)
+                if before and not legacy and owned.get(tid) != {'sha256': before, 'source': origin}:
+                    if before != expected:
+                        return 'conflict', 'Local edits or different publisher'
+                    # Files of unknown origin stay operator-owned.
+                    return 'unchanged', None
+                if expected and expected == before:
+                    return 'unchanged', {'sha256': before, 'source': origin}
+                template, raw = cls._download(url, entry)
+                if before != (hashlib.sha256(path.read_bytes()).hexdigest() if path.exists() else None):
+                    return 'conflict', 'File changed during refresh'
+                cls._atomic_write(str(path), raw)
+                return 'synced', {'sha256': template['_sha256'], 'source': origin}
+            except Exception as exc:
+                return 'error', str(exc)
 
-                    try:
-                        template_url = f"{repo['url']}/templates/{template_id}.yaml"
-                        response = requests.get(template_url, timeout=30)
-                        response.raise_for_status()
-
-                        # Verify against the checksum the index pinned for this
-                        # entry. A template is a deploy definition -- images,
-                        # ports, volumes, env -- so a swapped file is worth
-                        # refusing outright, and the index already carries the
-                        # hash for every official entry.
-                        #
-                        # Missing hash is allowed (third-party repos may not
-                        # publish one) and counted, mirroring how extensions
-                        # treat unsigned-vs-invalid: absent is a caveat, wrong
-                        # is a hard stop.
-                        expected = (template_info.get('sha256') or '').strip().lower()
-                        if expected:
-                            actual = hashlib.sha256(response.content).hexdigest()
-                            if actual != expected:
-                                errors.append(
-                                    f"Checksum mismatch for {template_id}: index pinned "
-                                    f"{expected[:12]}..., downloaded {actual[:12]}.... Not saved."
-                                )
-                                continue
-                        else:
-                            unverified += 1
-
-                        # Written as bytes so what lands on disk is exactly the
-                        # content that was hashed (text mode would rewrite line
-                        # endings on Windows and no longer match).
-                        filepath = os.path.join(cls.TEMPLATES_DIR, f"{template_id}.yaml")
-                        with open(filepath, 'wb') as f:
-                            f.write(response.content)
-
-                        synced += 1
-                    except Exception as e:
-                        errors.append(f"Failed to sync {template_id}: {e}")
-
-            except Exception as e:
-                errors.append(f"Failed to sync from {repo['name']}: {e}")
-
-        config['last_sync'] = datetime.now().isoformat()
-        cls.save_config(config)
-
-        return {
-            'success': True,
-            'synced': synced,
-            'unverified': unverified,
-            'errors': errors if errors else None
-        }
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            for tid, (status, detail) in zip(claimed, pool.map(refresh, claimed.items())):
+                if status == 'error':
+                    errors.append(f'{tid}: {detail}')
+                elif status == 'conflict':
+                    conflicts.append(f'{tid}: {detail}')
+                else:
+                    counts[status] += 1
+                    if detail:
+                        owned[tid] = detail
+                        if not (claimed[tid][1].get('sha256') or '').strip():
+                            counts['unverified'] += 1
+        with cls._config_lock:
+            config = cls.get_config()
+            config.update(last_sync=datetime.now().isoformat(), synced=owned)
+            saved = cls.save_config(config)
+        if not saved.get('success'):
+            errors.append(saved.get('error') or 'Unable to save sync state')
+        return dict(counts, success=not errors and not conflicts, partial=bool(errors or conflicts),
+                    failed=len(errors), conflicted=len(conflicts), conflicts=conflicts, errors=errors)
 
     @classmethod
     def get_categories(cls) -> List[str]:

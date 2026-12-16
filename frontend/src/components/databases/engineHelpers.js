@@ -133,10 +133,10 @@ export function engineUnit(entry) {
 // One line of "where does this thing live" — empty when we genuinely don't
 // know, rather than a confident "127.0.0.1" that says nothing.
 export function engineLocation(instance) {
-    if (!instance) return '';
+    if (!instance || instance.exposed_public === null) return '';
     const port = instance.port || engineMeta(instance).default_port;
     if (!port) return instance.host || '';
-    return `${instance.host || '127.0.0.1'}:${port}`;
+    return `${instance.host || instance.variables?.BIND_ADDRESS || '127.0.0.1'}:${port}`;
 }
 
 // Conventional variable names, matching the backend's normalized engine block

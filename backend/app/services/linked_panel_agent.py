@@ -295,7 +295,8 @@ def handle_compose_up(params):
 def handle_compose_ps(params):
     from app.services.docker_service import DockerService
     project_path, compose_file = _resolve_compose_target(params)
-    return DockerService.compose_ps(project_path, compose_file=compose_file)
+    return DockerService.compose_ps(project_path, compose_file=compose_file,
+                                    include_stopped=bool(params.get('include_stopped')))
 
 
 def handle_compose_logs(params):

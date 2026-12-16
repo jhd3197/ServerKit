@@ -128,18 +128,17 @@ def test_attach_storage_scopes_a_key_to_one_bucket(app, tmp_path, monkeypatch):
                 assert time.time() < deadline, 'garage never answered'
                 time.sleep(1)
 
-        row, created = AppAttachmentService.attach_storage(web, store)
-        assert created
-        again, created_again = AppAttachmentService.attach_storage(web, store)
-        assert again.id == row.id and not created_again
-        admin.ensure_bucket(other_bucket)
-
         (web_root / 'docker-compose.yml').write_text(yaml.safe_dump({'services': {'probe': {
             'image': 'python:3.12-alpine',
             'volumes': ['./probe.py:/probe.py:ro'],
             'command': ['sh', '-c', 'pip install -q --disable-pip-version-check boto3 '
                         f'>/dev/null 2>&1 && python /probe.py {other_bucket}'],
         }}}))
+        row, created = AppAttachmentService.attach_storage(web, store)
+        assert created and row.details['target_service'] == 'probe'
+        again, created_again = AppAttachmentService.attach_storage(web, store)
+        assert again.id == row.id and not created_again
+        admin.ensure_bucket(other_bucket)
         assert ComposeEnvService.refresh_for_project(str(web_root))
         first = _compose(web_name, str(web_root), base, override, args=['run', '--rm', 'probe'])
         assert _results(first.stdout) == {

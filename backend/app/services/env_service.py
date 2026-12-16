@@ -5,6 +5,7 @@ Handles CRUD operations for application environment variables,
 including encryption, history tracking, and .env file operations.
 """
 
+import hashlib
 import logging
 import re
 import uuid
@@ -181,7 +182,7 @@ class EnvService:
     @staticmethod
     def set_env_reference(application_id, key, reference, user_id=None,
                           target_service=_UNSET, description=_UNSET,
-                          batch_id=None):
+                          batch_id=None, *, commit=True):
         """Create/update a variable that resolves from a reference (manifest).
 
         ``reference`` is a dict e.g. {'kind':'secret','secret':'name'} or
@@ -197,7 +198,8 @@ class EnvService:
 
         norm_target = None if target_service in ('', _UNSET) else target_service
         existing = EnvService.get_env_var(application_id, key)
-        _auto_capture(application_id, 'env.set_env_reference', user_id)
+        if commit:
+            _auto_capture(application_id, 'env.set_env_reference', user_id)
         if existing:
             old_value = '<reference>' if existing.get_reference() else existing.value
             existing.set_reference(reference)
@@ -211,7 +213,8 @@ class EnvService:
                 existing, 'updated', old_value=old_value,
                 new_value='<reference>', user_id=user_id, batch_id=batch_id,
             )
-            db.session.commit()
+            if commit:
+                db.session.commit()
             return existing, False, None
 
         env_var = EnvironmentVariable(
@@ -228,7 +231,8 @@ class EnvService:
             env_var, 'created', new_value='<reference>', user_id=user_id,
             batch_id=batch_id,
         )
-        db.session.commit()
+        if commit:
+            db.session.commit()
         return env_var, True, None
 
     @staticmethod
@@ -270,7 +274,7 @@ class EnvService:
 
     @staticmethod
     def set_env_var(application_id, key, value, is_secret=False, description=None,
-                    user_id=None, target_service=_UNSET, batch_id=None):
+                    user_id=None, target_service=_UNSET, batch_id=None, *, commit=True):
         """
         Set an environment variable (create or update).
         Returns (env_var, created, error)
@@ -293,7 +297,8 @@ class EnvService:
 
         # Check if key already exists
         existing = EnvService.get_env_var(application_id, key)
-        _auto_capture(application_id, 'env.set_env_var', user_id)
+        if commit:
+            _auto_capture(application_id, 'env.set_env_var', user_id)
 
         if existing:
             # Update existing
@@ -315,7 +320,8 @@ class EnvService:
                 user_id=user_id, batch_id=batch_id,
             )
 
-            db.session.commit()
+            if commit:
+                db.session.commit()
             return existing, False, None
         else:
             # Create new
@@ -338,8 +344,43 @@ class EnvService:
                 batch_id=batch_id,
             )
 
-            db.session.commit()
+            if commit:
+                db.session.commit()
             return env_var, True, None
+
+    @staticmethod
+    def begin_attachment_batch(application_id, user_id):
+        """Checkpoint once, before the attachment transaction starts writing."""
+        _auto_capture(application_id, 'env.attachment', user_id)
+        return _new_batch_id()
+
+    @staticmethod
+    def owned_revision(row):
+        """Opaque token for an encrypted row, including rewrites of the same value."""
+        parts = (row.id, row.created_at, row.updated_at, row.encrypted_value,
+                 getattr(row, 'value_from', None), getattr(row, 'target_service', None))
+        return hashlib.sha256(repr(parts).encode()).hexdigest()
+
+    @staticmethod
+    def remove_owned(application_id, key, revision, user_id, batch_id):
+        """Compare and delete inside the caller's transaction. Keep edits made
+        even between loading the row and executing the DELETE."""
+        query = EnvironmentVariable.query.filter_by(application_id=application_id, key=key)
+        row = query.populate_existing().first()
+        if row is None:
+            return True
+        if not revision or revision != EnvService.owned_revision(row):
+            return False
+        removed = query.filter_by(
+            id=row.id, updated_at=row.updated_at, encrypted_value=row.encrypted_value,
+            target_service=row.target_service, value_from=row.value_from,
+        ).delete(synchronize_session='fetch')
+        if removed:
+            EnvironmentVariableHistory.record_change(
+                row, 'deleted', old_value='<reference>' if row.value_from else row.value,
+                user_id=user_id, batch_id=batch_id,
+            )
+        return bool(removed)
 
     @staticmethod
     def update_env_var(application_id, key, *, value=_UNSET,

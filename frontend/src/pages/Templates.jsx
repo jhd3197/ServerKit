@@ -584,7 +584,7 @@ const Templates = () => {
                                 icon={renderIcon(template, 22)}
                                 title={template.name}
                                 sub={`v${template.version}`}
-                                tag={isRepo ? t('app.templates.gitRepo', 'Git repo') : t('app.templates.oneClick', 'One-click')}
+                                tag={template.installable === false ? t('app.templates.paused', 'Paused') : isRepo ? t('app.templates.gitRepo', 'Git repo') : t('app.templates.oneClick', 'One-click')}
                                 featured={isFeatured(template)}
                                 description={template.description}
                                 chips={(template.categories || []).slice(0, 3)}
@@ -741,7 +741,7 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
     // step at all. Showing it and then landing on host:port is worse than not
     // offering it (the operator had to redo the domain in service settings).
     const isLocalTarget = selectedServerId === LOCAL_SERVER_ID;
-    const domainPreview = baseDomain && appName && isLocalTarget && !isRepo
+    const domainPreview = baseDomain && appName && isLocalTarget && !isRepo && template.web_endpoint
         ? `${appName}.${baseDomain}` : null;
 
     const visibleVars = (template.variables || []).filter(v => !v.hidden);
@@ -754,7 +754,7 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
 
     async function handleInstall(e) {
         e.preventDefault();
-        if (!fe.attempt()) return;
+        if (template.installable === false || !fe.attempt()) return;
         setInstalling(true);
         setErrors([]);
 
@@ -859,6 +859,11 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
                     )}
 
                     <p className="sk-formdrawer__desc">{template.description}</p>
+                    {template.installable === false && (
+                        <div className="alert alert-warning" role="status">
+                            {template.unavailable_reason || t('app.templates.pausedReason', 'New installs are paused. Existing services can still be managed.')}
+                        </div>
+                    )}
 
                     <div className="sk-formdrawer__field">
                         <label htmlFor="tpl-deploy-name">{t('app.templates.serviceName', 'Service name')}</label>
@@ -920,12 +925,16 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
 
                     <div className="sk-formdrawer__field">
                         <span className="sk-formdrawer__label">{t('app.templates.deployToServer', 'Deploy to server')}</span>
-                        <ServerPicker
-                            value={selectedServerId}
-                            onChange={(id) => setSelectedServerId(id)}
-                            capability="docker"
-                            label={t('app.serverPicker.deployToServer', 'Deploy to server')}
-                        />
+                        {isRepo ? (
+                            <span className="sk-formdrawer__hint">{t('app.templates.gitLocal', 'Git templates deploy on this server only.')}</span>
+                        ) : (
+                            <ServerPicker
+                                value={selectedServerId}
+                                onChange={(id) => setSelectedServerId(id)}
+                                capability="docker"
+                                label={t('app.serverPicker.deployToServer', 'Deploy to server')}
+                            />
+                        )}
                         {/* Sits under the picker because the answer depends on
                             which server is chosen — switching re-asks. */}
                         <CapacityNote capacity={capacity} loading={capacityLoading} />
@@ -996,7 +1005,7 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
                     <Button type="button" variant="outline" onClick={onClose} disabled={installing}>
                         {t('common.actions.cancel', 'Cancel')}
                     </Button>
-                    <Button type="submit" disabled={installing}>
+                    <Button type="submit" disabled={installing || template.installable === false}>
                         <Rocket size={15} />
                         {installing ? t('app.templates.deploying', 'Deploying…') : t('app.templates.deployName', 'Deploy {{name}}', { name: template.name })}
                     </Button>

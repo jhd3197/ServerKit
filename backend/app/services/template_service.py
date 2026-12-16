@@ -10,6 +10,7 @@ Supports:
 - Update mechanism
 """
 
+import hashlib
 import os
 import re
 import time
@@ -27,6 +28,7 @@ from app.services.deploy_lock import with_deploy_lock
 from app.services.template_catalog import TemplateCatalogMixin
 from app.services.template_magic import TemplateMagicMixin
 from app.services.template_ports import TemplatePortsMixin
+from app.services.template_readiness import readiness_spec, wait_for_readiness, web_endpoint
 
 
 class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMixin):
@@ -177,7 +179,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
 
 
     # Template schema version
-    SCHEMA_VERSION = '1.0'
+    SCHEMA_VERSION = 1
 
     # ==================================================================
     # The `engine:` block — what makes a template a database engine
@@ -234,10 +236,12 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 with open(cls.TEMPLATE_CONFIG, 'r') as f:
                     config = json.load(f)
                 return cls._heal_dead_repos(config)
-            except Exception:
-                pass
+            except (OSError, ValueError, AttributeError):
+                # Do not let a subsequent install or sync overwrite the
+                # only inventory when its contents could not be recovered.
+                return {'repos': [], 'installed': {}, 'last_sync': None, '_unreadable': True}
         return {
-            'repos': cls.DEFAULT_REPOS,
+            'repos': [dict(repo) for repo in cls.DEFAULT_REPOS],
             'installed': {},
             'last_sync': None
         }
@@ -261,10 +265,11 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         This is the single choke point for repo mutations (add/remove/enable),
         so the remote index cache is dropped here -- a repo added now must show
         up on the next listing, not after the TTL."""
+        if config.get('_unreadable'):
+            return {'success': False, 'error': 'Restore the unreadable template inventory before saving.'}
         try:
             os.makedirs(cls.CONFIG_DIR, exist_ok=True)
-            with open(cls.TEMPLATE_CONFIG, 'w') as f:
-                json.dump(config, f, indent=2)
+            cls._atomic_write(cls.TEMPLATE_CONFIG, json.dumps(config, indent=2).encode())
             cls.invalidate_remote_cache()
             return {'success': True}
         except Exception as e:
@@ -274,6 +279,14 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
     def validate_template(cls, template: Dict) -> Dict:
         """Validate a template against the schema."""
         errors = []
+
+        if not isinstance(template, dict):
+            return {'valid': False, 'errors': ['Template must be a mapping']}
+        revision = template.get('revision', 1)
+        if type(revision) is not int or revision < 1:
+            errors.append('revision must be a positive integer')
+        if not isinstance(template.get('installable', True), bool):
+            errors.append('installable must be true or false')
 
         # Required fields
         required = ['name', 'version', 'description']
@@ -300,7 +313,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         # Validate compose structure
         if 'compose' in template:
             compose = template['compose']
-            if 'services' not in compose:
+            if not isinstance(compose, dict) or not isinstance(compose.get('services'), dict):
                 errors.append("Compose section must have 'services'")
 
         # Validate variables (support both list and dict formats)
@@ -325,6 +338,14 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         # went unnoticed and then silently produced a broken catalog card.
         if 'engine' in template:
             errors.extend(cls._engine_block_errors(template['engine']))
+        if 'manual_upgrade_from' in template:
+            versions = template['manual_upgrade_from']
+            if not isinstance(versions, list) or not all(isinstance(v, str) for v in versions):
+                errors.append('manual_upgrade_from must list version strings')
+        if 'compose' in template and not errors:
+            services = template['compose']['services']
+            if not all(isinstance(svc, dict) for svc in services.values()):
+                errors.append('Compose services must be a mapping of service definitions')
 
         if errors:
             return {'valid': False, 'errors': errors}
@@ -435,14 +456,16 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
     def parse_template(cls, template_path: str) -> Dict:
         """Parse a template file."""
         try:
-            with open(template_path, 'r') as f:
-                template = yaml.safe_load(f)
+            with open(template_path, 'rb') as f:
+                raw = f.read()
+            template = yaml.safe_load(raw)
 
             validation = cls.validate_template(template)
             if not validation['valid']:
                 return {'success': False, 'errors': validation['errors']}
 
-            return {'success': True, 'template': template}
+            return {'success': True, 'template': template,
+                    'sha256': hashlib.sha256(raw).hexdigest()}
         except yaml.YAMLError as e:
             return {'success': False, 'error': f"YAML parse error: {e}"}
         except Exception as e:
@@ -739,11 +762,13 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             return result
 
         template = result['template']
-        if auto_domain and not template.get('auto_domain'):
+        can_publish = web_endpoint(template)
+        publish = bool(can_publish and not server_id and (auto_domain or template.get('auto_domain')))
+        if publish != bool(template.get('auto_domain')):
             # Copy, not mutate — get_template may serve this dict to others.
             # Downstream (FQDN magic context, plan flag, finalizer) all read
             # the template flag, so opting in here opts in everywhere.
-            template = {**template, 'auto_domain': True}
+            template = {**template, 'auto_domain': publish}
         variables_result = cls._prepare_install_variables(
             template_id,
             template,
@@ -764,6 +789,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         install_info = {
             'template_id': template_id,
             'template_version': template.get('version'),
+            'template_identity': cls.install_identity(template),
             'template_name': template.get('name'),
             'installed_at': datetime.now().isoformat(),
             'variables': variables,
@@ -773,14 +799,12 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
 
         env_content = ''.join(f"{key}={value}\n" for key, value in variables.items())
 
-        app_port = None
-        for port_var in ['PORT', 'HTTP_PORT', 'WEB_PORT']:
-            if port_var in variables:
-                try:
-                    app_port = int(variables[port_var])
-                    break
-                except (ValueError, TypeError):
-                    pass
+        try:
+            readiness = readiness_spec(template, variables)
+        except (TypeError, ValueError) as exc:
+            return {'success': False, 'error': str(exc)}
+        install_info['readiness'] = readiness
+        app_port = readiness['port']
 
         files = [
             {
@@ -822,32 +846,30 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             'timeout': 300,
         })
         steps.append({
-            'type': 'sleep',
-            'name': 'Wait for containers to initialize',
-            'seconds': 3,
-        })
-        steps.append({
-            'type': 'docker.compose.ps',
-            'name': 'Capture container status',
+            'type': 'docker.compose.ready',
+            'name': f"Wait for {readiness['service']} to become ready",
             'project_dir': app_path,
             'compose_file': compose_file,
-            'timeout': 30,
+            'readiness': readiness,
         })
 
         return {
             'success': True,
             'plan': {
                 'kind': 'template_install',
+                'setup_instructions': cls.setup_instructions(template),
                 'template_id': template_id,
                 'template_name': template.get('name'),
                 'template_version': template.get('version'),
+                'template_identity': cls.install_identity(template),
                 'app_name': app_name,
                 'app_path': app_path,
                 'compose_file': compose_file,
                 'variables': variables,
                 'port': app_port,
                 'server_id': server_id,
-                'auto_domain': bool(template.get('auto_domain')),
+                'auto_domain': publish,
+                'web_endpoint': can_publish,
                 'steps': steps,
             },
             'template': template,
@@ -856,10 +878,31 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             'port': app_port,
         }
 
+    @staticmethod
+    def setup_instructions(template):
+        """Plain text only, independent of executable scripts and install values."""
+        text = template.get('post_install')
+        if not isinstance(text, str):
+            return None
+        lines = []
+        for line in text[:4096].splitlines():
+            line = line.strip()
+            if re.search(r'(?i)\b(password|passwd|secret|credential\w*|token|private key|api[ _-]?key)\b|://\S+@', line):
+                continue
+            if re.search(r'(?i)^(?:#\!|echo\b|sudo\b|docker\b|curl\b|wget\b|sh\b|bash\b)|[<>\x00-\x08]', line):
+                continue
+            if line:
+                lines.append(re.sub(r'\$\{[^}]*\}', '[configured value]', line))
+        return '\n'.join(lines) or None
+
     @classmethod
     def _prepare_install_variables(cls, template_id: str, template: Dict,
                                     app_name: str, user_variables: Dict) -> Dict:
         """Prepare template variables for installation."""
+        if template.get('installable') is False:
+            return {'success': False, 'error': template.get('unavailable_reason')
+                    or 'This template is temporarily unavailable for new installations.'}
+
         variables = {
             'APP_NAME': app_name,
         }
@@ -1006,6 +1049,10 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         template = result['template']
 
         # Prepare variables - start with automatic variables
+        if template.get('installable') is False:
+            return {'success': False, 'error': template.get('unavailable_reason')
+                    or 'This template is temporarily unavailable for new installations.'}
+
         variables = {
             'APP_NAME': app_name,
         }
@@ -1047,7 +1094,12 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             return {'success': False, 'error': f"A service directory already exists at {app_path}. Choose another name."}
 
         try:
-            os.makedirs(app_path, exist_ok=True)
+            readiness = readiness_spec(template, variables)
+        except (TypeError, ValueError) as exc:
+            return {'success': False, 'error': str(exc)}
+        started = False
+        try:
+            os.makedirs(app_path, exist_ok=False)
 
             # Generate docker-compose.yml
             compose_content = cls.generate_compose(template, variables)
@@ -1059,7 +1111,9 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             install_info = {
                 'template_id': template_id,
                 'template_version': template.get('version'),
+                'template_identity': cls.install_identity(template),
                 'template_name': template.get('name'),
+                'readiness': readiness,
                 'installed_at': datetime.now().isoformat(),
                 'variables': variables,
                 'user_id': user_id
@@ -1073,6 +1127,9 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             with open(env_path, 'w') as f:
                 for key, value in variables.items():
                     f.write(f"{key}={value}\n")
+            if os.name != 'nt':
+                os.chmod(info_path, 0o600)
+                os.chmod(env_path, 0o600)
 
             # Process template files section - create files and update compose for bind mounts
             if 'files' in template:
@@ -1098,66 +1155,54 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                     return script_result
 
             # Start the app with docker compose
+            started = True
             compose_result = DockerService.compose_up(app_path, detach=True, build=True)
             if not compose_result.get('success'):
-                shutil.rmtree(app_path)
+                DockerService.compose_down(app_path, volumes=False)
                 return compose_result
-
-            # Verify container started and port is accessible
-            import time
-            time.sleep(3)  # Give containers time to fully start
 
             # Run post-install script if exists
             if 'scripts' in template and 'post_install' in template['scripts']:
-                cls._run_script(
+                hook = cls._run_script(
                     template['scripts']['post_install'],
                     app_path,
                     variables
                 )
+                if not hook.get('success'):
+                    raise RuntimeError(hook.get('error') or 'Post-install script failed')
 
-            # Create application record
-            # Look for port in variables - templates may use PORT or HTTP_PORT
-            app_port = None
-            for port_var in ['PORT', 'HTTP_PORT', 'WEB_PORT']:
-                if port_var in variables:
-                    try:
-                        app_port = int(variables[port_var])
-                        break
-                    except (ValueError, TypeError):
-                        pass
-
-            # Verify port is accessible after startup
-            port_accessible = False
-            port_warning = None
-            if app_port:
-                port_check = DockerService.check_port_accessible(app_port)
-                port_accessible = port_check.get('accessible', False)
-                if not port_accessible:
-                    port_warning = f"Port {app_port} is not accessible after container start. Container may still be initializing or port mapping may be incorrect."
-                    print(f"Warning: {port_warning}")
+            app_port = readiness['port']
+            outcome = wait_for_readiness(readiness, lambda: DockerService.compose_ps(
+                app_path, strict=True, include_stopped=True))
 
             app = Application(
                 name=app_name,
                 app_type='docker',
-                status='running',
+                status='running' if outcome['readiness'] == 'ready' else 'degraded',
                 root_path=app_path,
                 docker_image=template.get('name'),
                 user_id=user_id or 1,
-                port=app_port
+                port=app_port,
+                healthcheck_path=readiness['path'] if readiness['protocol'] == 'http' else None,
             )
             db.session.add(app)
-            db.session.commit()
+            db.session.flush()
 
             # Update installed config
-            config = cls.get_config()
-            config.setdefault('installed', {})[str(app.id)] = {
-                'template_id': template_id,
-                'template_version': template.get('version'),
-                'app_id': app.id,
-                'app_name': app_name,
-                'installed_at': datetime.now().isoformat()
-            }
-            cls.save_config(config)
+            with cls._config_lock:
+                config = cls.get_config()
+                config.setdefault('installed', {})[str(app.id)] = {
+                    'template_id': template_id,
+                    'template_version': template.get('version'),
+                    'template_identity': cls.install_identity(template),
+                    'app_id': app.id,
+                    'app_name': app_name,
+                    'installed_at': datetime.now().isoformat()
+                }
+                saved = cls.save_config(config)
+            if saved and not saved.get('success'):
+                raise RuntimeError(saved.get('error') or 'Failed to save template installation')
+            db.session.commit()
 
             result = {
                 'success': True,
@@ -1166,21 +1211,15 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 'app_path': app_path,
                 'variables': variables,
                 'port': app_port,
-                'port_accessible': port_accessible
+                **outcome,
             }
-
-            if port_warning:
-                result['port_warning'] = port_warning
-
             return result
 
         except Exception as e:
-            import traceback
-            error_trace = traceback.format_exc()
-            print(f"Template install service error: {error_trace}")
-            if os.path.exists(app_path):
-                shutil.rmtree(app_path)
-            return {'success': False, 'error': str(e), 'trace': error_trace}
+            db.session.rollback()
+            if started:
+                DockerService.compose_down(app_path, volumes=False)
+            return {'success': False, 'readiness': 'failed', 'error': str(e)}
 
     @classmethod
     def _process_template_files(cls, files: List[Dict], app_path: str,
@@ -1361,242 +1400,143 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         if not result.get('success'):
             return result
 
-        latest_version = result['template'].get('version')
-
+        template = result['template']
+        latest_version = template.get('version')
+        # Pre-snapshot engines have no safe baseline for a recipe-only
+        # replacement. Discovery may still report a migration conflict.
+        baseline = template.get('revision', 1) if template.get('engine') else 1
+        revision = (installed.get('template_identity') or {}).get('revision', baseline)
+        conflict = cls.update_conflict(installed, template)
+        changed = str(latest_version) != str(installed_version)
         return {
             'success': True,
             'installed_version': installed_version,
             'latest_version': latest_version,
-            'update_available': latest_version != installed_version
+            'installed_revision': revision,
+            'latest_revision': template.get('revision', 1),
+            'conflict': conflict,
+            'update_available': not conflict and (changed or template.get('revision', 1) > revision),
         }
 
     @classmethod
-    def _update_slot_app(cls, app, template, variables, install_info, info_path,
-                         compose_path, backup_path, compose_content, config, user_id,
-                         log_callback):
-        """Template update for a slot app: write the new compose,
-        then deploy it into the idle slot. The live slot keeps serving until
-        the new one passes its gate; any failure puts the old files back."""
+    def _update_slot_app(cls, app, template, user_id, log_callback):
+        """The slot engine owns readiness, traffic switching and reversion."""
         from app.services.deployment_service import DeploymentService
 
-        with open(compose_path, 'w') as f:
-            f.write(compose_content)
-        if 'files' in template:
-            files_result = cls._process_template_files(
-                template['files'], app.root_path, compose_path, variables)
-            if not files_result.get('success'):
-                if os.path.exists(backup_path):
-                    shutil.copy(backup_path, compose_path)
-                return files_result
-
-        result = DeploymentService._deploy_locked(app.id, user_id, False, 'template_update',
-                                                  f"template-{template.get('version')}",
-                                                  log_callback)
-        if not result.get('success'):
-            # The live slot never stopped; the files on disk must match it again.
-            if os.path.exists(backup_path):
-                shutil.copy(backup_path, compose_path)
-            return result
-
-        install_info['template_version'] = template.get('version')
-        install_info['updated_at'] = datetime.now().isoformat()
-        install_info['variables'] = variables
-        with open(info_path, 'w') as f:
-            json.dump(install_info, f, indent=2)
-        if 'scripts' in template and 'post_update' in template['scripts']:
-            cls._run_script(template['scripts']['post_update'], app.root_path, variables)
-        config['installed'][str(app.id)]['template_version'] = template.get('version')
-        config['installed'][str(app.id)]['updated_at'] = datetime.now().isoformat()
-        cls.save_config(config)
-        if os.path.exists(backup_path):
-            os.remove(backup_path)
-        return {'success': True, 'version': template.get('version'), 'app_id': app.id,
-                'slot': result.get('deployment', {}).get('id')}
+        return DeploymentService._deploy_locked(
+            app.id, user_id, False, 'template_update',
+            f"template-{template.get('version')}", log_callback)
 
     @classmethod
     @with_deploy_lock('template update')
     def update_app(cls, app_id: int, user_id: int = None,
                    log_callback: Callable[[str], None] = None) -> Dict:
-        """Update an installed app to the latest template version.
-
-        The new compose is rendered, validated and its images resolved *before*
-        the running containers are stopped — a template whose new
-        version does not render, does not validate or cannot pull now fails
-        with the old stack still serving.
-        """
-        from app import db
+        """Stage and validate a complete release, then switch under the deploy lock."""
         from app.models import Application
-        from app.services.docker_service import DockerService
         from app.services import deploy_preflight_service as preflight
+        from app.services.docker_service import DockerService
+        from app.services.template_update import COMPOSE, TemplateRelease, _check
 
         config = cls.get_config()
         installed = config.get('installed', {}).get(str(app_id))
-
         if not installed:
             return {'success': False, 'error': 'This service was not installed from a template'}
 
         app = Application.query_active().filter_by(id=app_id).first()
         if not app:
             return {'success': False, 'error': 'Service not found'}
+        if app.server_id:
+            return {'success': False, 'error': 'Template updates require access to the target host. '
+                    'The remote installation was left unchanged.'}
 
         template_id = installed['template_id']
-        app_path = app.root_path
-
-        # Get latest template
         result = cls.get_template(template_id)
         if not result.get('success'):
             return result
-
         template = result['template']
 
-        # Load existing variables. install_info is written back further down, so
-        # it must exist even when the marker file is missing or corrupt —
-        # otherwise the update raised NameError *after* compose_down and left
-        # the app stopped, which is exactly the outage this path is supposed to
-        # avoid.
-        info_path = os.path.join(app_path, '.serverkit-template.json')
-        install_info = {}
         try:
-            with open(info_path, 'r') as f:
-                install_info = json.load(f)
-            variables = install_info.get('variables', {})
-        except Exception:
-            variables = {}
+            with TemplateRelease(app, template) as release:
+                info = release.snapshot()
+                for key in ('template_id', 'template_version', 'template_identity'):
+                    if key in info and key in installed and info[key] != installed[key]:
+                        raise ValueError(f'Installed {key} disagrees with the local marker')
+                conflict = cls.update_conflict({**info, **installed}, template)
+                if conflict:
+                    return {'success': False, 'error': conflict}
 
-        # Add any new variables with defaults. Templates may declare variables as
-        # a list ([{name: ...}, ...]) or a dict ({NAME: {...}}); normalize to dict
-        # so converted templates (which use the list form) update correctly.
-        template_vars = template.get('variables', {})
-        if isinstance(template_vars, list):
-            template_vars = {v['name']: v for v in template_vars
-                             if isinstance(v, dict) and 'name' in v}
-        for var_name, var_config in template_vars.items():
-            if var_name not in variables:
-                variables[var_name] = cls.generate_value(var_config)
+                declarations = template.get('variables') or {}
+                if declarations and not isinstance(info.get('variables'), dict):
+                    raise ValueError('Restore the installation marker before updating. '
+                                     'Existing credentials cannot be regenerated safely.')
+                if isinstance(declarations, list):
+                    declarations = {entry['name']: entry for entry in declarations}
+                variables = info.setdefault('variables', {})
+                variables.setdefault('APP_NAME', app.name)
+                for key, spec in declarations.items():
+                    if key not in variables:
+                        variables[key] = cls.generate_value(spec)
+                for key, value in cls._collect_magic_for_install(template, app.name, variables).items():
+                    variables.setdefault(key, value)
+                changes = {
+                    'template_id': template_id,
+                    'template_version': template.get('version'),
+                    'template_identity': cls.install_identity(template),
+                    'updated_at': datetime.now().isoformat(),
+                }
+                info.update(changes)
+                release.render(cls, template, info)
+                if not app.slot_deploys_enabled:
+                    release.pin_images()
 
-        try:
-            # Backup current compose
-            compose_path = os.path.join(app_path, 'docker-compose.yml')
-            backup_path = os.path.join(app_path, 'docker-compose.yml.bak')
-            if os.path.exists(compose_path):
-                shutil.copy(compose_path, backup_path)
-
-            # Run pre-update script
-            if 'scripts' in template and 'pre_update' in template['scripts']:
-                script_result = cls._run_script(
-                    template['scripts']['pre_update'],
-                    app_path,
-                    variables
-                )
-                if not script_result.get('success'):
-                    return script_result
-
-            # Generate the new compose FIRST and validate it while the current
-            # stack is still running. It is written to a sibling candidate file
-            # (a dotfile, so nothing globbing docker-compose* picks it up) —
-            # same directory, so relative bind mounts and .env resolve exactly
-            # as they will after the switchover.
-            compose_content = cls.generate_compose(template, variables)
-            candidate_name = '.serverkit-preflight-compose.yml'
-            candidate_path = os.path.join(app_path, candidate_name)
-            try:
-                with open(candidate_path, 'w') as f:
-                    f.write(compose_content)
                 checks = preflight.preflight_compose_project(
-                    app_path, compose_file=candidate_name,
-                    log=log_callback,
+                    str(release.stage), compose_file=COMPOSE, log=log_callback,
                     label=f'the new {template.get("name", template_id)} compose',
                 )
-            finally:
-                if os.path.exists(candidate_path):
-                    os.remove(candidate_path)
+                if not checks.ok:
+                    return {'success': False, 'error': checks.error, 'preflight': checks.to_dict()}
+                if 'image_resolution' in checks.skipped:
+                    raise RuntimeError('Could not verify the images for this update')
+                release.check_unchanged()
 
-            if not checks.ok:
-                # Nothing has been stopped and nothing on disk has changed —
-                # the app is still serving the version it was serving.
-                return {'success': False, 'error': checks.error,
-                        'preflight': checks.to_dict()}
+                started = False
+                try:
+                    if not app.slot_deploys_enabled:
+                        _check(DockerService.compose_down(app.root_path), 'Stopping Compose')
+                    release.promote()
+                    if app.slot_deploys_enabled:
+                        result = cls._update_slot_app(app, template, user_id, log_callback)
+                        if not result.get('success'):
+                            return release.recover(result, user_id=user_id)
+                    else:
+                        started = True
+                        _check(DockerService.compose_up(app.root_path, detach=True,
+                                                        compose_file=COMPOSE), 'Starting Compose')
+                        release.ready()
 
-            if app.slot_deploys_enabled:
-                return cls._update_slot_app(app, template, variables, install_info,
-                                            info_path, compose_path, backup_path,
-                                            compose_content, config, user_id, log_callback)
+                    script = (template.get('scripts') or {}).get('post_update')
+                    if script:
+                        _check(cls._run_script(script, app.root_path, variables), 'Post-update script')
+                    # Read again after the potentially long build to retain unrelated changes.
+                    with cls._config_lock:
+                        current = cls.get_config()
+                        if current.get('installed', {}).get(str(app_id)) != installed:
+                            raise RuntimeError('Installation metadata changed during the update')
+                        current = {**current, 'installed': {
+                            **current['installed'], str(app_id): {**installed, **changes},
+                        }}
+                        saved = cls.save_config(current)
+                    if saved is not None:
+                        _check(saved, 'Saving template metadata')
+                except Exception as exc:
+                    return release.recover({'error': str(exc)}, started=started, user_id=user_id)
 
-            # ---- switchover: past this line the live stack is down ---------
-            DockerService.compose_down(app_path)
-
-            # Write the compose that was just validated
-            with open(compose_path, 'w') as f:
-                f.write(compose_content)
-
-            # Re-render any template-defined files and re-apply their bind mounts,
-            # so templates that ship config via a `files:` section (e.g. litellm,
-            # signoz, posthog) keep working across updates instead of losing the
-            # mounted config when the compose is regenerated.
-            if 'files' in template:
-                files_result = cls._process_template_files(
-                    template['files'], app_path, compose_path, variables
-                )
-                if not files_result.get('success'):
-                    # Roll back to the backed-up compose and abort the update.
-                    if os.path.exists(backup_path):
-                        shutil.copy(backup_path, compose_path)
-                    return files_result
-
-            # Update installation info
-            install_info['template_version'] = template.get('version')
-            install_info['updated_at'] = datetime.now().isoformat()
-            install_info['variables'] = variables
-            with open(info_path, 'w') as f:
-                json.dump(install_info, f, indent=2)
-
-            # Pull new images and start. The preflight above already pulled
-            # everything the validated compose referenced, so this is a cached
-            # no-op for those; it stays as the safety net for images that
-            # _process_template_files introduced after validation.
-            DockerService.compose_pull(app_path)
-            compose_result = DockerService.compose_up(app_path, detach=True, build=True)
-
-            if not compose_result.get('success'):
-                # Rollback — and say whether it worked: an unchecked `up` here
-                # reported a plain failure while the app sat stopped.
-                if os.path.exists(backup_path):
-                    shutil.copy(backup_path, compose_path)
-                    restored = DockerService.compose_up(app_path, detach=True)
-                    compose_result = dict(compose_result)
-                    compose_result['restored'] = bool(restored.get('success'))
-                    if not restored.get('success'):
-                        compose_result['error'] = (
-                            f"{compose_result.get('error') or 'docker compose up failed'}; "
-                            f"restoring the previous version also failed: "
-                            f"{restored.get('error') or 'unknown error'} — the app is down")
-                return compose_result
-
-            # Run post-update script
-            if 'scripts' in template and 'post_update' in template['scripts']:
-                cls._run_script(
-                    template['scripts']['post_update'],
-                    app_path,
-                    variables
-                )
-
-            # Update config
-            config['installed'][str(app_id)]['template_version'] = template.get('version')
-            config['installed'][str(app_id)]['updated_at'] = datetime.now().isoformat()
-            cls.save_config(config)
-
-            # Remove backup
-            if os.path.exists(backup_path):
-                os.remove(backup_path)
-
-            return {
-                'success': True,
-                'version': template.get('version'),
-                'app_id': app_id
-            }
-
-        except Exception as e:
-            return {'success': False, 'error': str(e)}
+                response = {'success': True, 'version': changes['template_version'], 'app_id': app_id}
+                if app.slot_deploys_enabled:
+                    response['slot'] = result.get('deployment', {}).get('id')
+                return response
+        except Exception as exc:
+            return {'success': False, 'error': str(exc)}
 
     @classmethod
     def get_installed_info(cls, app_id: int) -> Optional[Dict]:

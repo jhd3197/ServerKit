@@ -275,6 +275,13 @@ def _install_template_app(monkeypatch, tmp_path, *, compose_body='services: {web
     from app.services.template_service import TemplateService
 
     application = _app_row(tmp_path, name='tmpl-app')
+    monkeypatch.setattr(DockerService, 'compose_ps', classmethod(
+        lambda cls, *a, **kw: [{'Service': 'web', 'ID': 'old-web',
+                                'State': 'running', 'Health': 'healthy'}]))
+    monkeypatch.setattr(DockerService, 'get_container', staticmethod(
+        lambda cid: {'Image': 'sha256:old-web'}))
+    monkeypatch.setattr(DockerService, 'tag_image', staticmethod(lambda *a: {'success': True}))
+    monkeypatch.setattr(DockerService, 'remove_image', staticmethod(lambda *a: {'success': True}))
     compose_path = tmp_path / 'docker-compose.yml'
     compose_path.write_text(compose_body)
     (tmp_path / '.serverkit-template.json').write_text(
@@ -322,7 +329,8 @@ def test_template_update_validates_the_new_compose_before_stopping(app, monkeypa
         # compose, while docker-compose.yml still holds the old one.
         seen['candidate'] = (open(os.path.join(path, compose_file)).read()
                              if compose_file else None)
-        seen['live'] = open(os.path.join(path, 'docker-compose.yml')).read()
+        seen['live'] = (tmp_path / 'docker-compose.yml').read_text()
+        assert os.path.abspath(path) != str(tmp_path)
         return real_validate(path, compose_file)
 
     monkeypatch.setattr(DockerService, 'validate_compose_file', classmethod(spy_validate))

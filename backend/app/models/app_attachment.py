@@ -61,5 +61,7 @@ class AppAttachment(JsonColumnMixin, db.Model):
             'bucket': details.get('bucket'),
             'access_key_id': details.get('access_key_id'),
             'env_keys': details.get('env_keys') or [],
+            'target_service': details.get('target_service'),
+            'cleanup_pending': bool(details.get('cleanup_pending')),
             'created_at': self.created_at.isoformat() if self.created_at else None,
         }

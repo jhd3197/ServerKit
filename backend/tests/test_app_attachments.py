@@ -132,6 +132,16 @@ def test_detach_still_cleans_up_when_the_service_is_unreachable(installed):
     row, _ = AppAttachmentService.attach_storage(web, store, admin=FakeGarage())
     warning = AppAttachmentService.detach(row, admin=Down())
     assert 'could not be revoked' in warning
+    assert row.to_dict()['cleanup_pending']
+    from app.services.service_connection_service import ServiceConnectionService
+    assert not ServiceConnectionService.has_attachments(web)
+    assert not EnvService.get_effective_env(web.id)
+    assert Secret.query.count() == 0
+    with pytest.raises(AttachmentError, match='Retry cleanup'):
+        AppAttachmentService.attach_storage(web, store, admin=FakeGarage())
+    retry = FakeGarage()
+    assert AppAttachmentService.detach(row, admin=retry) is None
+    assert retry.calls == [('delete', 'GKabc')]
     assert AppAttachment.query.count() == 0
 
 
@@ -350,3 +360,142 @@ def test_only_a_collector_forwards_traces_to_jaeger(installed):
         AppAttachmentService.attach(web, jaeger, 'traces')
     AppAttachmentService.attach(otel, jaeger, 'traces')
     assert EnvService.get_effective_env(otel.id)['TRACES_OTLP_ENDPOINT'] == 'jaeger1:4317'
+
+
+def test_existing_values_block_attach_and_do_not_leak_in_preview(installed, client, auth_headers):
+    web, cache = installed('web'), installed('cache1', 'redis')
+    EnvService.set_env_var(web.id, 'REDIS_URL', 'rediss://private', is_secret=True)
+    choices = client.get(f'/api/v1/apps/attachments/services?kind=cache&app_id={web.id}',
+                         headers=auth_headers).get_json()
+    assert choices['services'][0]['conflicts'] == ['REDIS_URL']
+    assert 'private' not in json.dumps(choices)
+    response = client.post(f'/api/v1/apps/{web.id}/attachments/cache',
+                           json={'service_app_id': cache.id}, headers=auth_headers)
+    assert response.status_code == 409
+    assert EnvService.get_env_var(web.id, 'REDIS_URL').value == 'rediss://private'
+    assert not AppAttachment.query.count()
+
+
+def test_operator_edit_survives_detach_and_reattach(installed):
+    web, cache = installed('web'), installed('cache1', 'redis')
+    row, _ = AppAttachmentService.attach(web, cache, 'cache')
+    EnvService.set_env_var(web.id, 'REDIS_URL', 'operator')
+    assert 'REDIS_URL' in AppAttachmentService.detach(row)
+    with pytest.raises(AttachmentError, match='REDIS_URL'):
+        AppAttachmentService.attach(web, cache, 'cache')
+    assert EnvService.get_env_var(web.id, 'REDIS_URL').value == 'operator'
+    EnvService.delete_env_var(web.id, 'REDIS_URL')
+    _, created = AppAttachmentService.attach(web, cache, 'cache')
+    assert created and EnvService.get_env_var(web.id, 'REDIS_URL').get_reference()
+
+
+def test_operator_edit_between_preview_and_write_aborts_the_whole_batch(installed, monkeypatch):
+    web, provider = installed('web'), installed('broker', 'rabbitmq')
+    begin = EnvService.begin_attachment_batch
+
+    def edit_before_write(app_id, user_id):
+        EnvService.set_env_reference(app_id, 'BROKER_URL', {'kind': 'secret', 'secret': 'private'})
+        return begin(app_id, user_id)
+
+    monkeypatch.setattr(EnvService, 'begin_attachment_batch', edit_before_write)
+    with pytest.raises(AttachmentError, match='BROKER_URL'):
+        AppAttachmentService.attach(web, provider, 'queue')
+    assert EnvService.get_env_var(web.id, 'BROKER_URL').get_reference()['secret'] == 'private'
+    assert EnvService.get_env_var(web.id, 'AMQP_URL') is None
+    assert not AppAttachment.query.count()
+
+
+def test_rewritten_reference_and_rotated_secret_survive_detach(installed):
+    from app.services.secret_vault_service import SecretService
+    store, web = installed('store', 'garage'), installed('web')
+    fake = FakeGarage()
+    row, _ = AppAttachmentService.attach_storage(web, store, admin=fake)
+    endpoint = EnvService.get_env_var(web.id, 'S3_ENDPOINT')
+    EnvService.set_env_reference(web.id, 'S3_ENDPOINT', endpoint.get_reference())
+    secret = Secret.query.one()
+    SecretService.upsert_internal_secret(secret.vault_id, secret.name, 'rotated')
+    warning = AppAttachmentService.detach(row, admin=fake)
+    assert 'S3_ENDPOINT' in warning and 'vault secret' in warning
+    assert [ev['key'] for ev in EnvService.get_env_vars(web.id)] == ['S3_ENDPOINT']
+    assert Secret.query.one().value == 'rotated'
+
+
+def test_unverified_legacy_keys_are_never_deleted(installed):
+    web, cache = installed('web'), installed('cache1', 'redis')
+    row, _ = AppAttachmentService.attach(web, cache, 'cache')
+    row.details = {'env_keys': ['REDIS_URL']}
+    db.session.commit()
+    assert 'REDIS_URL' in AppAttachmentService.detach(row)
+    assert EnvService.get_env_var(web.id, 'REDIS_URL').get_reference()['service'] == 'cache1'
+
+
+def test_multiservice_consumer_requires_an_exact_target(installed):
+    from app.services.compose_env_service import ComposeEnvService
+    web, cache = installed('web'), installed('cache1', 'redis')
+    with open(os.path.join(web.root_path, 'docker-compose.yml'), 'w') as fh:
+        yaml.safe_dump({'services': {
+            'web': {'environment': ['REDIS_URL=private']}, 'worker': {},
+            'hostnet': {'network_mode': 'host'},
+        }}, fh)
+    for target in (None, 'other', 'hostnet'):
+        with pytest.raises(AttachmentError, match='consumer service'):
+            AppAttachmentService.attach(web, cache, 'cache', target_service=target)
+    with pytest.raises(AttachmentError, match='REDIS_URL'):
+        AppAttachmentService.attach(web, cache, 'cache', target_service='web')
+    row, _ = AppAttachmentService.attach(web, cache, 'cache', target_service='worker')
+    assert row.to_dict()['target_service'] == 'worker'
+    env = EnvService.get_effective_env_for_services(web.id, ['web', 'worker'])
+    assert 'REDIS_URL' in env['worker'] and 'REDIS_URL' not in env['web']
+    override = yaml.safe_load(ComposeEnvService.render_override(web.root_path)['content'])
+    assert 'networks' in override['services']['worker']
+    assert 'networks' not in override['services']['web']
+
+
+def test_provisioning_failure_rolls_back_every_local_write_and_revokes_key(installed, monkeypatch):
+    from app.models import EnvironmentVariableHistory
+    store, web = installed('store', 'garage'), installed('web')
+    fake = FakeGarage()
+    monkeypatch.setattr(EnvService, 'set_env_var', lambda *a, **kw: (None, False, 'failed'))
+    with pytest.raises(AttachmentError, match='S3_BUCKET'):
+        AppAttachmentService.attach_storage(web, store, admin=fake)
+    assert fake.calls[-1] == ('delete', 'GKabc')
+    assert EnvService.get_env_vars(web.id) == []
+    assert not Secret.query.count() and not SecretVault.query.count()
+    assert not EnvironmentVariableHistory.query.filter_by(application_id=web.id).count()
+    assert not AppAttachment.query.count()
+
+
+def test_failed_compensation_remains_visible_and_retryable(installed):
+    from app.services.garage_admin import GarageError
+
+    class Down(FakeGarage):
+        def allow(self, *args):
+            raise GarageError('offline')
+
+        def delete_key(self, *args):
+            raise GarageError('offline')
+
+    store, web = installed('store', 'garage'), installed('web')
+    with pytest.raises(AttachmentError, match='Retry cleanup'):
+        AppAttachmentService.attach_storage(web, store, admin=Down())
+    pending = AppAttachment.query.one()
+    assert pending.to_dict()['cleanup_pending'] and 'topsecret' not in pending.details_json
+    retry = FakeGarage()
+    assert AppAttachmentService.detach(pending, admin=retry) is None
+    assert retry.calls == [('delete', 'GKabc')]
+    assert not AppAttachment.query.count()
+
+
+def test_dashboard_failure_removes_the_new_data_source(installed):
+    from app.services.grafana_provisioner import GrafanaError
+
+    class Broken(FakeGrafana):
+        def import_dashboard(self, uid):
+            raise GrafanaError('dashboard failed')
+
+    graf, prom = installed('graf', 'grafana'), installed('prom', 'prometheus')
+    fake = Broken()
+    with pytest.raises(AttachmentError):
+        AppAttachmentService.attach_grafana_source(graf, prom, 'metrics', grafana=fake)
+    assert fake.calls[-1] == ('delete', 'serverkit-metrics-prom')
+    assert not AppAttachment.query.count()

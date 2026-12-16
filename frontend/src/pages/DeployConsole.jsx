@@ -308,6 +308,12 @@ export default function DeployConsole() {
                 />
             )}
 
+            {status === 'succeeded' && job?.result?.readiness === 'degraded' && !logFocus && (
+                <p role="status" className="alert alert-warning">
+                    {t('app.deployConsole.degraded', 'Containers started, but the service endpoint could not be verified. Check its health before publishing.')}
+                </p>
+            )}
+
             {status === 'succeeded' && !logFocus && (
                 <SuccessBanner
                     job={job}
@@ -315,6 +321,13 @@ export default function DeployConsole() {
                     engineTarget={engineTarget}
                     armAutoReturn={watchedRun}
                 />
+            )}
+
+            {status === 'succeeded' && job?.result?.readiness === 'ready' && !logFocus && job?.plan?.setup_instructions && (
+                <details className="card">
+                    <summary>{t('app.deployConsole.afterInstall', 'First steps after installation')}</summary>
+                    {job.plan.setup_instructions.split('\n').map((line, index) => <p key={index}>{line}</p>)}
+                </details>
             )}
 
             {!logFocus && (

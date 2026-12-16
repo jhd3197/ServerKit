@@ -9,12 +9,15 @@ import time
 from datetime import datetime
 from typing import Any, Dict
 
+import yaml
+
 from app import db
 from app.models.deployment_job import DeploymentJob
 from app.services.remote_command_dispatcher import dispatch_agent_command
 from app.services.docker_service import DockerService
 from app.services.run_log_service import RunLogStream
 from app.services.telemetry_service import TelemetryService, generate_correlation_id
+from app.services.template_readiness import readiness_spec, wait_for_readiness
 
 
 class DeploymentStepError(Exception):
@@ -42,6 +45,7 @@ class DeploymentPlanRunner:
         plan = self.job.get_plan()
         steps = plan.get('steps', [])
         results = []
+        readiness = {}
 
         # Everything — including the very first status write and log line — runs
         # inside the try so ANY failure (schema bugs, telemetry errors, DB hiccups)
@@ -88,12 +92,26 @@ class DeploymentPlanRunner:
                     payload={'job_id': self.job.id, 'step_index': index, 'step_name': name},
                     commit=False,
                 )
+                # A pre-upgrade queued plan ended with compose.ps. Upgrade
+                # its check from the frozen plan, without a catalog lookup.
+                if (self.job.kind == 'template_install' and step.get('type') == 'docker.compose.ps'
+                        and plan.get('compose_file') and index == len(steps)):
+                    compose = next(s['content'] for s in steps if s.get('path') == plan['compose_file'])
+                    variables = plan.get('variables') or {}
+                    template = {'compose': yaml.safe_load(compose), 'variables': variables,
+                                'auto_domain': plan.get('auto_domain')}
+                    step = {**step, 'type': 'docker.compose.ready',
+                            'readiness': readiness_spec(template, variables)}
+                if step.get('type') == 'docker.compose.ready':
+                    readiness = {'readiness': 'failed'}
                 result = self._execute_step(step)
+                if step.get('type') == 'docker.compose.ready':
+                    readiness = result
                 results.append({'step': index, 'name': name, 'result': result})
 
             self.job.mark_succeeded()
             self.job.current_step_name = None
-            self.job.set_result({'steps': results})
+            self.job.set_result({'steps': results, **readiness})
             db.session.commit()
 
             self.log('info', 'Deployment completed')
@@ -120,7 +138,7 @@ class DeploymentPlanRunner:
             try:
                 db.session.rollback()
                 self.job.mark_failed(str(exc))
-                self.job.set_result({'steps': results})
+                self.job.set_result({'steps': results, **readiness})
                 db.session.commit()
             except Exception:
                 db.session.rollback()
@@ -176,6 +194,9 @@ class DeploymentPlanRunner:
         if step_type == 'docker.compose.ps':
             return self._compose_ps(step)
 
+        if step_type == 'docker.compose.ready':
+            return self._compose_ready(step)
+
         if step_type == 'docker.compose.logs':
             return self._compose_logs(step)
 
@@ -207,7 +228,8 @@ class DeploymentPlanRunner:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, 'w') as handle:
             handle.write(content)
-        os.chmod(path, mode)
+        if os.name != 'nt':
+            os.chmod(path, mode)
         result = {'success': True, 'path': path, 'size': len(content)}
         self.log('debug', f"Wrote local file {path}", result)
         return result
@@ -265,6 +287,24 @@ class DeploymentPlanRunner:
         result = {'containers': containers}
         self.log('debug', 'Local compose ps finished', result)
         return result
+
+    def _compose_ready(self, step: Dict[str, Any]) -> Dict[str, Any]:
+        def containers():
+            if self.is_remote:
+                return self._send_agent_command(
+                    'docker:compose:ps',
+                    {'project_path': step['compose_file'], 'include_stopped': True},
+                    timeout=min(30, step['readiness']['timeout']),
+                )
+            return DockerService.compose_ps(step['project_dir'], strict=True, include_stopped=True)
+
+        self.log('info', 'Checking service startup', {'readiness': 'starting'})
+        outcome = wait_for_readiness(step['readiness'], containers, remote=self.is_remote)
+        if outcome.get('warning'):
+            self.log('warn', outcome['warning'])
+        else:
+            self.log('info', 'The primary service is ready')
+        return outcome
 
     def _compose_logs(self, step: Dict[str, Any]) -> Dict[str, Any]:
         service = step.get('service')
