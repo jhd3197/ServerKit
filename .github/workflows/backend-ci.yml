@@ -174,3 +174,11 @@ jobs:
         env:
           SERVERKIT_DOCKER_BUILDS: '1'
         run: python -m pytest tests -m docker_builds -v
+      - name: Restore encrypted MySQL and PostgreSQL backups into disposable databases
+        working-directory: backend
+        env:
+          SERVERKIT_DOCKER_DATABASE_BACKUPS: '1'
+        run: |
+          docker pull mysql:8.4
+          docker pull postgres:16-alpine
+          python -m pytest tests/test_database_backup_roundtrip_docker.py -v
