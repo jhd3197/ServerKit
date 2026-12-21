@@ -42,7 +42,7 @@ pytestmark = [
     pytest.mark.skipif(os.environ.get('SERVERKIT_DOCKER_BUILDS') != '1',
                        reason='docker-builds leg; opt in with '
                               'SERVERKIT_DOCKER_BUILDS=1'),
-    pytest.mark.skipif(not _docker_ready(),
+    pytest.mark.skipif(os.environ.get('SERVERKIT_DOCKER_BUILDS') == '1' and not _docker_ready(),
                        reason='docker daemon not reachable'),
 ]
 
@@ -212,6 +212,67 @@ def test_python_flask_gunicorn_not_declared(tmp_path):
     plan, body = _deploy_and_probe(tmp_path, 'python', 'flask')
     assert plan['start_command'].startswith('gunicorn')
     assert 'flask-smoke-ok' in body
+
+
+def test_go_module_build_and_serve(tmp_path):
+    _write(tmp_path, {
+        'go.mod': 'module example.com/orders\n\ngo 1.22\n',
+        'main.go': """package main
+
+import (
+    "fmt"
+    "log"
+    "net/http"
+)
+
+func main() {
+    http.HandleFunc("/ready", func(w http.ResponseWriter, r *http.Request) {
+        fmt.Fprint(w, "go-orders-ready")
+    })
+    log.Fatal(http.ListenAndServe(":8080", nil))
+}
+""",
+    })
+    plan, body = _deploy_and_probe(tmp_path, 'go', probe_path='/ready')
+    assert plan['start_command'] == '/app/server'
+    assert body == 'go-orders-ready'
+
+
+_RUST_HTTP = r"""use std::io::{Read, Write};
+use std::net::TcpListener;
+
+fn main() {
+    let listener = TcpListener::bind("0.0.0.0:8080").unwrap();
+    for client in listener.incoming() {
+        let mut stream = client.unwrap();
+        let mut request = [0; 4096];
+        if stream.read(&mut request).unwrap_or(0) == 0 {
+            continue;
+        }
+        let body = "rust-orders-ready";
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+               body.len(), body).unwrap();
+    }
+}
+"""
+
+
+@pytest.mark.parametrize('multiple', [False, True], ids=['named-crate', 'default-run'])
+def test_rust_selected_binary_build_and_serve(tmp_path, multiple):
+    manifest = '[package]\nname = "orders-api"\nversion = "0.1.0"\nedition = "2021"\n'
+    if multiple:
+        # The first binary is intentionally not a server. Only the requested
+        # Cargo target can pass both HTTP probes in the final runtime image.
+        manifest += ('default-run = "orders-http"\n'
+                     '[[bin]]\nname = "worker"\npath = "src/worker.rs"\n'
+                     '[[bin]]\nname = "orders-http"\npath = "src/http.rs"\n')
+        sources = {'src/worker.rs': 'fn main() {}\n', 'src/http.rs': _RUST_HTTP}
+    else:
+        sources = {'src/main.rs': _RUST_HTTP}
+    _write(tmp_path, {'Cargo.toml': manifest, **sources})
+    plan, body = _deploy_and_probe(tmp_path, 'rust')
+    assert plan['start_command'] == ('./orders-http' if multiple else './orders-api')
+    assert body == 'rust-orders-ready'
 
 
 def test_static_site(tmp_path):

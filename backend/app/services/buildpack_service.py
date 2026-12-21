@@ -792,6 +792,9 @@ class BuildpackService:
     @classmethod
     def _dockerfile_rust(cls, plan: Dict) -> str:
         version = plan.get('versions', {}).get('rust', '1')
+        # Keep the default builder and runtime on the same glibc baseline.
+        if version == '1':
+            version = '1-bookworm'
         port = cls._port(plan)
         build = plan.get('build_command') or 'cargo build --release'
         start = plan.get('start_command') or './app'

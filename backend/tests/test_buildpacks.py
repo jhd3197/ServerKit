@@ -104,6 +104,8 @@ def test_rust_starts_selected_binary_in_runtime_directory(tmp_path, manifest, bi
     plan = BuildpackService.detect(str(tmp_path))
     assert plan['start_command'] == f'./{binary}'
     dockerfile = BuildpackService.generate_dockerfile(plan)
+    assert 'FROM rust:1-bookworm AS build' in dockerfile
+    assert 'FROM debian:bookworm-slim' in dockerfile
     assert 'WORKDIR /app\nCOPY --from=build /src/target/release/ /app/' in dockerfile
     assert f'CMD ["sh", "-c", "./{binary}"]' in dockerfile
 
@@ -120,6 +122,8 @@ def test_rust_legacy_path_and_custom_start():
     plan = {'language': 'rust', 'start_command': './target/release/app'}
     assert 'CMD ["sh", "-c", "./app"]' in BuildpackService.generate_dockerfile(plan)
     plan['start_command'] = './server --port 8000'
+    plan['versions'] = {'rust': '1.85-bookworm'}
+    assert 'FROM rust:1.85-bookworm AS build' in BuildpackService.generate_dockerfile(plan)
     assert 'CMD ["sh", "-c", "./server --port 8000"]' in BuildpackService.generate_dockerfile(plan)
 
 
