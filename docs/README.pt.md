@@ -86,7 +86,7 @@ Inventário do código **2026-12-21** · Compilação da interface **2026-12-21*
 |---|---|
 | **1.247** declarações de rotas do núcleo | em **109** declarações de blueprints em `backend/app/api`; inventário do código, sem extensões |
 | **121** templates de apps incluídos | arquivos YAML de apps no diretório raiz; templates de extensões de banco são contados separadamente |
-| **6.584** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |
+| **6.586** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |
 | **3,87 MB** de JS/CSS no total, comprimido com gzip | inclui módulos sob demanda, idiomas e adaptadores de dependências; exclui fontes e imagens |
 | **$0** de licença | Licença MIT, sem assinaturas ou taxas por usuário |
 

@@ -54,6 +54,10 @@ images:
   # look. Home Assistant (2024.1) and n8n (1.22) shipped for two years that way.
   majors_behind: 2
   calver_max_months: 6
+  # The machine-learning image had 237 pages of 1,000 tags on 2026-12-21.
+  # Keep other repositories at 100 pages. A truncated list remains unknown.
+  tag_page_limits:
+    ghcr.io/immich-app/immich-machine-learning: 400
   # Image repository -> product on endoflife.date, which knows when each
   # release line loses vendor support. These are the images users' data lives
   # in, so "still supported" is the question that matters; a newer tag merely

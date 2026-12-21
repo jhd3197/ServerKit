@@ -43,7 +43,7 @@ class FakeFetcher:
                 return data
         raise fresh.FetchError('HTTP 503')
 
-    def tags(self, registry, repository):
+    def tags(self, registry, repository, *, page_limit=100):
         key = f'{registry}/{repository}'
         self.asked.append(key)
         if key in self.tag_lists:
@@ -456,6 +456,41 @@ class TestTagLists:
 
         assert Scripted().tags('ghcr.io', 'org/app') == ['1.0', '2.0']
 
+    def test_page_limit_is_scoped_and_requires_complete_evidence(self, tmp_path):
+        names = ['immich-app/immich-machine-learning', 'org/ordinary']
+        (tmp_path / 'templates').mkdir()
+        services = {str(i): {'image': f'ghcr.io/{name}:v3.4.1'} for i, name in enumerate(names)}
+        (tmp_path / 'templates/large.yaml').write_text(
+            yaml.safe_dump({'compose': {'services': services}}), encoding='utf-8')
+
+        class ManyPages(fresh.Fetcher):
+            def json(self, url):
+                return {'token': 't'}
+
+            def _get(self, url, extra_headers):
+                endpoint, _, query = url.partition('?')
+                number = 1 if query == 'n=1000' else int(query.split('=')[-1])
+                if number == 237:
+                    return {'tags': ['v4.0.0', 'v5.0.0']}, None
+                tag = 'v3.4.1' if number == 1 else f'commit-{number}'
+                return {'tags': [tag]}, f'<{endpoint}?page={number + 1}>; rel="next"'
+
+        limits = yaml.safe_load(fresh.DEFAULT_POLICY.read_text(encoding='utf-8'))['images']['tag_page_limits']
+        policy = {'images': {'templates': 'templates', 'tag_page_limits': limits}}
+        findings, _ = fresh.check_images(policy, tmp_path, ManyPages(), TODAY)
+        by_name = {item.name: item for item in findings}
+        large = by_name[f'ghcr.io/{names[0]}:v3.4.1']
+        ordinary = by_name[f'ghcr.io/{names[1]}:v3.4.1']
+        assert (large.status, large.latest) == (fresh.BEHIND, '5.0.0')
+        assert ordinary.status == fresh.UNKNOWN and '100 pages' in ordinary.why
+
+    def test_registry_only_pin_must_exist_before_reporting_current(self):
+        finding = fresh.Finding('images', 'ghcr.io/org/app:v3.4.1', fresh.OK, '3.4.1')
+        entry = ('ghcr.io', 'org/app', 'v3.4.1', [])
+        lists = {('ghcr.io', 'org/app'): ['v3.4.0', 'commit-abc']}
+        result = fresh.judge_by_tag_list(finding, entry, lists, {}, alone=True)
+        assert result.status == fresh.UNKNOWN and 'absent' in result.why
+
     def test_unexpected_pagination_and_empty_lists_fail_closed(self):
         class Scripted(fresh.Fetcher):
             def _get(self, url, extra_headers):
@@ -465,6 +500,14 @@ class TestTagLists:
                 return self.page
 
         fetcher = Scripted()
+        fetcher.page = ({'tags': ['1.0']}, '<?n=1000>; rel="next"')
+        with pytest.raises(fresh.FetchError, match='repeated registry pagination link'):
+            fetcher.tags('ghcr.io', 'org/app')
+        for limit in (0, 501, True, 'invalid'):
+            with pytest.raises(fresh.FetchError, match='page limit'):
+                fetcher.tags('ghcr.io', 'org/app', page_limit=limit)
+        with pytest.raises(ValueError, match='tag_page_limits'):
+            fresh.fetch_tag_lists(fetcher, [], ['org/app'])
         for page in [({'tags': ['1.0']}, '<https://example.org/next>; rel="next"'),
                      ({'tags': []}, None), ({'tags': None}, None)]:
             fetcher.page = page
