@@ -525,10 +525,10 @@ export async function backupApplication(applicationId, includeDb = false, dbConf
     });
 }
 
-export async function backupDatabase(dbType, dbName, user = null, password = null, host = 'localhost') {
+export async function backupDatabase(dbType, dbName, user = null, password = null, host = 'localhost', port = null) {
     return this.request('/backups/database', {
         method: 'POST',
-        body: { db_type: dbType, db_name: dbName, user, password, host }
+        body: { db_type: dbType, db_name: dbName, user, password, host, port }
     });
 }
 
@@ -539,10 +539,10 @@ export async function restoreApplication(backupPath, restorePath = null) {
     });
 }
 
-export async function restoreDatabase(backupPath, dbType, dbName, user = null, password = null, host = 'localhost') {
+export async function restoreDatabase(backupPath, dbType, dbName, user = null, password = null, host = 'localhost', port = null) {
     return this.request('/backups/restore/database', {
         method: 'POST',
-        body: { backup_path: backupPath, db_type: dbType, db_name: dbName, user, password, host }
+        body: { backup_path: backupPath, db_type: dbType, db_name: dbName, user, password, host, port }
     });
 }
 

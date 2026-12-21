@@ -165,6 +165,13 @@ const Backups = () => {
     const [showScheduleModal, setShowScheduleModal] = useState(false);
     const [showRestoreModal, setShowRestoreModal] = useState(false);
     const [selectedBackup, setSelectedBackup] = useState(null);
+    const [restoreTarget, setRestoreTarget] = useState(null);
+    const [restoring, setRestoring] = useState(false);
+    const closeRestore = () => {
+        setShowRestoreModal(false);
+        setSelectedBackup(null);
+        setRestoreTarget(null);
+    };
     const [uploadingBackup, setUploadingBackup] = useState(null);
     const [testingConnection, setTestingConnection] = useState(false);
 
@@ -183,6 +190,7 @@ const Backups = () => {
         dbUser: '',
         dbPassword: '',
         dbHost: 'localhost',
+        dbPort: '',
         filePaths: '',
         fileName: ''
     });
@@ -291,7 +299,8 @@ const Backups = () => {
                     backupForm.dbName,
                     backupForm.dbUser,
                     backupForm.dbPassword,
-                    backupForm.dbHost
+                    backupForm.dbHost,
+                    backupForm.dbPort ? Number(backupForm.dbPort) : null
                 );
                 toast.success(t('app.backups.databaseBackupCreated', 'Database backup created'));
             } else if (backupForm.type === 'files') {
@@ -340,25 +349,37 @@ const Backups = () => {
     };
 
     const handleRestore = async () => {
-        if (!selectedBackup) return;
-        const restoreConfirmed = await confirm({ title: t('app.backups.restoreBackup', 'Restore backup'), message: t('app.backups.areYouSureYouWantTo3', 'Restore this backup? This may overwrite existing data.'), variant: 'warning' });
+        if (!selectedBackup || restoring) return;
+        if (selectedBackup.type !== 'application' && (
+            !restoreTarget?.engine || !restoreTarget.name.trim() || !restoreTarget.host.trim()
+        )) return;
+        const destination = restoreTarget
+            ? `${restoreTarget.engine} · ${restoreTarget.host.trim()}:${restoreTarget.port || (restoreTarget.engine === 'mysql' ? '3306' : '5432')} / ${restoreTarget.name.trim()}`
+            : '';
+        const restoreConfirmed = await confirm({ title: t('app.backups.restoreBackup', 'Restore backup'), message: [destination, t('app.backups.areYouSureYouWantTo3', 'Restore this backup? This may overwrite existing data.')].filter(Boolean).join(' — '), variant: 'warning' });
         if (!restoreConfirmed) return;
 
+        setRestoring(true);
         try {
             if (selectedBackup.type === 'application') {
                 await api.restoreApplication(selectedBackup.path);
             } else {
                 await api.restoreDatabase(
                     selectedBackup.path,
-                    selectedBackup.database_type,
-                    selectedBackup.database_name
+                    restoreTarget.engine,
+                    restoreTarget.name.trim(),
+                    restoreTarget.user || null,
+                    restoreTarget.password || null,
+                    restoreTarget.host.trim(),
+                    restoreTarget.port ? Number(restoreTarget.port) : null
                 );
             }
-            setShowRestoreModal(false);
-            setSelectedBackup(null);
+            closeRestore();
             toast.success(t('app.backups.backupRestoredSuccessfully', 'Backup restored'));
         } catch (err) {
             toastError(toast, t('app.backups.couldntRestore', "Couldn't restore the backup."), err);
+        } finally {
+            setRestoring(false);
         }
     };
 
@@ -455,6 +476,7 @@ const Backups = () => {
             dbUser: '',
             dbPassword: '',
             dbHost: 'localhost',
+            dbPort: '',
             filePaths: '',
             fileName: ''
         });
@@ -622,6 +644,14 @@ const Backups = () => {
                             type="button"
                             className="bk-iconbtn"
                             onClick={() => {
+                                setRestoreTarget(backup.type === 'database' ? {
+                                    engine: backup.database_type || '',
+                                    name: backup.database_name || '',
+                                    host: backup.database_host || '',
+                                    port: String(backup.database_port || ''),
+                                    user: '',
+                                    password: '',
+                                } : null);
                                 setSelectedBackup(backup);
                                 setShowRestoreModal(true);
                             }}
@@ -1304,6 +1334,14 @@ const Backups = () => {
                                                 onChange={(e) => setBackupForm({...backupForm, dbHost: e.target.value})}
                                             />
                                         </div>
+                                        {backupForm.type === 'database' && (
+                                            <FormField label={t('common.labels.port', 'Port')} htmlFor="backup-db-port">
+                                                <Input id="backup-db-port" type="number" min={1} max={65535}
+                                                    placeholder={backupForm.dbType === 'mysql' ? '3306' : '5432'}
+                                                    value={backupForm.dbPort}
+                                                    onChange={(e) => setBackupForm({ ...backupForm, dbPort: e.target.value })} />
+                                            </FormField>
+                                        )}
                                     </>
                                 )}
                             <div className="modal-actions">
@@ -1325,7 +1363,7 @@ const Backups = () => {
             />
 
             {/* Restore Modal */}
-            <Modal open={showRestoreModal && !!selectedBackup} onClose={() => setShowRestoreModal(false)} title={t('app.backups.restoreBackup', 'Restore backup')}>
+            <Modal open={showRestoreModal && !!selectedBackup} onClose={() => !restoring && closeRestore()} title={t('app.backups.restoreBackup', 'Restore backup')}>
                         {selectedBackup && (<>
                             <div className="bk-restore-warn">
                                 <AlertTriangle size={18} />
@@ -1337,12 +1375,51 @@ const Backups = () => {
                                 <InfoItem label={t('common.labels.created', 'Created')} value={formatTimestamp(selectedBackup.timestamp)} />
                                 <InfoItem label={t('common.labels.size', 'Size')} value={formatBytes(selectedBackup.size, { defaultValue: '0 B' })} />
                             </InfoList>
+                            {restoreTarget && (
+                                <form id="restore-database-target" onSubmit={(event) => { event.preventDefault(); handleRestore(); }}>
+                                    <FormRow>
+                                        <FormField label={t('app.backups.databaseType', 'Database type')} htmlFor="restore-db-type" required>
+                                            <Select value={restoreTarget.engine} onValueChange={(engine) => setRestoreTarget({ ...restoreTarget, engine })}>
+                                                <SelectTrigger id="restore-db-type"><SelectValue /></SelectTrigger>
+                                                <SelectContent>
+                                                    <SelectItem value="mysql">{t('app.backups.mysql', 'MySQL')}</SelectItem>
+                                                    <SelectItem value="postgresql">{t('app.backups.postgresql', 'PostgreSQL')}</SelectItem>
+                                                </SelectContent>
+                                            </Select>
+                                        </FormField>
+                                        <FormField label={t('app.backups.databaseName', 'Database name')} htmlFor="restore-db-name" required>
+                                            <Input id="restore-db-name" required value={restoreTarget.name} onChange={(e) => setRestoreTarget({ ...restoreTarget, name: e.target.value })} />
+                                        </FormField>
+                                    </FormRow>
+                                    <FormRow>
+                                        <FormField label={t('app.backups.host', 'Host')} htmlFor="restore-db-host" required>
+                                            <Input id="restore-db-host" required value={restoreTarget.host} onChange={(e) => setRestoreTarget({ ...restoreTarget, host: e.target.value })} />
+                                        </FormField>
+                                        <FormField label={t('common.labels.port', 'Port')} htmlFor="restore-db-port">
+                                            <Input id="restore-db-port" type="number" min={1} max={65535}
+                                                placeholder={restoreTarget.engine === 'mysql' ? '3306' : '5432'}
+                                                value={restoreTarget.port} onChange={(e) => setRestoreTarget({ ...restoreTarget, port: e.target.value })} />
+                                        </FormField>
+                                    </FormRow>
+                                    <FormRow>
+                                        <FormField label={t('common.labels.username', 'Username')} htmlFor="restore-db-user">
+                                            <Input id="restore-db-user" autoComplete="off" value={restoreTarget.user} onChange={(e) => setRestoreTarget({ ...restoreTarget, user: e.target.value })} />
+                                        </FormField>
+                                        <FormField label={t('common.labels.password', 'Password')} htmlFor="restore-db-password">
+                                            <Input id="restore-db-password" type="password" autoComplete="new-password" value={restoreTarget.password} onChange={(e) => setRestoreTarget({ ...restoreTarget, password: e.target.value })} />
+                                        </FormField>
+                                    </FormRow>
+                                </form>
+                            )}
                         </>)}
                         <div className="modal-actions">
-                            <Button variant="outline" onClick={() => setShowRestoreModal(false)}>
+                            <Button variant="outline" disabled={restoring} onClick={closeRestore}>
                                 {t('common.actions.cancel', 'Cancel')}
                             </Button>
-                            <Button variant="destructive" onClick={handleRestore}>
+                            <Button variant="destructive" type={restoreTarget ? 'submit' : 'button'}
+                                form={restoreTarget ? 'restore-database-target' : undefined}
+                                disabled={restoring || Boolean(restoreTarget && (!restoreTarget.engine || !restoreTarget.name.trim() || !restoreTarget.host.trim()))}
+                                onClick={restoreTarget ? undefined : handleRestore}>
                                 {t('app.backups.restoreBackup', 'Restore backup')}
                             </Button>
                         </div>
