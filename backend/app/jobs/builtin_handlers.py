@@ -621,6 +621,20 @@ def seed_builtin_schedules():
         ScheduledJobService.ensure(
             name, kind, interval_seconds=interval, startup_delay_seconds=delay,
         )
+    # Revisit due policies hourly so a busy host needn't wait another day.
+    from app.services import backup_drill_service as drills, backup_offsite_service as offsite
+    ScheduledJobService.ensure(
+        drills.DRILL_SWEEP_SCHEDULE_NAME, drills.DRILL_SWEEP_JOB_KIND,
+        interval_seconds=3600, startup_delay_seconds=900, max_attempts=1,
+    )
+    ScheduledJobService.ensure(
+        drills.DRILL_ORPHAN_SCHEDULE_NAME, drills.DRILL_ORPHAN_SWEEP_JOB_KIND,
+        interval_seconds=86400, startup_delay_seconds=1500, max_attempts=1,
+    )
+    ScheduledJobService.ensure(
+        offsite.OFFSITE_VERIFY_SCHEDULE_NAME, offsite.OFFSITE_VERIFY_JOB_KIND,
+        interval_seconds=604800, startup_delay_seconds=2700, max_attempts=1,
+    )
     # One-time login-link reaper — handler registered by
     # login_link_service.register_jobs() at boot.
     from app.services import login_link_service

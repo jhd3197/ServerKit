@@ -2303,6 +2303,20 @@ def trigger_app_backup(app_id):
     return jsonify({'success': True, 'job_id': job.id}), 202
 
 
+@apps_bp.route('/<int:app_id>/backups/drill', methods=['POST'])
+@developer_required
+def drill_app_backup(app_id):
+    """Test the latest backup in scratch space on behalf of an app editor."""
+    require_app(app_id, write=True)
+    from app.services.backup_drill_service import BackupDrillError, BackupDrillService
+    policy = BackupPolicyService.get_policy('application', app_id)
+    try:
+        job = BackupDrillService.request_drill(policy)
+    except BackupDrillError as exc:
+        return jsonify({'error': str(exc)}), 409
+    return jsonify({'success': True, 'job_id': job.id}), 202
+
+
 @apps_bp.route('/<int:app_id>/backups', methods=['GET'])
 @jwt_required()
 def list_app_backups(app_id):

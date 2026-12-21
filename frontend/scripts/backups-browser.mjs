@@ -15,6 +15,8 @@ import {createRoot} from 'react-dom/client';
 import {WorkspaceTestContext} from '/src/contexts/useWorkspace.js';
 import {useBackupSchedules} from '/src/hooks/useBackupSchedules.js';
 import AddScheduleModal from '/src/components/backups/AddScheduleModal.jsx';
+import ProtectionStatusCard from '/src/components/backups/ProtectionStatusCard.jsx';
+import {runBackupDrill} from '/src/services/api/backupProtection.js';
 window.calls=[];window.messages=[];window.workspace='one';
 window.toast={error:value=>window.messages.push(['error',value]),success:value=>window.messages.push(['success',value])};
 window.rows={one:[{id:1,name:'Daily',enabled:true,next_run_at:'2026-09-06T02:00:00-04:00',timezone:'America/New_York'}],two:[{id:2,name:'Other workspace',enabled:true}]};
@@ -24,11 +26,13 @@ window.testApi={
  updateBackupSchedule:(id,body)=>{window.calls.push(['toggle',id,body]);window.rows[window.workspace]=window.rows[window.workspace].map(row=>row.id===id?{...row,...body}:row);return Promise.resolve({})},
  removeBackupSchedule:id=>{window.calls.push(['remove',id]);window.rows[window.workspace]=window.rows[window.workspace].filter(row=>row.id!==id);return Promise.resolve({})}
 };
-function Screen(){const store=useBackupSchedules();const [open,setOpen]=useState(true);return <>
+function Screen(){const store=useBackupSchedules();const [open,setOpen]=useState(true);const [badge,setBadge]=useState('never');return <>
  <output id="rows">{JSON.stringify(store.schedules)}</output>
  <button id="toggle" onClick={()=>store.toggle(store.schedules[0])}>Toggle</button>
  <button id="remove" onClick={()=>store.remove(store.schedules[0].id)}>Remove</button>
  <button id="open" onClick={()=>setOpen(true)}>Create</button>
+ <ProtectionStatusCard policyView={{policy:{enabled:true,last_status:'degraded'},restore_proof:{badge,can_drill:true}}}
+ onRunDrill={()=>runBackupDrill.call({request:(url,options)=>{window.calls.push(['drill',url,options.method]);setBadge('ok')}},'application',17)} />
  <AddScheduleModal open={open} onClose={()=>setOpen(false)} onCreate={store.create} onCreated={()=>setOpen(false)} remoteEnabled timezone={store.timezone}/>
  </>}
 function App(){const [workspace,setWorkspace]=useState('one');window.changeWorkspace=()=>{window.workspace='two';setWorkspace('two')};return <WorkspaceTestContext.Provider value={{activeWorkspaceId:workspace}}><Screen/></WorkspaceTestContext.Provider>}
@@ -89,6 +93,14 @@ try {
     await page.locator('[data-walkthrough="backup-schedule-form"]').waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.querySelector('#rows').textContent.includes('Unique schedule'));
     console.log('PASS duplicate-submit guard, inline server errors, preserved input, retry and creation cache invalidation');
+
+    await page.getByText('Local backup saved. The remote copy could not be confirmed.').waitFor();
+    await page.getByText('Never run', { exact: true }).waitFor();
+    await page.getByRole('button', { name: 'Run drill now' }).click();
+    await page.getByText('Passed', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => window.calls.filter(([type]) => type === 'drill')),
+        [['drill', '/apps/17/backups/drill', 'POST']]);
+    console.log('PASS offsite warning, app drill control, request and proof badge');
 
     await page.locator('#toggle').click();
     await page.waitForFunction(() => JSON.parse(document.querySelector('#rows').textContent)[0].enabled === false);

@@ -129,7 +129,20 @@ def test_wp_drill_files_only_passes(app, tmp_path, monkeypatch):
         assert probes['file_count'] >= 1
         # Files leg proved it; there is no database leg here.
         assert 'table_count' not in probes
+        assert probes['scope'] == 'files'
         assert BackupRun.query.get(run.id).verify_level == 'drilled'
+
+
+def test_wp_drill_requires_expected_database(app, tmp_path, monkeypatch):
+    from app.services.backup_service import BackupService
+    monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path / 'backups'))
+    policy = BackupPolicyService.get_or_create_policy('wordpress_site', 9703)
+    run = _make_wp_run(policy, tmp_path, with_db=False)
+    run.set_metadata({**run.get_metadata(), 'includes': ['files', 'database']})
+    db.session.commit()
+    with pytest.raises(BackupDrillError, match='Missing WordPress database'):
+        BackupDrillService.run_restore_drill(_FakeJob({'policy_id': policy.id, 'run_id': run.id}))
+    assert run.verify_level != 'drilled'
 
 
 # --------------------------------------------------------------------------- #

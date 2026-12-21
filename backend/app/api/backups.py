@@ -225,6 +225,21 @@ def run_target_policy(target_type, target_id):
     return jsonify({'success': True, 'job_id': job.id}), 202
 
 
+@backups_bp.route('/policies/<target_type>/<int:target_id>/drill', methods=['POST'])
+@admin_required
+def drill_target_backup(target_type, target_id):
+    from app.services.backup_drill_service import BackupDrillError, BackupDrillService
+    try:
+        BackupPolicyService.validate_target_type(target_type)
+        policy = BackupPolicyService.get_policy(target_type, target_id)
+        job = BackupDrillService.request_drill(policy)
+    except BackupPolicyError as exc:
+        return jsonify({'error': str(exc)}), 400
+    except BackupDrillError as exc:
+        return jsonify({'error': str(exc)}), 409
+    return jsonify({'success': True, 'job_id': job.id}), 202
+
+
 @backups_bp.route('/policies/<target_type>/<int:target_id>/runs', methods=['GET'])
 @admin_required
 def list_target_runs(target_type, target_id):

@@ -51,8 +51,8 @@ class BackupOffsiteService:
 
     @staticmethod
     def _is_deep_week(now):
-        """Monthly cadence on a weekly schedule: deep-check on ~1 week in 4."""
-        return (now.isocalendar()[1] % 4) == 0
+        """Only the first weekly sweep of the calendar month downloads data."""
+        return now.day <= 7
 
     @classmethod
     def _sample_one(cls, runs, seed):
@@ -117,6 +117,9 @@ class BackupOffsiteService:
             run = cls._newest_remote_run(policy)
             if not run:
                 continue
+            # Don't mask a failed upload with a successful check of an older run.
+            if policy.last_job_id and run.job_id != policy.last_job_id:
+                continue
             candidates.append(run)
             ev = cls._shallow_verify(policy, run)
             results['shallow'].append({'policy_id': policy.id, 'run_id': run.id,
@@ -127,15 +130,17 @@ class BackupOffsiteService:
             for pick in cls._sample_per_destination(candidates, seed):
                 deep_res = cls._deep_verify(pick)
                 results['deep'].append({'run_id': pick.id, **deep_res})
-                # A deep mismatch is a verification failure — alert on transition.
-                try:
-                    from app.models.backup_policy import BackupPolicy
-                    from app.services.backup_alert_service import BackupAlertService
-                    pol = BackupPolicy.query.get(pick.policy_id)
-                    if pol:
-                        BackupAlertService.on_verify_result(pol, pick)
-                except Exception as exc:  # noqa: BLE001
-                    logger.debug('offsite verify alert skipped: %s', exc)
+                if deep_res.get('evidence') == 'deep_sha256' and not deep_res['ok']:
+                    pick.verified = False
+
+        from app.models.backup_policy import BackupPolicy
+        from app.services.backup_alert_service import BackupAlertService
+        for run in candidates:
+            policy = db.session.get(BackupPolicy, run.policy_id)
+            if policy:
+                if run.job_id and run.job_id == policy.last_job_id:
+                    policy.last_status = 'success' if run.verified else 'degraded'
+                BackupAlertService.on_verify_result(policy, run)
 
         db.session.commit()
         logger.info('offsite verify: %s shallow, %s deep',
@@ -202,6 +207,10 @@ class BackupOffsiteService:
                 # single-part checksum — the run's remote copy is proven.
                 run.verified = True
                 offsite['evidence'] = 'checksum'
+                offsite['status'] = 'verified'
+            else:
+                run.verified = False
+                offsite['status'] = 'verification_failed'
             meta['offsite'] = offsite
             run.set_metadata(meta)
             return {'ok': match, 'bytes': bytes_downloaded, 'evidence': 'deep_sha256'}

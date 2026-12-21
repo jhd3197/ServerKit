@@ -1,9 +1,8 @@
 # Backup Protection
 
-ServerKit runs on your server, so backups can be **scheduled, smart, and
-one-click restorable** — no plugins, no PHP timeouts, no middlemen. The
-**Protection** panel turns the old "save a snapshot" button into real
-protection for both WordPress sites and applications (Services).
+Use **Protection** to schedule backups, check a remote copy, and test a
+restore before you need one. A successful local backup, a verified offsite
+copy and a successful restore drill answer three different questions.
 
 You'll find it in two equivalent places (both render the same panel):
 
@@ -28,7 +27,7 @@ cost-settings view.
 ## The three cards
 
 1. **Protection status** — the master on/off switch, a status pill
-   (Protected / Pending / Failed / Off), KPIs (next backup, monthly cost,
+   (Protected / Pending / Degraded / Failed / Off), KPIs (next backup, monthly cost,
    storage used), and a **Back up now** button (works even when protection is
    off — it takes a one-off backup).
 2. **Schedule** — frequency (Daily / Weekly / Custom with a cron preview),
@@ -51,8 +50,16 @@ cost-settings view.
 - **Retention**: a backup is kept only if it's within the last *N* backups **and**
   newer than *N* days. The most recent successful backup is **never** deleted,
   and the full/increments a kept backup depends on are protected from cleanup.
-- **Remote copy + verify**: when enabled, each run is uploaded to your configured
-  remote (S3 / B2) and the primary archive is verified (size + checksum).
+- **Remote copy** uploads the run to S3 or B2 and checks the primary archive.
+  If the upload or verification fails, the backup job fails and the policy
+  shows **Degraded**. The local restore point remains available. Check the run
+  in **Jobs** and the offsite status in **Backup history**.
+
+When the original destination and archive checksum are recorded, ServerKit
+queues a separate `backup.offsite.retry` job after five minutes, with up to
+three attempts. It reuses the same object keys and rechecks an existing copy
+without repeating the local backup. It stops if the destination or local
+archive has changed. Resolve storage errors before relying on an offsite copy.
 
 ## Cost
 
@@ -75,50 +82,64 @@ Open a backup from the history → **Restore** → choose the scope and confirm:
 
 - **Full site** (files + database), **Files only**, or **Database only**
   (WordPress). Applications restore files.
-- **Create a safety backup first** (on by default) snapshots the current state
-  before overwriting.
+- **Create a safety backup first** is on by default. If the snapshot cannot
+  be created or read, the restore stops before it overwrites the target.
+  Correct the reported problem and retry. Disabling this option skips that
+  protection for the current restore.
 - **Maintenance mode** during restore (WordPress, on by default).
 
 Restore runs as a `restore.run` job; you're notified on completion.
 
 ## How restore proof works
 
-A backup you have never restored is an assumption, not a safety net. ServerKit
-records how strongly each backup has been *proven*, on a ladder:
+Each backup records the strongest check it has passed.
 
 | Level | What it means |
 |-------|---------------|
-| `none` | Produced, nothing checked yet. |
-| `listed` | Every archive is readable end to end (`tar -t`). |
-| `hashed` | The primary archive still matches the sha256 recorded in its `manifest.json` — catches silent corruption. |
-| `drilled` | A real restore of this point actually succeeded (strongest proof). |
+| `none` | No successful verification yet. Check the run for an error. |
+| `listed` | The archive is readable or a legacy remote existence check passed. Review any checksum warning. |
+| `hashed` | The primary archive matches its recorded SHA-256. |
+| `drilled` | A scratch restore completed and passed the recorded checks. |
 
-`listed` and `hashed` run automatically at the end of **every** backup (inside
-the existing `verifying` window). Each run writes a `manifest.json` next to its
-archives — file list, per-artifact sha256, chain refs, tool versions — and the
-primary archive's hash is stored on the run.
+Application, file, database and WordPress policy backups check readability
+and the primary archive's hash. Directory backups use `manifest.json`.
+Single-file backups use `<archive>.manifest.json` so runs sharing one directory
+have separate manifests. The run also stores the primary checksum.
 
-A **restore drill** earns `drilled`. On a per-policy cadence (**Off / Weekly /
-Monthly**, set on the Schedule card) — or on demand with **Run drill now** — the
-latest restorable point is restored into a throwaway scratch location (a
-`restores/drill-<id>/` dir for files/apps/WordPress, a `skdrill_<run_id>`
-scratch database for databases), probe-verified (file count + bytes + a hashed
-sample; table listing for databases), then torn down. It never touches the live
-target. Drilling the *latest* point proves the whole incremental chain by
-construction. A free-space precheck marks an under-provisioned drill
-`skipped_no_space` rather than failing mid-extract, and only one drill runs at a
-time per host.
+Choose **Off**, **Weekly** or **Monthly** under **Schedule**. An hourly sweep
+checks for due policies and queues one drill at a time. Use **Run drill now**
+to test the latest successful backup immediately. The application endpoint
+requires a developer with write access to that application. The generic
+policy endpoint, used for other kinds including WordPress, requires an admin.
 
-The Protection panel shows a **Last proven restore** badge (never / ok / stale /
-failed) and the Doctor raises a repairable warning when a cadenced policy is
-overdue (> 1.5× its cadence) or its latest backup is unverified.
+Read **Last restore drill** and expand the drill in **Backup history** to
+see what was tested. Doctor reports overdue drills and verification problems.
+Insufficient space produces a skipped result. Successful drills clean up
+their scratch files. A daily sweep removes failed drill directories older
+than 24 hours.
 
-For **remote copies**, a weekly check compares the offsite object's size and —
-for single-part uploads — its ETag/MD5; multipart uploads are honestly labelled
-`size_only` until a **monthly deep check** downloads one sampled object and
-hashes it against the *stored* sha256 (never a hash recomputed from the local
-file, which could share the same corruption). Egress stays bounded to one object
-per month.
+- Applications replay the full backup and intervening increments with GNU tar
+  in a scratch directory. A missing required archive or unreadable sample
+  fails the drill. New increments record their immediate parent so a missing
+  database row also breaks the chain.
+- File drills count restored files and bytes and read a sample. WordPress
+  drills report the scope tested. A backup declaring both files and database
+  requires both. A files-only drill provides no evidence about database recovery.
+- Database drills require a host-local MySQL or PostgreSQL engine on its
+  default port and the ability to create and drop a temporary database.
+  A drill needs a readable table listing with at least one table. Empty
+  databases cannot earn this proof. A passing drill does not test application
+  startup or validate business data.
+- When the local archive is missing, a **manual** drill can download a full
+  application, files or database backup into temporary storage and compare
+  it with the original SHA-256. This can incur network charges. Scheduled
+  drills, multi-artifact WordPress restores and incremental replay require
+  the local artifacts. A drill leaves the production target unchanged.
+
+For **remote copies**, a weekly check compares the primary object's size and
+checks the ETag against MD5 for single-part uploads. Multipart uploads receive
+the `size_only` label. The first weekly sweep of each month samples one object
+per destination for a download and comparison with its stored SHA-256.
 
 Drill/verify failures and recoveries notify admins **once per transition**
 (`backup.drill_failed` / `backup.verify_failed` and their recovery notices), not

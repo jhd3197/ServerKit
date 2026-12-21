@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 BACKUP_POLICY_JOB_KIND = 'backup.policy.run'
 RESTORE_JOB_KIND = 'restore.run'
+OFFSITE_RETRY_JOB_KIND = 'backup.offsite.retry'
 
 VALID_COMPRESSION = ('fast', 'balanced', 'max')
 # A 'running' run older than this is treated as crashed, not in-flight.
@@ -31,6 +32,10 @@ STALE_RUN_AFTER = timedelta(hours=6)
 
 class BackupPolicyError(ValueError):
     """Raised for invalid policy input or rejected operations (maps to HTTP 400)."""
+
+
+class RemoteCopyError(BackupPolicyError):
+    """Local backup succeeded but the requested offsite copy did not."""
 
 
 class BackupPolicyService:
@@ -105,6 +110,8 @@ class BackupPolicyService:
                     raise BackupPolicyError(f'{key} must be an integer >= 1')
         if fields.get('compression') is not None and fields['compression'] not in VALID_COMPRESSION:
             raise BackupPolicyError(f"compression must be one of {VALID_COMPRESSION}")
+        if 'drill_cadence' in fields and fields['drill_cadence'] not in ('off', 'weekly', 'monthly'):
+            raise BackupPolicyError('drill_cadence must be off, weekly or monthly')
         cron = fields.get('schedule_cron')
         if cron is not None and not cls._cron_valid(cron):
             raise BackupPolicyError('Invalid cron expression')
@@ -128,7 +135,7 @@ class BackupPolicyService:
     # Whitelisted, mutable policy fields.
     _MUTABLE = (
         'enabled', 'schedule_cron', 'retention_count', 'retention_days',
-        'full_every_n_days', 'compression', 'remote_copy',
+        'full_every_n_days', 'compression', 'remote_copy', 'drill_cadence',
         'pre_backup_hook', 'post_backup_hook',
     )
 
@@ -444,7 +451,7 @@ class BackupPolicyService:
         # application — smart incremental + compression tiering
         from app.models.backup_run import BackupRun
         from app.services.backup_service import BackupService
-        ts = datetime.utcnow().strftime('%Y%m%d_%H%M%S')
+        ts = datetime.utcnow().strftime('%Y%m%d_%H%M%S_%f')
         run_dir = os.path.join(cls._policy_dir(policy), ts)
         res = BackupService.smart_backup_files(
             target['root_path'], run_dir, kind, policy.compression, cls._snar_path(policy),
@@ -460,7 +467,36 @@ class BackupPolicyService:
                          .filter_by(policy_id=policy.id, status='success', kind='full')
                          .order_by(BackupRun.started_at.desc()).first())
             meta['full_run_id'] = last_full.id if last_full else None
+            parent = (BackupRun.query.filter_by(policy_id=policy.id, status='success')
+                      .order_by(BackupRun.started_at.desc(), BackupRun.id.desc()).first())
+            if not parent or not last_full:
+                raise BackupPolicyError('Incremental backup has no successful base')
+            meta['parent_run_id'] = parent.id
         return run_dir, res['size'], meta
+
+    @classmethod
+    def _destination_id(cls):
+        """Pin retries to the original storage target without storing credentials."""
+        import hashlib
+        import json
+        from app.services.storage_provider_service import StorageProviderService
+        config = StorageProviderService.get_config()
+        provider = config.get('provider')
+        if not provider or provider == 'local':
+            return None
+        target = config.get(provider) or {}
+        identity = [provider, target.get('endpoint_url'), target.get('bucket'),
+                    target.get('path_prefix'), target.get('region')]
+        return hashlib.sha256(json.dumps(identity).encode()).hexdigest()
+
+    @staticmethod
+    def _provider_error(error):
+        """Unexpected provider messages can include local paths and account details."""
+        message = str(error)
+        return next((code for code in (
+            'AccessDenied', 'NoSuchBucket', 'NoSuchKey', 'RequestTimeout',
+            'SlowDown', 'ServiceUnavailable', 'InvalidAccessKeyId', 'SignatureDoesNotMatch',
+        ) if code in message), 'StorageError')
 
     @classmethod
     def _upload_run(cls, policy, run, meta):
@@ -470,16 +506,21 @@ class BackupPolicyService:
         from app.services.backup_cost_service import BackupCostService
         provider = BackupCostService.configured_remote_provider()
         run_dir = run.storage_path
-        if not provider or not run_dir or not os.path.isdir(run_dir):
-            return
+        if not provider or not run_dir or not os.path.exists(run_dir):
+            raise BackupPolicyError('Remote storage or local backup unavailable')
         prefix = f"policies/{policy.id}/{os.path.basename(run_dir.rstrip('/'))}"
-        primary_local = meta.get('primary_archive')
+        primary_local = meta.get('primary_archive') or run_dir
+        if not os.path.isfile(primary_local):
+            raise BackupPolicyError('No primary backup file to verify')
         total = 0
         primary_key = None
-        for root, _dirs, files in os.walk(run_dir):
+        single = os.path.isfile(run_dir)
+        base = os.path.dirname(run_dir) if single else run_dir
+        sources = [(base, [], [os.path.basename(run_dir)])] if single else os.walk(run_dir)
+        for root, _dirs, files in sources:
             for fname in files:
                 local = os.path.join(root, fname)
-                rel = os.path.relpath(local, run_dir).replace(os.sep, '/')
+                rel = os.path.relpath(local, base).replace(os.sep, '/')
                 key = f"{prefix}/{rel}"
                 up = StorageProviderService.upload_file(local, key)
                 if not up.get('success'):
@@ -489,16 +530,63 @@ class BackupPolicyService:
                     primary_key = up.get('remote_key') or key
         run.size_remote = total
         run.cost_remote = BackupCostService.compute_cost(total, provider)
-        run.remote_key = primary_key or prefix
+        if not primary_key:
+            raise BackupPolicyError('Primary archive was not uploaded')
+        run.remote_key = primary_key
         meta['remote_prefix'] = prefix
-        if primary_local:
-            meta['remote_source'] = primary_local
-        if primary_key and primary_local and os.path.exists(primary_local):
-            try:
-                vr = StorageProviderService.verify_file(primary_key, primary_local)
-                run.verified = bool(vr.get('verified'))
-            except Exception:
-                run.verified = False
+        meta['remote_source'] = primary_local
+        result = StorageProviderService.verify_file(primary_key, primary_local)
+        cls._record_remote_check(run, meta, result)
+
+    @staticmethod
+    def _record_remote_check(run, meta, result):
+        offsite = meta.setdefault('offsite', {})
+        verified = bool(result.get('verified')) and result.get('success') is not False
+        evidence = 'checksum' if result.get('md5_match') is True else 'size_only'
+        offsite['evidence'] = evidence if verified else 'error'
+        offsite['status'] = 'verified' if verified else 'verification_failed'
+        # A shallow comparison cannot undo a previously observed deep mismatch.
+        run.verified = verified and offsite.get('deep_match') is not False
+        if not run.verified:
+            offsite['status'] = 'verification_failed'
+            offsite['error'] = (BackupPolicyService._provider_error(result['error'])
+                                if result.get('error') else 'VerificationMismatch')
+        else:
+            offsite.pop('error', None)
+        return offsite
+
+    @classmethod
+    def retry_offsite_copy(cls, job):
+        """Retry just the missing copy. Never produce another local restore point."""
+        from app.models.backup_policy import BackupPolicy
+        from app.services.backup_alert_service import BackupAlertService
+        from app.services.backup_verify_service import sha256_file
+        payload = job.get_payload()
+        policy = db.session.get(BackupPolicy, payload['policy_id'])
+        if not policy or not policy.remote_copy:
+            return {'skipped': 'policy disabled or removed'}
+        run = cls.get_run(policy, payload['run_id'])
+        if not run or run.status != 'success' or run.verified:
+            return {'skipped': 'no pending remote copy'}
+        meta = run.get_metadata()
+        offsite = meta.get('offsite') or {}
+        if not offsite.get('destination') or cls._destination_id() != offsite['destination']:
+            raise RemoteCopyError('Remote storage destination changed. Retry cancelled.')
+        if not run.checksum_sha256 or sha256_file(meta.get('primary_archive')) != run.checksum_sha256:
+            raise RemoteCopyError('Local backup unavailable or changed. Retry cancelled.')
+        if run.remote_key:
+            cls.verify_run(policy, run.id)
+        else:
+            cls._upload_run(policy, run, meta)
+            run.set_metadata(meta)
+            if run.verified and policy.last_job_id == run.job_id:
+                policy.last_status = 'success'
+            db.session.commit()
+        if not run.verified:
+            raise RemoteCopyError('Remote copy still unconfirmed.')
+        if policy.last_job_id == run.job_id:
+            BackupAlertService.on_verify_result(policy, run)
+        return {'run_id': run.id, 'verified': True}
 
     @staticmethod
     def _path_size(path):
@@ -559,17 +647,33 @@ class BackupPolicyService:
             run.cost_local = BackupCostService.compute_cost(size, 'local')
             run.storage_path = storage_path
             run.set_metadata(meta)
+            if meta.get('engine') in ('application', 'files', 'database', 'wordpress_site'):
+                from app.services import backup_verify_service
+                run.status = 'verifying'
+                backup_verify_service.write_manifest(run, meta)
+                backup_verify_service.verify_run_tier1(run, meta)
+                if run.verify_error:
+                    raise BackupPolicyError(run.verify_error)
+                run.status = 'success'
 
-            # Remote copy (upload + verify) — best-effort; a remote failure must
-            # not discard the good local backup.
+            # Local success remains restorable even if the offsite copy fails.
             if policy.remote_copy:
                 try:
+                    meta['offsite'] = {'destination': cls._destination_id()}
                     cls._upload_run(policy, run, meta)
-                    run.set_metadata(meta)
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning('Remote copy failed for run %s: %s', run_id, exc)
+                    logger.warning('Remote copy failed for run %s: %s', run_id, cls._provider_error(exc))
+                    run.verified = False
+                    meta.setdefault('offsite', {}).update({
+                        'status': 'verification_failed' if run.remote_key else 'upload_failed',
+                        'evidence': 'error', 'error': cls._provider_error(exc),
+                    })
+                run.set_metadata(meta)
 
             cls._update_policy_cache(policy.id, run)
+            offsite_failed = policy.remote_copy and not run.verified
+            if offsite_failed:
+                policy.last_status = 'degraded'
             db.session.commit()
 
             # Retention cleanup is best-effort and must never fail the backup.
@@ -578,6 +682,22 @@ class BackupPolicyService:
             except Exception as exc:  # noqa: BLE001
                 logger.warning('Retention cleanup failed for policy %s: %s', policy.id, exc)
 
+            from app.services.backup_alert_service import BackupAlertService
+            BackupAlertService.on_verify_result(policy, run)
+            if offsite_failed:
+                if run.checksum_sha256 and meta['offsite'].get('destination'):
+                    from app.jobs.service import JobService
+                    try:
+                        JobService.enqueue(
+                            OFFSITE_RETRY_JOB_KIND,
+                            payload={'policy_id': policy.id, 'run_id': run_id},
+                            owner_type='backup_policy', owner_id=policy.id,
+                            delay_ms=300_000, max_attempts=3,
+                        )
+                    except Exception:
+                        db.session.rollback()
+                        logger.exception('Could not queue remote backup retry for run %s', run_id)
+                raise RemoteCopyError('Local backup saved, but its remote copy could not be confirmed.')
             cls._notify('backup.completed', target['name'], {
                 'app': target['name'],
                 'backup_name': meta.get('backup_name'),
@@ -587,9 +707,20 @@ class BackupPolicyService:
             return {'run_id': run_id, 'status': 'success', 'size': size,
                     'kind': run.kind, 'name': target['name']}
 
+        except RemoteCopyError:
+            raise  # fail the job while preserving the successful local restore point
         except Exception as exc:  # noqa: BLE001 — record + re-raise so the job fails
             db.session.rollback()
             failed = BackupRun.query.get(run_id)
+            if policy.target_type == 'application':
+                # GNU tar advanced its snapshot before verification completed.
+                # Force a new full instead of chaining through a failed run.
+                try:
+                    os.remove(cls._snar_path(policy))
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    logger.exception('Could not reset snapshot for policy %s', policy.id)
             if failed:
                 failed.status = 'failed'
                 failed.error_message = str(exc)[:2000]
@@ -727,11 +858,8 @@ class BackupPolicyService:
 
         try:
             # Optional safety snapshot of the current state before overwriting.
-            if payload.get('safety_backup'):
-                try:
-                    cls._safety_backup(policy, target)
-                except Exception as exc:  # safety backup is best-effort
-                    logger.warning('Safety backup before restore failed: %s', exc)
+            if payload.get('safety_backup', True):
+                cls._safety_backup(policy, target)
 
             from app.services import backup_kind_registry
             if backup_kind_registry.get(target['target_type']):
@@ -767,22 +895,34 @@ class BackupPolicyService:
     @classmethod
     def _safety_backup(cls, policy, target):
         from app.models.backup_run import BackupRun
+        from app.services.backup_artifacts import require_safety_copy
         from app.services.backup_cost_service import BackupCostService
         run = BackupRun(policy_id=policy.id, kind='full', status='running',
                         started_at=datetime.utcnow())
+        run.set_metadata({'safety': True})
         db.session.add(run)
         db.session.commit()
-        storage_path, size, meta = cls._execute_backup(policy, target, 'full')
-        meta['safety'] = True
-        run.kind = meta.get('kind', 'full')
-        run.status = 'success'
-        run.finished_at = datetime.utcnow()
-        run.duration_seconds = int((run.finished_at - run.started_at).total_seconds())
-        run.size_local = size
-        run.cost_local = BackupCostService.compute_cost(size, 'local')
-        run.storage_path = storage_path
-        run.set_metadata(meta)
-        db.session.commit()
+        try:
+            storage_path, size, meta = cls._execute_backup(policy, target, 'full')
+            require_safety_copy(target['target_type'], storage_path, meta)
+            run.status = 'success'
+            run.finished_at = datetime.utcnow()
+            run.duration_seconds = int((run.finished_at - run.started_at).total_seconds())
+            run.size_local = size
+            run.cost_local = BackupCostService.compute_cost(size, 'local')
+            run.storage_path = storage_path
+            run.set_metadata({**meta, 'safety': True})
+            db.session.commit()
+        except Exception as exc:
+            db.session.rollback()
+            run.status = 'failed'
+            run.finished_at = datetime.utcnow()
+            run.duration_seconds = int((run.finished_at - run.started_at).total_seconds())
+            run.error_message = str(exc)[:2000]
+            db.session.commit()
+            raise BackupPolicyError(
+                f'Safety backup failed. Restore stopped before overwriting the target. {exc}'
+            ) from exc
 
     @classmethod
     def _restore_database(cls, target, run):
@@ -815,7 +955,8 @@ class BackupPolicyService:
             dest = os.path.join(BackupService.BACKUP_BASE_DIR, 'restores',
                                 f'files-{run.id}')
         os.makedirs(dest, exist_ok=True)
-        with tarfile.open(backup_path, 'r:gz') as tar:
+        from app.services.backup_artifacts import _readable_path
+        with _readable_path(backup_path) as local, tarfile.open(local, 'r:*') as tar:
             tar.extractall(dest, filter='data')
         return {'restore_path': dest}
 
@@ -826,27 +967,36 @@ class BackupPolicyService:
         Raises if any required archive is missing locally."""
         from app.models.backup_run import BackupRun
         meta = run.get_metadata() or {}
-        if not meta.get('incremental'):
+        if run.kind != 'incremental' and not meta.get('incremental'):
             primary = meta.get('primary_archive')
             if not primary or not os.path.exists(primary):
                 raise BackupPolicyError('Backup archive not found')
             return [primary]
         full = BackupRun.query.get(meta.get('full_run_id')) if meta.get('full_run_id') else None
-        if not full:
+        if (not full or full.policy_id != policy.id or full.kind != 'full'
+                or full.status != 'success' or full.started_at > run.started_at):
             raise BackupPolicyError('Base full backup for this incremental is missing')
         chain = (BackupRun.query
                  .filter(BackupRun.policy_id == policy.id, BackupRun.status == 'success',
                          BackupRun.started_at >= full.started_at,
                          BackupRun.started_at <= run.started_at)
-                 .order_by(BackupRun.started_at.asc()).all())
+                 .order_by(BackupRun.started_at.asc(), BackupRun.id.asc()).all())
         archives = []
+        previous = None
         for r in chain:
             m = r.get_metadata() or {}
             if r.id == full.id or m.get('full_run_id') == full.id:
                 path = m.get('primary_archive')
-                if not path or not os.path.exists(path):
+                if not path or not os.path.isfile(path):
                     raise BackupPolicyError(f'Backup archive missing for run {r.id}')
+                if 'parent_run_id' in m and m['parent_run_id'] != previous:
+                    raise BackupPolicyError(f'Incomplete incremental chain at run {r.id}')
                 archives.append(path)
+                previous = r.id
+                if r.id == run.id:
+                    break
+        if previous != run.id or len(archives) < 2:
+            raise BackupPolicyError('Incomplete incremental chain')
         return archives
 
     @classmethod
@@ -884,11 +1034,16 @@ class BackupPolicyService:
         if not run.remote_key:
             raise BackupPolicyError('This backup has no remote copy to verify')
         from app.services.storage_provider_service import StorageProviderService
-        local = (run.get_metadata() or {}).get('remote_source') or run.storage_path
+        meta = run.get_metadata() or {}
+        local = meta.get('remote_source') or meta.get('primary_archive') or run.storage_path
         result = StorageProviderService.verify_file(run.remote_key, local)
-        run.verified = bool(result.get('verified'))
+        offsite = cls._record_remote_check(run, meta, result)
+        run.set_metadata(meta)
+        if run.job_id and policy.last_job_id == run.job_id:
+            policy.last_status = 'success' if run.verified else 'degraded'
         db.session.commit()
-        return {'success': True, 'verified': run.verified, 'detail': result}
+        return {'success': True, 'verified': run.verified, 'detail': result,
+                'evidence': offsite['evidence']}
 
     @classmethod
     def delete_run(cls, policy, run_id):
@@ -904,6 +1059,9 @@ class BackupPolicyService:
                     shutil.rmtree(path, ignore_errors=True)
                 else:
                     os.remove(path)
+                    manifest = path + '.manifest.json'
+                    if os.path.isfile(manifest):
+                        os.remove(manifest)
         except OSError as exc:
             logger.warning('Failed to delete backup files at %s: %s', path, exc)
         # Remote copy
@@ -1012,6 +1170,7 @@ class BackupPolicyService:
         the current badge (never/ok/stale/failed), and the most recent drill
         rows serialized."""
         from app.models.restore_drill import RestoreDrill
+        from app.services.backup_drill_service import BackupDrillService
         recent = (RestoreDrill.query
                   .filter_by(policy_id=policy.id)
                   .order_by(RestoreDrill.started_at.desc())
@@ -1019,6 +1178,8 @@ class BackupPolicyService:
         return {
             'drill_cadence': policy.drill_cadence or 'off',
             'badge': cls._drill_badge(policy),
+            'can_drill': BackupDrillService._latest_restorable_run(policy) is not None,
+            'is_drilling': BackupDrillService.is_drilling() or bool(BackupDrillService.pending_job()),
             'recent_drills': [d.to_dict() for d in recent],
         }
 
@@ -1045,3 +1206,4 @@ class BackupPolicyService:
         from app.jobs import registry
         registry.register(BACKUP_POLICY_JOB_KIND, cls.run_backup_policy_job, replace=True)
         registry.register(RESTORE_JOB_KIND, cls.run_restore_job, replace=True)
+        registry.register(OFFSITE_RETRY_JOB_KIND, cls.retry_offsite_copy, replace=True)

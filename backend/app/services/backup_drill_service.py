@@ -20,7 +20,7 @@ Key behaviours (match the proving tests):
     ``skipped_no_space`` (doctor-visible) rather than silently passing.
   * **single-flight** — one drill in flight per host; a new request is refused
     (:class:`BackupDrillError`) while one is running.
-  * **cadence sweep** — a daily sweep enqueues due drills serially.
+  * **cadence sweep** — an hourly sweep enqueues due drills serially.
 
 See docs/plans/23_BACKUP_TRUST_RESTORE_DRILLS_PLAN.md.
 """
@@ -28,7 +28,10 @@ import logging
 import math
 import os
 import shutil
+import tempfile
+import threading
 from datetime import datetime, timedelta
+from uuid import uuid4
 
 from app import db
 
@@ -45,13 +48,13 @@ CADENCE_DAYS = {'weekly': 7, 'monthly': 30}
 # A 'running' drill older than this is treated as crashed, not in-flight.
 STALE_DRILL_AFTER = timedelta(hours=6)
 # Free-space safety multipliers (Decision 6).
-EXTRACTED_ESTIMATE_MULT = 1.2   # from manifest totals
 ARCHIVE_ESTIMATE_MULT = 3.0     # fallback: raw archive size × 3
 # Scratch dirs / scratch DBs older than this are orphan-swept.
 ORPHAN_AFTER = timedelta(hours=24)
 # Hash sample bounds.
 SAMPLE_MAX = 50
 SAMPLE_FRACTION = 0.05
+_enqueue_lock = threading.Lock()  # the panel runs a single threaded worker process
 
 
 class BackupDrillError(Exception):
@@ -66,14 +69,24 @@ class BackupDrillService:
 
     @classmethod
     def _estimate_required(cls, run, meta):
-        """Estimated bytes needed to materialize the drill: manifest extracted
-        size ×1.2 where known, else raw primary-archive size ×3."""
+        """Estimate from stored archive bytes, including earlier increments."""
         from app.services.backup_verify_service import read_manifest
+        if run.kind == 'incremental' and meta.get('full_run_id'):
+            from app.models.backup_run import BackupRun
+            full = db.session.get(BackupRun, meta['full_run_id'])
+            if full and full.policy_id == run.policy_id:
+                size = (db.session.query(db.func.sum(BackupRun.size_local))
+                        .filter(BackupRun.policy_id == run.policy_id,
+                                BackupRun.status == 'success',
+                                BackupRun.started_at.between(full.started_at, run.started_at))
+                        .scalar())
+                if size:
+                    return int(size * ARCHIVE_ESTIMATE_MULT)
         manifest = read_manifest(run, meta)
         if manifest:
             total = ((manifest.get('totals') or {}).get('bytes')) or 0
             if total:
-                return int(total * EXTRACTED_ESTIMATE_MULT)
+                return int(total * ARCHIVE_ESTIMATE_MULT)
         primary = meta.get('primary_archive') or run.storage_path
         size = 0
         try:
@@ -139,25 +152,38 @@ class BackupDrillService:
     # ------------------------------------------------------------------ #
 
     @classmethod
+    def pending_job(cls):
+        from app.jobs.models import Job
+        return Job.query.filter(
+            Job.kind == DRILL_JOB_KIND,
+            Job.status.in_((Job.STATUS_PENDING, Job.STATUS_RUNNING)),
+        ).first()
+
+    @classmethod
     def request_drill(cls, policy, trigger='manual', run_id=None):
-        """Enqueue a ``backup.drill.run`` job for a policy's latest restorable
-        point. Refused (:class:`BackupDrillError`) while a drill is in flight."""
-        if cls.is_drilling():
-            raise BackupDrillError('A restore drill is already in progress.')
-        if run_id is None:
-            run = cls._latest_restorable_run(policy)
-            if not run:
-                raise BackupDrillError('No successful backup to drill.')
-            run_id = run.id
+        """Coalesce duplicate requests before the consumer starts the drill."""
         from app.jobs.service import JobService
-        job = JobService.enqueue(
-            DRILL_JOB_KIND,
-            payload={'policy_id': policy.id, 'run_id': run_id, 'trigger': trigger},
-            max_attempts=1,
-            owner_type='backup_policy',
-            owner_id=policy.id,
-        )
-        return job
+        if policy is None:
+            raise BackupDrillError('No successful backup to drill.')
+        with _enqueue_lock:
+            pending = cls.pending_job()
+            if pending and pending.owner_id == str(policy.id) and (
+                    run_id is None or run_id == pending.get_payload().get('run_id')):
+                return pending
+            if pending or cls.is_drilling():
+                raise BackupDrillError('A restore drill is already in progress.')
+            if run_id is None:
+                run = cls._latest_restorable_run(policy)
+                if not run:
+                    raise BackupDrillError('No successful backup to drill.')
+                run_id = run.id
+            return JobService.enqueue(
+                DRILL_JOB_KIND,
+                payload={'policy_id': policy.id, 'run_id': run_id, 'trigger': trigger},
+                max_attempts=1,
+                owner_type='backup_policy',
+                owner_id=policy.id,
+            )
 
     # ------------------------------------------------------------------ #
     # Cadence (Phase 3)
@@ -200,9 +226,9 @@ class BackupDrillService:
 
     @classmethod
     def run_drill_sweep(cls, job=None):
-        """Daily sweep: enqueue due drills serially. Defers entirely while a
+        """Hourly sweep: enqueue due drills serially. Defers entirely while a
         drill is already in flight (natural rate limiting / single-flight)."""
-        if cls.is_drilling():
+        if cls.is_drilling() or cls.pending_job():
             return {'count': 0, 'enqueued': [], 'deferred': True}
         enqueued = []
         for policy in cls.due_policies():
@@ -233,7 +259,7 @@ class BackupDrillService:
         policy = BackupPolicy.query.get(policy_id)
         if not policy:
             raise BackupDrillError(f'backup policy {policy_id!r} not found')
-        run = BackupRun.query.filter_by(id=run_id, policy_id=policy.id).first()
+        run = BackupRun.query.filter_by(id=run_id, policy_id=policy.id, status='success').first()
         if not run:
             raise BackupDrillError(f'backup run {run_id!r} not found')
 
@@ -246,9 +272,25 @@ class BackupDrillService:
         db.session.commit()
         drill_id = drill.id
 
-        # --- Free-space precheck (loud skip, never a silent pass) ---------- #
-        scratch_base = cls._scratch_base()
-        required = cls._estimate_required(run, meta)
+        # A precheck error is also a terminal failure, never a stuck drill.
+        try:
+            scratch_base = cls._scratch_base()
+            required = cls._estimate_required(run, meta)
+        except Exception as exc:
+            drill.status = 'failed'
+            drill.finished_at = datetime.utcnow()
+            drill.error = str(exc)[:2000]
+            cls._stamp_policy(policy.id, 'failed')
+            db.session.commit()
+            cls._notify_failed(policy.id, run.id, str(exc))
+            raise
+        primary = meta.get('primary_archive') or run.storage_path
+        offsite_only = (payload.get('trigger') == 'manual' and run.remote_key
+                        and run.kind == 'full' and not meta.get('incremental')
+                        and policy.target_type in ('application', 'files', 'database')
+                        and primary and not os.path.isfile(primary))
+        if offsite_only:
+            required += int((run.size_remote or run.size_local or 0) * (1 + ARCHIVE_ESTIMATE_MULT))
         free = cls._free_bytes(scratch_base)
         drill.bytes_required = int(required)
         drill.bytes_free = int(free)
@@ -274,8 +316,19 @@ class BackupDrillService:
 
         # --- Run the leg -------------------------------------------------- #
         try:
-            probes, scratch_ref, bytes_restored = cls._dispatch_drill(
-                policy, run, meta, drill_id)
+            if offsite_only:
+                with tempfile.TemporaryDirectory(dir=scratch_base) as staging:
+                    local = cls._download_for_drill(run, meta, staging)
+                    probes, scratch_ref, bytes_restored = cls._dispatch_drill(
+                        policy, local, local.get_metadata(), drill_id)
+                    probes['source'] = 'offsite'
+            else:
+                if run.checksum_sha256:
+                    from app.services.backup_verify_service import sha256_file
+                    if sha256_file(primary) != run.checksum_sha256:
+                        raise BackupDrillError('Primary archive missing or checksum mismatch')
+                probes, scratch_ref, bytes_restored = cls._dispatch_drill(
+                    policy, run, meta, drill_id)
             drill = RestoreDrill.query.get(drill_id)
             drill.status = 'success'
             drill.scratch_ref = scratch_ref
@@ -318,6 +371,30 @@ class BackupDrillService:
     # Leg dispatch
     # ------------------------------------------------------------------ #
 
+    @staticmethod
+    def _download_for_drill(run, meta, staging):
+        """Materialize one complete archive for manual recovery testing only."""
+        from app.models.backup_run import BackupRun
+        from app.services.backup_policy_service import BackupPolicyService
+        from app.services.backup_verify_service import sha256_file
+        from app.services.storage_provider_service import StorageProviderService
+
+        if not run.checksum_sha256:
+            raise BackupDrillError('Offsite restore requires a stored checksum')
+        dest = (meta.get('offsite') or {}).get('destination')
+        if dest and dest != BackupPolicyService._destination_id():
+            raise BackupDrillError('Offsite destination changed')
+        name = os.path.basename(meta.get('primary_archive') or run.storage_path)
+        path = os.path.join(staging, name)
+        result = StorageProviderService.download_file(run.remote_key, path)
+        if not result.get('success') or sha256_file(path) != run.checksum_sha256:
+            raise BackupDrillError('Could not download and verify the offsite archive')
+        # The transient row keeps scratch paths out of the live backup record.
+        local = BackupRun(id=run.id, policy_id=run.policy_id, status='success',
+                          kind='full', storage_path=path)
+        local.set_metadata({**meta, 'primary_archive': path})
+        return local
+
     @classmethod
     def _dispatch_drill(cls, policy, run, meta, drill_id):
         """Return ``(probes, scratch_ref, bytes_restored)`` for the target type.
@@ -353,36 +430,41 @@ class BackupDrillService:
         try:
             from app.services.backup_policy_service import BackupPolicyService
             return BackupPolicyService._chain_archives(policy, run)
-        except Exception:  # noqa: BLE001 — fall back to the single primary
-            primary = meta.get('primary_archive')
-            if not primary or not os.path.exists(primary):
-                raise BackupDrillError('Backup archive not found for drill')
-            return [primary]
+        except ValueError as exc:
+            raise BackupDrillError(str(exc)) from exc
 
     @classmethod
     def _drill_files(cls, policy, run, meta, drill_id):
-        import tarfile
+        from app.services.backup_service import BackupService
         scratch = os.path.join(cls._scratch_base(), f'drill-{drill_id}')
-        os.makedirs(scratch, exist_ok=True)
+        os.makedirs(scratch, exist_ok=False)
 
         archives = cls._chain_archives(policy, run, meta)
-        for archive in archives:
-            if not archive or not os.path.exists(archive):
-                raise BackupDrillError(f'Backup archive missing for drill: {archive}')
-            with tarfile.open(archive, 'r:*') as tar:
-                tar.extractall(scratch, filter='data')
+        if policy.target_type == 'application':
+            # GNU tar extracts into the parent of restore_path. The nested
+            # path keeps the entire replay, including deletions, in scratch.
+            result = BackupService.restore_incremental_chain(archives, os.path.join(scratch, 'app'))
+            if not result.get('success'):
+                raise BackupDrillError(result.get('error') or 'Application replay failed')
+        else:
+            from app.services.backup_policy_service import BackupPolicyService
+            BackupPolicyService._restore_files(None, run, {'restore_path': scratch})
 
         files = []
         total_bytes = 0
-        for root, _dirs, names in os.walk(scratch):
+
+        def unreadable(exc):
+            raise BackupDrillError('Could not read restored directory') from exc
+
+        for root, _dirs, names in os.walk(scratch, onerror=unreadable):
             for name in names:
                 fp = os.path.join(root, name)
-                if os.path.isfile(fp):
+                if not os.path.islink(fp) and os.path.isfile(fp):
                     files.append(fp)
                     try:
                         total_bytes += os.path.getsize(fp)
-                    except OSError:
-                        pass
+                    except OSError as exc:
+                        raise BackupDrillError('Could not read restored file size') from exc
 
         file_count = len(files)
         # Vacuous-drill detection: a drill that restored nothing is not proof.
@@ -400,7 +482,7 @@ class BackupDrillService:
             'archives': len(archives),
         }
         if mismatches:
-            probes['sample_mismatches'] = mismatches
+            raise BackupDrillError(f'{mismatches} sampled files could not be read')
         return probes, scratch, total_bytes
 
     @classmethod
@@ -441,9 +523,12 @@ class BackupDrillService:
         if not backup_path or not os.path.exists(backup_path):
             raise BackupDrillError('Backup archive not found for database drill')
 
-        scratch_name = f'skdrill_{run.id}'
+        scratch_name = f'skdrill_{run.id}_{uuid4().hex[:12]}'
         creds = cls._db_credentials(policy, meta)
         is_postgres = db_type in ('postgres', 'postgresql')
+        if db_type not in ('mysql', 'mariadb', 'postgres', 'postgresql'):
+            raise BackupDrillError('This database engine does not support restore drills.')
+        cls._require_local_engine(creds, 5432 if is_postgres else 3306)
 
         created = False
         try:
@@ -474,6 +559,8 @@ class BackupDrillService:
             else:
                 tables = DatabaseService.mysql_get_tables(scratch_name)
             table_count = len(tables or [])
+            if not table_count:
+                raise BackupDrillError('No tables could be verified in the scratch database')
             probes = {
                 'engine': 'database',
                 'db_type': 'postgresql' if is_postgres else 'mysql',
@@ -495,6 +582,13 @@ class BackupDrillService:
                                    scratch_name, exc)
 
     @staticmethod
+    def _require_local_engine(creds, default_port):
+        # Scratch creation, probing and drop all use host-local database tools.
+        if (creds.get('host') not in (None, '', 'localhost', '127.0.0.1', '::1')
+                or int(creds.get('port') or default_port) != default_port):
+            raise BackupDrillError('Restore drills require a local database on the default port.')
+
+    @staticmethod
     def _table_name(table):
         if isinstance(table, dict):
             return table.get('name') or table.get('table') or str(table)
@@ -510,8 +604,9 @@ class BackupDrillService:
             cfg = target.get('db_config') or {}
             if cfg:
                 return cfg
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception as exc:
+            if policy.target_type == 'database':
+                raise BackupDrillError('Could not resolve the database for this drill') from exc
         tmeta = policy.get_target_meta() if hasattr(policy, 'get_target_meta') else {}
         return {
             'user': meta.get('user') or tmeta.get('user'),
@@ -529,13 +624,14 @@ class BackupDrillService:
         scratch dir, AND import ``database.sql`` into a throwaway scratch DB. A
         drill that verified neither artifact fails instead of earning 'drilled'
         vacuously."""
+        import gzip
         import tarfile
         from app.services.backup_service import BackupService
         from app.services.database_service import DatabaseService
 
         backup_dir = run.storage_path
         scratch = os.path.join(cls._scratch_base(), f'drill-{drill_id}')
-        os.makedirs(scratch, exist_ok=True)
+        os.makedirs(scratch, exist_ok=False)
 
         probes = {'engine': 'wordpress_site'}
         total_bytes = 0
@@ -552,38 +648,53 @@ class BackupDrillService:
             for root, _dirs, names in os.walk(scratch):
                 for name in names:
                     fp = os.path.join(root, name)
-                    if os.path.isfile(fp):
+                    if not os.path.islink(fp) and os.path.isfile(fp):
                         restored.append(fp)
                         try:
                             total_bytes += os.path.getsize(fp)
-                        except OSError:
-                            pass
+                        except OSError as exc:
+                            raise BackupDrillError('Could not read WordPress file size') from exc
             file_count = len(restored)
             if file_count:
                 sampled, sampled_ok, _mm = cls._hash_sample(restored)
+                if sampled != sampled_ok:
+                    raise BackupDrillError('Cannot read the restored WordPress file sample')
                 probes.update({'file_count': file_count, 'sampled': sampled,
                                'sampled_ok': sampled_ok})
                 proved_any = True
 
         # --- database half ------------------------------------------------ #
         db_sql = os.path.join(backup_dir, 'database.sql') if backup_dir else None
+        expected = meta.get('includes') or []
+        if 'files' in expected and not file_count:
+            raise BackupDrillError('Missing WordPress files from the backup')
+        if 'database' in expected and not (db_sql and os.path.isfile(db_sql)):
+            raise BackupDrillError('Missing WordPress database from the backup')
         if db_sql and os.path.exists(db_sql):
-            scratch_name = f'skdrill_{run.id}'
+            scratch_name = f'skdrill_{run.id}_{uuid4().hex[:12]}'
             creds = cls._db_credentials(policy, meta)
+            cls._require_local_engine(creds, 3306)
             created = False
             try:
                 res = DatabaseService.mysql_create_database(scratch_name)
                 if isinstance(res, dict) and not res.get('success', True):
                     raise BackupDrillError(res.get('error') or 'scratch DB create failed')
                 created = True
+                # The WordPress provider emits plain SQL. The core database
+                # restore path consumes gzip, so adapt it in scratch only.
+                compressed = os.path.join(scratch, 'database.sql.gz')
+                with open(db_sql, 'rb') as source, gzip.open(compressed, 'xb') as output:
+                    shutil.copyfileobj(source, output)
                 restore = BackupService.restore_database(
-                    backup_path=db_sql, db_type='mysql', db_name=scratch_name,
+                    backup_path=compressed, db_type='mysql', db_name=scratch_name,
                     user=creds.get('user'), password=creds.get('password'),
                     host=creds.get('host', 'localhost'))
                 if isinstance(restore, dict) and not restore.get('success', True):
                     raise BackupDrillError(restore.get('error') or 'WP database restore failed')
                 tables = DatabaseService.mysql_get_tables(scratch_name)
                 probes['table_count'] = len(tables or [])
+                if not probes['table_count']:
+                    raise BackupDrillError('No tables could be verified in the WordPress database')
                 proved_any = True
             finally:
                 if created:
@@ -596,6 +707,8 @@ class BackupDrillService:
         if not proved_any:
             raise BackupDrillError(
                 'WordPress drill verified no artifact (no files and no database).')
+        probes['scope'] = ('full' if file_count and probes.get('table_count')
+                           else 'files' if file_count else 'database')
         probes['bytes_restored'] = total_bytes
         return probes, scratch, total_bytes
 

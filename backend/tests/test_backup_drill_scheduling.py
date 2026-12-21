@@ -19,9 +19,6 @@ def _files_run(policy):
     return run
 
 
-@pytest.mark.skip(reason="plan 42: hollow feature — BackupDrillService.request_drill "
-                         "enqueue-time single-flight (_pending_drill_job dedup, plan 30 "
-                         "Phase 4 / #8) not present in recovered tree; restored by plan 42")
 def test_concurrent_requests_yield_one_drill_job(app):
     from app.jobs.models import Job
     with app.app_context():

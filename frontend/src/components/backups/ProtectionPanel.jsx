@@ -93,6 +93,12 @@ export default function ProtectionPanel({ targetType, targetId, targetName, show
         load();
     }, [load]);
 
+    useEffect(() => {
+        if (!view?.restore_proof?.is_drilling) return;
+        const timer = setTimeout(load, 5000);
+        return () => clearTimeout(timer);
+    }, [load, view]);
+
     // Refresh when the tab regains focus (a background backup may have finished).
     useEffect(() => {
         const onFocus = () => load();
@@ -151,7 +157,8 @@ export default function ProtectionPanel({ targetType, targetId, targetName, show
     const handleRunDrill = useCallback(async () => {
         setDrilling(true);
         try {
-            await api.runBackupDrill(targetType, targetId);
+            const result = await api.runBackupDrill(targetType, targetId);
+            if (result?.job_id) openRun('job', result.job_id);
             toast.success(t('app.protectionPanel.restoreDrillStarted', 'Restore drill started'));
             scheduleReloads();
         } catch (err) {
@@ -159,7 +166,7 @@ export default function ProtectionPanel({ targetType, targetId, targetName, show
         } finally {
             setDrilling(false);
         }
-    }, [targetType, targetId, toast, t, scheduleReloads]);
+    }, [targetType, targetId, openRun, toast, t, scheduleReloads]);
 
     // Restore is always initiated from a run — opening the restore drawer.
     const openRestore = useCallback((run) => setRestoreRun(run), []);
