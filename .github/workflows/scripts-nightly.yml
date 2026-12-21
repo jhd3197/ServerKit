@@ -5,19 +5,11 @@ name: Scripts Nightly E2E
 #
 #   tarball-install      builds the release tarball with scripts/build-release.sh
 #                        and INSTALLS from it through the installer's offline
-#                        path. The PR-time release smoke only proves the tarball
-#                        *builds*; this proves the shipped tree lands and the
-#                        pre-built, relocated venv actually runs at
-#                        /opt/serverkit/venv (the shipped-venv portability class
-#                        of breakage).
+#                        path to check the relocated environment on a fresh host.
 #
-#   update-from-release  installs the latest PUBLISHED release, then runs THIS
-#                        checkout's updater over it — a genuine cross-version
-#                        update, which catches carry-forward/migration
-#                        regressions that a same-version forced update cannot.
-#                        The published baseline may itself be old or broken;
-#                        that is tolerated loudly — only a failure in this
-#                        checkout's updater fails the job.
+#   update-from-release  repeats the latest release install with this updater.
+#                        It can reinstall the same version. The separate
+#                        release-smoke workflow checks the exact new candidate.
 #
 # Both jobs mutate their runner (systemd units, nginx, /opt/serverkit), so each
 # runs alone on a fresh VM. There is deliberately no pull_request trigger:
@@ -138,7 +130,7 @@ jobs:
           true
 
   update-from-release:
-    name: Update from the latest published release
+    name: Reinstall the latest published release
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -176,7 +168,7 @@ jobs:
           # checkout. --force: never let the version gate skip the run.
           sudo env PATH="$PATH" SERVERKIT_NO_SELF_UPDATE=1 bash scripts/update.sh --force
 
-      - name: Panel healthy after the cross-version update
+      - name: Panel healthy after the reinstall
         if: steps.baseline.outputs.ok == 'true'
         run: |
           for i in $(seq 1 45); do
@@ -186,7 +178,7 @@ jobs:
             }
             sleep 2
           done
-          echo "backend never became healthy after the cross-version update" >&2
+          echo "backend never became healthy after the reinstall" >&2
           exit 1
 
       - name: Dump install/update state

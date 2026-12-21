@@ -9,8 +9,8 @@ name: Release Build Smoke Test
 # published as a GitHub pre-release tagged v<VERSION>-dev.<sha7>, so the Cloud
 # release lab can install and upgrade-test a dev commit on a real server
 # before anything is promoted to main. Only the newest few dev builds are
-# kept; older ones and their tags are deleted. Pull-request runs still only
-# prove the build.
+# kept; older ones and their tags are deleted. Rehearse the exact tarball on
+# a disposable VM before publishing it or approving a dev promotion.
 
 # main is deliberately absent from `push`: on a merge to main, release.yml's
 # `build-release` job runs this very script for real moments later, so building
@@ -50,6 +50,7 @@ jobs:
   build-release-smoke:
     name: Build release tarball
     runs-on: ubuntu-latest
+    timeout-minutes: 50
     outputs:
       dev_tag: ${{ steps.dev.outputs.tag }}
     steps:
@@ -86,6 +87,12 @@ jobs:
         env:
           BUILD_ARCH: amd64
         run: bash scripts/build-release.sh
+
+      - name: Rehearse a seeded upgrade from a distinct stable version
+        timeout-minutes: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/test/candidate-upgrade.sh
 
       - name: Save the dev release files
         if: github.event_name == 'push'
