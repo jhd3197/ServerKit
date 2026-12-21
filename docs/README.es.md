@@ -73,20 +73,20 @@ Elige una plantilla o usa tu propio código. Mira ambas formas de desplegar en Y
 
 <!-- BEGIN GENERATED MEASUREMENTS -->
 <p align="center">
-  <img src="images/readme/catalog.es.svg" width="400" alt="Plantillas de apps incluidas 121 · Rutas declaradas 1.245 · Blueprints 109" />
+  <img src="images/readme/catalog.es.svg" width="400" alt="Plantillas de apps incluidas 121 · Rutas declaradas 1.247 · Blueprints 109" />
   <img src="images/readme/build.es.svg" width="400" alt="JS y CSS compilados · gzip 3,87 MB · Desde index.html 0,74 MB · Resto del código 3,13 MB" />
 </p>
 
-Inventario del código **2026-12-16** · Compilación de la interfaz **2026-12-16** · [Definiciones y comandos de reproducción](METRICS.md)
+Inventario del código **2026-12-21** · Compilación de la interfaz **2026-12-21** · [Definiciones y comandos de reproducción](METRICS.md)
 
 <details>
 <summary>Detalles de las mediciones</summary>
 
 | | |
 |---|---|
-| **1.245** declaraciones de rutas del núcleo | en **109** declaraciones de blueprints de `backend/app/api`; inventario del código, sin extensiones |
+| **1.247** declaraciones de rutas del núcleo | en **109** declaraciones de blueprints de `backend/app/api`; inventario del código, sin extensiones |
 | **121** plantillas de apps incluidas | archivos YAML de apps en el directorio raíz; las plantillas de extensiones de bases de datos se cuentan aparte |
-| **6.522** casos de prueba de backend recopilados | recopilación de un checkout limpio; no significa que todos se hayan ejecutado o aprobado |
+| **6.583** casos de prueba de backend recopilados | recopilación de un checkout limpio; no significa que todos se hayan ejecutado o aprobado |
 | **3,87 MB** de JS/CSS en total, comprimido con gzip | incluye módulos diferidos, idiomas y adaptadores de dependencias; excluye fuentes e imágenes |
 | **$0** de licencia | Licencia MIT, sin suscripciones ni tarifas por usuario |
 

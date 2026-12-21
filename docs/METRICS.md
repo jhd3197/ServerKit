@@ -8,14 +8,14 @@ of passing tests, and compressed asset bytes are not a page-load benchmark.
 ## Recorded snapshot
 
 - The [source inventory](measurements/repository.json) was measured on December
-  16, 2026 with Python 3.11.7 on Windows. It records the base revision and
+  21, 2026 with Python 3.11.7 on Windows. It records the base revision and
   a hash of tracked working files, including uncommitted edits. Newly created
   files are outside the route and template counts until Git tracks them.
 - The [production build inventory](measurements/frontend-build.json) was
-  measured on December 16, 2026 on Windows using Node 22.17.0. The local
-  checkout includes the traffic policy editor. After `npm run build`, the
-  44 code assets linked by the HTML totaled 741,192 bytes gzipped. Across
-  all 167 built code assets the total was 3,868,368 bytes gzipped. The JSON
+  measured on December 21, 2026 on Windows using Node 22.17.0. After
+  `npm run build`, the 44 code assets linked by the HTML totaled 742,601 bytes
+  gzipped. Across all 170 built code assets the total was 3,874,741 bytes
+  gzipped. The JSON
   records the content hash and the contribution of each file.
 - Runtime memory and container image bytes are **unmeasured in this snapshot**.
   The previous ~180 MB RAM and 501 MB image figures had no reproducible
@@ -73,7 +73,7 @@ repository root:
 python scripts/measure-repository.py --collect-tests --output docs/measurements/repository.json
 cd frontend
 npm run build
-npm run measure:build -- --output ../docs/measurements/frontend-build.json
+node scripts/measure-build.mjs --output ../docs/measurements/frontend-build.json
 cd ..
 python scripts/update-readme-measurements.py --write
 python scripts/update-readme-measurements.py

@@ -9,7 +9,7 @@
 <text x="24" y="37" font-size="18" font-weight="600">Built JS and CSS · gzip</text>
 <text x="22" y="109" font-size="62" font-weight="600" fill="#60d2f6">3.87 MB</text>
 <rect x="24" y="131" width="352" height="8" rx="4" fill="#444b62"/>
-<rect x="24" y="131" width="67.44" height="8" rx="4" fill="#60d2f6"/>
+<rect x="24" y="131" width="67.46" height="8" rx="4" fill="#60d2f6"/>
 <text x="24" y="170" fill="#b4bdcc">Linked by index.html</text>
 <text x="376" y="170" text-anchor="end" font-weight="600">0.74 MB</text>
 <text x="24" y="198" fill="#b4bdcc">Other code</text>
