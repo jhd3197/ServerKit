@@ -9,6 +9,7 @@ import {
 } from 'react';
 
 import { usePolling } from '../hooks/usePolling';
+import { useServerQuery } from '../hooks/useServerQuery';
 import useRunStream from '../hooks/useRunStream';
 import useServiceLogStream from '../hooks/useServiceLogStream';
 import { SOCKET_EVENTS } from '../constants/events';
@@ -16,6 +17,7 @@ import api from '../services/api';
 import {
     boundOperationHistory,
     isActiveOperation,
+    normalizeJobOperation,
     normalizeOperations,
     operationKey,
     operationNeedsAttention,
@@ -107,10 +109,24 @@ export function OperationsProvider({ children }) {
         () => operations.filter(operationNeedsAttention),
         [operations],
     );
-    const selectedOperation = useMemo(
+    const recentOperation = useMemo(
         () => operations.find((operation) => operationKey(operation) === selectedKey) || null,
         [operations, selectedKey],
     );
+    // Links from a preview may outlive the first page of Jobs. Fetch only the
+    // selected admin job and keep the normal history limit intact.
+    const olderJobId = canReadJobs && !collapsed && !recentOperation && selectedKey?.startsWith('job:')
+        ? selectedKey.slice(4) : null;
+    const olderJob = useServerQuery(
+        ['operation-job', user?.id, olderJobId],
+        async () => normalizeJobOperation((await api.getJob(olderJobId))?.job),
+        { enabled: Boolean(olderJobId) },
+    );
+    usePolling(olderJob.refetch, REFRESH_MS, {
+        enabled: Boolean(olderJobId) && isActiveOperation(olderJob.data),
+        immediate: false,
+    });
+    const selectedOperation = recentOperation || (olderJobId ? olderJob.data : null);
     const selectedRunKind = selectedOperation?.runKind;
     const selectedRunId = selectedOperation?.id;
     const selectedRunStatus = selectedOperation?.status;

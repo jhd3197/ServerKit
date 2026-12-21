@@ -49,3 +49,15 @@ test('without job access poll during the startup window or a pending build, then
     assert.equal(previewRows([{ ...preview, status: 'unavailable' }], {}, [])[0].refresh, false);
     assert.deepEqual(previewRows([], requests, [job]), []);
 });
+
+test('a reloaded job survives an empty operations feed and supersedes a stale local request', () => {
+    const persisted = { id: 'webhook', kind: 'preview.destroy', status: 'pending' };
+    const queued = { ...preview, job: persisted };
+    assert.equal(previewRows([queued], {}, [])[0].job, persisted);
+    const [updated] = previewRows([queued], requests, [job], 70_000);
+    assert.equal(updated.job, persisted);
+    assert.equal(updated.refresh, true);
+    const [pruned] = previewRows([{ ...preview, job: null }], requests, [job], 70_000);
+    assert.equal(pruned.job, null);
+    assert.equal(pruned.refresh, false);
+});

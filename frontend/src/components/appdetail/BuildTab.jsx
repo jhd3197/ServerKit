@@ -16,6 +16,7 @@ import { Card as SharedCard } from '@/components/ui/card';
 import { CardHeader as SharedCardHeader, CardFooter as SharedCardFooter } from '@/components/ui/card';
 import { formatDateTime } from '@/utils/intl';
 import { formatDuration } from '@/utils/serviceTypes';
+import { rollbackScope } from './rollbackScope';
 
 const BuildTab = ({ appId, app }) => {
     const { t } = useTranslation();
@@ -25,6 +26,7 @@ const BuildTab = ({ appId, app }) => {
     const [buildConfig, setBuildConfig] = useState(null);
     const [detection, setDetection] = useState(null);
     const [deployments, setDeployments] = useState([]);
+    const [liveVersion, setLiveVersion] = useState(null);
     const [loading, setLoading] = useState(true);
     const [building, setBuilding] = useState(false);
     const [deploying, setDeploying] = useState(false);
@@ -80,6 +82,7 @@ const BuildTab = ({ appId, app }) => {
             }
 
             setDeployments(deploymentsRes.deployments || []);
+            setLiveVersion(deploymentsRes.current?.version ?? null);
 
         } catch (err) {
             setError(err.message);
@@ -154,11 +157,16 @@ const BuildTab = ({ appId, app }) => {
         }
     }
 
-    async function handleRollback(version = null) {
-        const rollbackMsg = version
-            ? `Rollback to version ${version}? This will replace the current deployment.`
-            : 'Rollback to previous deployment?';
-        const confirmed = await confirmBuild({ titleKey: 'app.buildTab.rollback', title: 'Rollback', message: rollbackMsg, variant: 'warning' });
+    async function handleRollback(version, scope) {
+        const confirmed = await confirmBuild({
+            title: t('app.buildTab.rollbackVersions', 'Roll back {{name}} from v{{liveVersion}} to v{{version}}?', {
+                name: app.name, liveVersion, version,
+            }),
+            message: scope,
+            details: t('app.buildTab.rollbackData', 'This does not restore earlier panel settings, persistent files or databases. Check that the older code works with the current data before proceeding.'),
+            confirmText: t('app.buildTab.rollback', 'Rollback'),
+            variant: 'warning',
+        });
         if (!confirmed) return;
 
         setDeploying(true);
@@ -181,6 +189,8 @@ const BuildTab = ({ appId, app }) => {
     if (loading) {
         return <EmptyState loading loadingVariant="form" title={t('app.buildTab.loadingBuildConfiguration', 'Loading build settings…')} />;
     }
+
+    const history = deployments.map(dep => ({ ...dep, scope: rollbackScope(app, dep, t) }));
 
     return (
         <div className="build-tab">
@@ -262,7 +272,7 @@ const BuildTab = ({ appId, app }) => {
                 <SharedCard variant="legacy" className="card">
                     <h3>{t('app.buildTab.deploymentHistory', 'Deployment history')}</h3>
                     <div className="deployments-list">
-                        {deployments.map(dep => (
+                        {history.map(dep => (
                             <div key={dep.version} className={`deployment-item ${dep.status === 'live' ? 'current' : ''}`}>
                                 <div className="deployment-info">
                                     <span className="deployment-version">v{dep.version}</span>
@@ -276,8 +286,11 @@ const BuildTab = ({ appId, app }) => {
                                     <Button
                                         variant="outline"
                                         size="sm"
-                                        onClick={() => handleRollback(dep.version)}
-                                        disabled={deploying}
+                                        onClick={() => handleRollback(dep.version, dep.scope)}
+                                        disabled={deploying || building || !liveVersion || !dep.scope}
+                                        disabledReason={!liveVersion
+                                            ? t('app.buildTab.noLiveRelease', 'There is no live deployment to roll back.')
+                                            : !dep.scope ? t('app.buildTab.noRollbackArtifact', 'This deployment has no image or commit to restore.') : undefined}
                                     >
                                         {t('app.buildTab.rollback', 'Rollback')}
                                     </Button>

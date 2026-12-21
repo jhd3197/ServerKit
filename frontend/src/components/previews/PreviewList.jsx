@@ -37,7 +37,7 @@ const PreviewPanel = ({ appId }) => {
     const [requests, setRequests] = useState({});
     const [savedSettings, setSettings] = useState(null);
     const config = useServerQuery(['preview-settings', appId], () => api.getPreviewSettings(appId));
-    const list = useServerQuery(['previews', appId], () => api.getPreviews(appId));
+    const list = useServerQuery(['previews', appId, isAdmin], () => api.getPreviews(appId));
     const settings = savedSettings ?? config.data;
     const previews = previewRows(list.data?.previews || [], requests, isAdmin ? operations : []);
     const [saving, setSaving] = useState(false);
@@ -282,7 +282,7 @@ const PreviewPanel = ({ appId }) => {
                                     )}
                                     {p.expiry && <span>{t('app.settingsTab.expires', 'Expires')} <time dateTime={p.expiry}>{formatDateTime(p.expiry)}</time></span>}
                                 </div>
-                                {p.job && (
+                                {isAdmin && p.job && (
                                     <div className="preview-item__meta">
                                         <span>{p.job.kind === 'preview.destroy'
                                             ? t('app.previewList.destroyPreview', 'Delete preview')
@@ -294,7 +294,7 @@ const PreviewPanel = ({ appId }) => {
                                     </div>
                                 )}
                                 {p.status_reason && <p className="preview-settings__hint">{p.status_reason}</p>}
-                                {p.job?.error && p.job.error !== p.status_reason && <p className="preview-settings__hint">{p.job.error}</p>}
+                                {isAdmin && p.job?.error && p.job.error !== p.status_reason && <p className="preview-settings__hint">{p.job.error}</p>}
                                 {p.status === 'unavailable' && !p.status_reason && (
                                     <p className="preview-settings__hint">
                                         {t('app.previewList.noRuntime', 'No provisioned runtime is recorded for this preview. Its URL is unavailable.')}

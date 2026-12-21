@@ -13,8 +13,8 @@ from app.models.application_preview import ApplicationPreview
 from app.services.preview_service import PreviewService
 from app.api._access import require_app
 from app.api._request import json_object
-from app.middleware.rbac import developer_required
-from app.services.previews.requests import enqueue, validate_request
+from app.middleware.rbac import developer_required, get_current_user
+from app.services.previews.requests import current_jobs, enqueue, validate_request
 from app.services.previews.plan import PreviewError
 from app.exceptions import ValidationError
 
@@ -30,7 +30,14 @@ def list_previews(app_id):
         ApplicationPreview.application_id == app_id,
         ApplicationPreview.status != ApplicationPreview.STATUS_DESTROYED,
     ).order_by(ApplicationPreview.pr_number.desc()).all()
-    return jsonify({'previews': [p.to_dict() for p in previews]}), 200
+    rows = [p.to_dict() for p in previews]
+    # Mirror the Jobs API. Preview readers without panel admin access see
+    # runtime details only, and no job payload or request token is serialized.
+    if get_current_user().is_admin:
+        jobs = current_jobs(app_id, previews)
+        for row, preview in zip(rows, previews):
+            row['job'] = jobs.get((preview.request_token, f'preview.{preview.requested_action}'))
+    return jsonify({'previews': rows}), 200
 
 
 @previews_bp.route('/<int:app_id>/previews/settings', methods=['GET'])

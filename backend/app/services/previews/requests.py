@@ -1,6 +1,7 @@
 """Short request reservations, separate from long-running deployment locks."""
 import uuid
 from app import db
+from app.jobs.models import Job
 from app.models.application_preview import ApplicationPreview
 from app.jobs.service import JobService
 from app.services.deploy_lock import deploy_lock
@@ -27,7 +28,28 @@ def enqueue(app_id, pr, action='create'):
         return JobService.enqueue('preview.' + action, {
             'application_id': app_id, 'preview_id': row.id, 'pr': pr,
             'request_token': row.request_token,
-        }, max_attempts=1, owner_type='application', owner_id=str(app_id))
+        }, max_attempts=1, owner_type='application', owner_id=str(app_id),
+            correlation_id=row.request_token)
+
+
+def current_jobs(app_id, previews):
+    """Resolve the current reservation only, including webhook submissions.
+
+    The indexed correlation id follows the reservation through a job retry.
+    Older jobs and pruned history have no exact match. Never guess by PR or time.
+    """
+    tokens = [row.request_token for row in previews if row.request_token]
+    if not tokens:
+        return {}
+    jobs = Job.query.with_entities(Job.correlation_id, Job.kind, Job.id, Job.status).filter(
+        Job.owner_type == 'application', Job.owner_id == str(app_id),
+        Job.kind.in_(('preview.create', 'preview.destroy')),
+        Job.correlation_id.in_(tokens),
+    )
+    return {
+        (job.correlation_id, job.kind): {'id': job.id, 'kind': job.kind, 'status': job.status}
+        for job in jobs
+    }
 
 
 def current(payload):
