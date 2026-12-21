@@ -17,6 +17,7 @@ from typing import Dict, List, Optional
 from pathlib import Path
 
 from app import paths
+from app.services.backup_artifacts import require_readable_dump
 
 
 class DatabaseSyncService:
@@ -276,11 +277,16 @@ class DatabaseSyncService:
                 else:
                     import_file = dump_file
 
-                # Step 3: Drop and recreate target database
-                cls._run_mysql(
-                    f"DROP DATABASE IF EXISTS `{target_db}`",
-                    host=target_host, user=target_user, password=target_password
-                )
+                require_readable_dump(import_file)
+                # A partial dump contains DROP TABLE for its included tables.
+                # Dropping the entire target would destroy excluded live rows.
+                if not options.get('exclude_tables'):
+                    dropped = cls._run_mysql(
+                        f"DROP DATABASE IF EXISTS `{target_db}`",
+                        host=target_host, user=target_user, password=target_password
+                    )
+                    if not dropped['success']:
+                        return dropped
 
                 # Step 4: Restore to target
                 restore_result = cls.restore_snapshot(
@@ -327,26 +333,16 @@ class DatabaseSyncService:
         try:
             with open(input_file, 'r', encoding='utf-8', errors='replace') as infile:
                 with open(output_file, 'w', encoding='utf-8') as outfile:
-                    current_table = None
-
                     for line in infile:
-                        # Track current table for truncation
-                        if line.startswith('INSERT INTO'):
-                            match = re.search(r'INSERT INTO `?(\w+)`?', line)
-                            if match:
-                                current_table = match.group(1)
-
-                        # Skip inserts for truncated tables
-                        if current_table and truncate_tables:
-                            table_name = current_table
-                            if new_prefix:
-                                # Check both old and new prefix versions
-                                for prefix in ['wp_', new_prefix]:
-                                    for t in truncate_tables:
-                                        if table_name == f'{prefix}{t}' or table_name == t:
-                                            # Skip this INSERT
-                                            if line.startswith('INSERT INTO'):
-                                                continue
+                        # A normal promotion keeps its prefix. Exact table names
+                        # must still truncate rows even with no prefix rewrite.
+                        if truncate_tables and line.startswith('INSERT INTO'):
+                            match = re.match(r'INSERT INTO `?([\w-]+)`?', line)
+                            if match and any(
+                                match.group(1) in (name, f'wp_{name}', f'{new_prefix or ""}{name}')
+                                for name in truncate_tables
+                            ):
+                                continue
 
                         # Table prefix replacement
                         if new_prefix and 'wp_' in line:
@@ -732,6 +728,7 @@ class DatabaseSyncService:
                     import_file = dump_file
 
                 # Step 3: Import into target container
+                require_readable_dump(import_file)
                 import_result = cls.import_to_container(
                     compose_path=target_compose_path,
                     snapshot_path=import_file,
