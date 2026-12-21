@@ -20,6 +20,13 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ## [Unreleased]
 
+### Fixed
+
+- The updater now reads the full Docker container list. A match at the start of a long list could previously send an all-Docker installation down the host update path.
+- The image freshness check can read the complete Immich machine-learning tag history. Where the tag list is the only source, the check requires a complete list and a matching pin before reporting it as current.
+
+## [1.12.1] - 2026-12-21
+
 ### Upgrade notes
 
 - Panel links require an administrator and HTTPS. Configure [private peers](SECURITY.md#before-upgrading-linked-panels) before updating.
@@ -1139,7 +1146,8 @@ require their matching extensions. Review the installed extensions after updatin
 - Established the earliest published panel release covered by this backfill, with the Flask/React control panel, application and database management, Docker operations, backups and server monitoring.
 - Moved the agent into the separate serverkit-agent repository and introduced a dedicated panel release workflow.
 
-[Unreleased]: https://github.com/jhd3197/ServerKit/compare/v1.12.0...dev
+[Unreleased]: https://github.com/jhd3197/ServerKit/compare/v1.12.1...dev
+[1.12.1]: https://github.com/jhd3197/ServerKit/releases/tag/v1.12.1
 [1.12.0]: https://github.com/jhd3197/ServerKit/releases/tag/v1.12.0
 [1.11.4]: https://github.com/jhd3197/ServerKit/releases/tag/v1.11.4
 [1.11.0]: https://github.com/jhd3197/ServerKit/releases/tag/v1.11.0

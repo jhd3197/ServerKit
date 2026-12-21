@@ -19,7 +19,7 @@ after the review. A passing fixture verifies the named case only.
 | Performance | A Go service, a named Rust crate and a Rust project with multiple binaries passed [real Docker build and HTTP checks](../../backend/tests/test_real_buildpack_docker.py) on Linux amd64. The [measurement protocol](../METRICS.md) now covers filesystem use and device I/O. | Run the small-host protocol with a neighboring app. Publish measurements only after collecting them. |
 
 Before promotion, check the release workflows for the candidate commit, review
-the [upgrade notes](../../CHANGELOG.md#unreleased) and reconcile private reports
+the [upgrade notes](../../CHANGELOG.md#upgrade-notes) and reconcile private reports
 in the maintainer queue. Keep report details and correspondence out of this file.
 
 ### Additional rehearsals
@@ -30,6 +30,29 @@ in the maintainer queue. Keep report details and correspondence out of this file
 - **Browser to worker.** Two simultaneous reads on the first visit to Protection returned a duplicate-policy error on four of six fresh service pages. After [the fix](../../backend/tests/test_backup_protection.py), all 24 first reads for 12 fresh services succeeded without retries. In the built UI, a test operator selected **Back up now** and **Run drill now**. A real Linux worker completed both jobs. All three files (65,574 bytes) matched the original hashes. The originals were unchanged and the scratch copy was removed. After a hard refresh the badge read **Passed**.
 - **Authelia upgrade.** A manual 4.39.27 to 4.39.28 migration on Linux amd64 copied all five files from the stopped installation into the new volume layout. Custom settings and SQLite data survived. A synthetic login passed before migration, after migration and after restart. The three successful login records were retained. This exercise covered one SQLite setup without MFA or live traffic.
 - **WordPress.** On a disposable WordPress 7.2 site, Two Factor 0.17.0 reported zero, one and then two enrolled administrators out of two. An enrolled subscriber did not change the count. On two separate sites running MySQL 8.4, a database promotion updated the title and post, preserved a newer order in an excluded fixture table and cleared a selected log table. Database rollback recovered the original values without modifying staging. A separate run with an unusable snapshot directory stopped before changing either site. The order table was synthetic. Run a separate WooCommerce pilot before relying on this for a store.
+
+### Follow-up on the scheduled checks
+
+The [21 December compatibility run](https://github.com/jhd3197/ServerKit/actions/runs/50743992410)
+completed with 48 of 52 checks passing. Debian 12 failed the all-Docker detection
+test. With an early match, the reader could close the pipe before Docker
+finished writing. In a local regression test this returned a failure even
+though the backend was present. The updater now reads the entire list and
+preserves errors from Docker. All 93 updater cases and a separate Debian 12
+container quick run passed. The original run did not capture the pipe status.
+
+Three provisioning probes still need separate follow-up. Manjaro reported a
+package file conflict. The SLES 15 proxy lacked a C++ compiler and openSUSE
+Tumbleweed failed a native build. The suite deliberately builds gevent from
+source to test compiler support, although the panel no longer requires it.
+These probes alone do not establish the outcome of a full panel installation.
+
+The [daily report](https://github.com/jhd3197/ServerKit/actions/runs/50746435137)
+could not evaluate the Immich machine-learning image. The registry served
+236,263 distinct tags across 237 pages. The checker now allows up to 400
+pages for that image and keeps the 100-page limit elsewhere. The live rerun
+found the pinned v3.4.1 and v4.0.0. That is one major version apart, below
+the policy threshold of two. No image version changed.
 
 ## Decision
 
