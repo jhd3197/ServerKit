@@ -93,6 +93,36 @@ def test_detect_go(tmp_path):
     assert plan['build_command'] == 'go build -o /app/server ./...'
 
 
+@pytest.mark.parametrize(('manifest', 'binary'), [
+    ('[package]\nname = "orders-api"', 'orders-api'),
+    ('[package]\nname = "demo"\n[[bin]]\nname = "serve"', 'serve'),
+    ('[package]\nname = "demo"\ndefault-run = "web"\n'
+     '[[bin]]\nname = "worker"\n[[bin]]\nname = "web"', 'web'),
+])
+def test_rust_starts_selected_binary_in_runtime_directory(tmp_path, manifest, binary):
+    (tmp_path / 'Cargo.toml').write_text(manifest, encoding='utf-8')
+    plan = BuildpackService.detect(str(tmp_path))
+    assert plan['start_command'] == f'./{binary}'
+    dockerfile = BuildpackService.generate_dockerfile(plan)
+    assert 'WORKDIR /app\nCOPY --from=build /src/target/release/ /app/' in dockerfile
+    assert f'CMD ["sh", "-c", "./{binary}"]' in dockerfile
+
+
+def test_rust_ambiguous_binary_requires_selection(tmp_path):
+    (tmp_path / 'Cargo.toml').write_text(
+        '[package]\nname = "demo"\n[[bin]]\nname = "web"\n[[bin]]\nname = "worker"')
+    plan = BuildpackService.detect(str(tmp_path))
+    assert plan['builder'] == 'unknown' and not plan['start_command']
+    assert 'default-run' in ' '.join(plan['notes'])
+
+
+def test_rust_legacy_path_and_custom_start():
+    plan = {'language': 'rust', 'start_command': './target/release/app'}
+    assert 'CMD ["sh", "-c", "./app"]' in BuildpackService.generate_dockerfile(plan)
+    plan['start_command'] = './server --port 8000'
+    assert 'CMD ["sh", "-c", "./server --port 8000"]' in BuildpackService.generate_dockerfile(plan)
+
+
 def test_detect_static(tmp_path):
     (tmp_path / 'index.html').write_text('<html></html>', encoding='utf-8')
 
