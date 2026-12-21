@@ -49,7 +49,7 @@ from app.middleware.rbac import (
 )
 from app.error_reporting import unexpected_response
 from app.exceptions import (
-    PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
+    ConflictError, PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
 )
 from app.api._access import require_app
 from app.api._request import json_object
@@ -2313,7 +2313,7 @@ def drill_app_backup(app_id):
     try:
         job = BackupDrillService.request_drill(policy)
     except BackupDrillError as exc:
-        return jsonify({'error': str(exc)}), 409
+        raise ConflictError(str(exc)) from exc
     return jsonify({'success': True, 'job_id': job.id}), 202
 
 

@@ -7,14 +7,13 @@ from unittest.mock import Mock
 import pytest
 
 from app import db
-from app.models.application import Application
 from app.models.promotion_job import PromotionJob
 from app.models.wordpress_site import WordPressSite
 from app.services import promotion_files
 from app.services.db_sync_service import DatabaseSyncService as Sync
 from app.services.environment_docker_service import EnvironmentDockerService
 from app.services.environment_pipeline_service import EnvironmentPipelineService as Pipeline
-from factories import make_user
+from factories import make_application, make_user
 
 
 @pytest.fixture
@@ -26,9 +25,8 @@ def sites(app, tmp_path, monkeypatch):
         plugins = root / 'wp-content' / 'plugins'
         plugins.mkdir(parents=True)
         (plugins / 'example.php').write_text(name)
-        application = Application(name=name, app_type='wordpress', user_id=user.id, root_path=str(root))
-        db.session.add(application)
-        db.session.flush()
+        application = make_application(db, name=name, app_type='wordpress', user_id=user.id,
+                                       root_path=str(root), compose_file=None, docker_image=None)
         site = WordPressSite(application_id=application.id, environment_type=name, db_name=name)
         db.session.add(site)
         sites.append(site)
