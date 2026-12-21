@@ -63,6 +63,41 @@ set +e +u   # hand control back to the harness; tests re-arm set -e per subshell
 
 printf '\nupdate.sh unit tests\n\n'
 
+if (
+    set -Eeuo pipefail
+    RELEASE_VERSION=""
+    curl() {
+        case "$*" in
+            *api.github.com*) return 22 ;;
+            *) printf 'https://github.com/example/panel/releases/tag/v1.12.1' ;;
+        esac
+    }
+    [ "$(remote_release_tag)" = v1.12.1 ]
+); then
+    ok "latest release resolves by redirect when the API is unavailable"
+else
+    bad "latest release depended on the API despite a valid redirect"
+fi
+if (
+    set -Eeuo pipefail
+    RELEASE_VERSION=""
+    curl() {
+        case "$*" in
+            *api.github.com*) printf '{"id":13,"tag_name":"v1.12.0","name":"Release"}' ;;
+            *) printf 'https://github.com/example/panel/releases/latest' ;;
+        esac
+    }
+    [ "$(remote_release_tag)" = v1.12.0 ] || exit 1
+    curl() { return 22; }
+    [ -z "$(remote_release_tag)" ] || exit 1
+    RELEASE_VERSION=v1.12.1-dev.abcdef0
+    [ "$(remote_release_tag)" = "$RELEASE_VERSION" ]
+); then
+    ok "missing redirect uses the API, unavailable sources stay empty, explicit pins win"
+else
+    bad "release fallback or pinned version regression"
+fi
+
 # --------------------------------------------------------------------------
 # T1 — the headline regression: refresh_config must NOT die when the live
 # nginx has no serverkit.conf (HTTP-only boxes). This is the exact 1.7.0

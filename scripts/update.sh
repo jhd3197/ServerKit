@@ -308,8 +308,21 @@ remote_release_tag() {
         printf '%s' "$RELEASE_VERSION"
         return 0
     fi
-    curl -sf "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null \
-        | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true
+    # Use the same public redirect as install.sh. Shared runners can exhaust
+    # the unauthenticated API quota even when the release is downloadable.
+    local url tag
+    url="$(curl -fsSLI --connect-timeout 5 --max-time 20 --retry 2 \
+        -o /dev/null -w '%{url_effective}' "https://github.com/${GITHUB_REPO}/releases/latest" \
+        2>/dev/null)" || url=""
+    tag="${url##*/releases/tag/}"
+    if [[ "$tag" != "$url" && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf '%s' "$tag"
+        return 0
+    fi
+    curl -fsS --connect-timeout 5 --max-time 20 --retry 2 \
+        "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null \
+        | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' \
+        | head -1 || true
 }
 
 # Return 0 when the install is already at the target version/ref (the caller
@@ -2161,6 +2174,12 @@ preflight_check
 OLD_VERSION="$(local_version)"
 if [ "$USE_RELEASE" = "1" ]; then
     UPDATE_MODE="release"
+    # Resolve once for both the comparison and the download. Offline updates
+    # take their installed version from the archive and never need GitHub.
+    if [ -z "$SERVERKIT_OFFLINE_TARBALL" ]; then
+        RELEASE_VERSION="$(remote_release_tag)"
+        [ -n "$RELEASE_VERSION" ] || halt "Could not determine the latest release. Pin --release vX.Y.Z or use SERVERKIT_OFFLINE_TARBALL."
+    fi
 elif [ -n "$TARGET_BRANCH" ]; then
     UPDATE_MODE="branch:$TARGET_BRANCH"
 else
@@ -2174,12 +2193,7 @@ ensure_bluegreen_layout
 NEXT_DIR="$(next_real_dir)"
 
 if [ "$USE_RELEASE" = "1" ]; then
-    if [ -z "$RELEASE_VERSION" ]; then
-        RELEASE_VERSION="$(curl -sf "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" \
-            | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-        [ -n "$RELEASE_VERSION" ] || halt "Could not determine the latest release"
-    fi
-    step "Updating to release $RELEASE_VERSION"
+    step "Updating to release ${RELEASE_VERSION:-from offline archive}"
     deploy_release "$NEXT_DIR" "$RELEASE_VERSION"
 elif [ -n "$TARGET_BRANCH" ]; then
     step "Updating to branch $TARGET_BRANCH"
