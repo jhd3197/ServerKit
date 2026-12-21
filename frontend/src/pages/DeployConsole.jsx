@@ -3,6 +3,8 @@ import { useParams, useNavigate, Link } from 'react-router-dom';
 import { ArrowLeft, Loader2, CheckCircle2, XCircle, Clock, WifiOff } from 'lucide-react';
 import useDeployJobStream from '../hooks/useDeployJobStream';
 import useEngineInstallTarget from '../hooks/useEngineInstallTarget';
+import { useSetupProgressKey } from '../hooks/useSetupProgressKey';
+import { readSetupProgress, saveSetupProgress } from '../utils/setupProgress';
 import api from '../services/api';
 import PipelineStrip from '../components/deploy-console/PipelineStrip';
 import ConsoleToolbar from '../components/deploy-console/ConsoleToolbar';
@@ -64,6 +66,7 @@ function humanizeTitle(job) {
 export default function DeployConsole() {
     const { t } = useTranslation();
     const { jobId } = useParams();
+    const progressKey = useSetupProgressKey();
     const navigate = useNavigate();
     const { job, lines, isLive, transport, error, loading } = useDeployJobStream(jobId, { includePlan: true });
     const { copy } = useClipboard({ successMessage: t('app.deployConsole.logsCopied', 'Logs copied') });
@@ -218,11 +221,15 @@ export default function DeployConsole() {
         setRetrying(true);
         try {
             const res = await api.retryDeploymentJob(jobId);
-            if (res?.job_id) navigate(`/deployments/${res.job_id}`);
+            if (res?.job_id) {
+                const progress = readSetupProgress(progressKey);
+                if (progress?.jobId === jobId) saveSetupProgress(progressKey, { ...progress, jobId: res.job_id });
+                navigate(`/deployments/${res.job_id}`);
+            }
         } catch {
             setRetrying(false);
         }
-    }, [jobId, navigate]);
+    }, [jobId, navigate, progressKey]);
 
     const meta = STATUS_META[status] || STATUS_META.pending;
     const StatusIcon = meta.icon;

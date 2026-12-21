@@ -636,6 +636,8 @@
             "onlySuccessfulBackupsCanBeRestored": "Only successful backups can be restored",
             "proofThatTheseBackupsCanActually": "Proof that these backups can actually be recovered.",
             "remote": "Remote",
+            "remoteSizeOnly": "Remote size matched",
+            "remoteUnconfirmed": "Remote copy unconfirmed",
             "restoreDrills": "Restore drills",
             "turnOnProtectionOrClickBack": "Turn on protection or click Back up now.",
             "verifyRemoteCopy": "Verify remote copy"
@@ -4757,9 +4759,18 @@
         "protectionStatusCard": {
             "automaticBackups": "Automatic backups",
             "backUpNow": "Back up now",
+            "drillFailed": "Failed",
+            "drillNever": "Never run",
+            "drillOverdue": "Overdue",
+            "drillPassed": "Passed",
+            "drillSkipped": "Skipped for lack of space",
+            "drillUnknown": "Unknown",
+            "lastDrill": "Last restore drill",
             "monthlyCost": "Monthly cost",
             "nextBackup": "Next backup",
             "protection": "Protection",
+            "remoteFailed": "Local backup saved. The remote copy could not be confirmed.",
+            "runDrill": "Run drill now",
             "storageUsed": "Storage used",
             "viewInGlobalBackups": "View in global backups",
             "viewInJobs": "View in Jobs"
@@ -4977,7 +4988,6 @@
             "loadFailed": "Couldn't load the recipe catalog.",
             "memory": "Memory",
             "noHandoffs": "Nothing. This recipe runs unattended.",
-            "noServers": "No running servers. Start one first.",
             "noneMatch": "No recipes match",
             "noneMatchHint": "Try a different search or category.",
             "preflight": "Preflight",
@@ -6640,14 +6650,12 @@
             "recommendedForYou": "Recommended for you",
             "settingUp": "Setting up…",
             "sidebar": "Sidebar",
-            "someExtensionsCouldnTBeInstalled": "Some extensions couldn't be installed. You can retry from the",
             "specs": "Specs",
             "twoFactor": "2FA",
             "useCases": "Use cases",
             "view": "View",
             "visibleOfTotalItems": "{{visible}} of {{total}} items",
-            "weLlInstallWhatYouCheck": "We'll install what you check. Uncheck anything you don't need; you can add it later from Extensions.",
-            "youReAllSet": "Setup complete"
+            "weLlInstallWhatYouCheck": "We'll install what you check. Uncheck anything you don't need; you can add it later from Extensions."
         },
         "sharedVariableGroups": {
             "allGroups": "All groups",

@@ -6,6 +6,10 @@ import IconStepStrip from '../components/IconStepStrip';
 import LevelIllustration from '../components/servers/LevelIllustrations';
 import api from '../services/api';
 import { useToast } from '../contexts/useToast.js';
+import { useAuth } from '../contexts/useAuth.js';
+import { useWalkthroughs } from '../contexts/walkthroughContextValue';
+import { useServerQuery } from '../hooks/useServerQuery';
+import { confirmsConnection } from '../utils/serverTargets';
 import EmptyState from '../components/EmptyState';
 import ErrorState from '../components/ErrorState';
 import Modal from '@/components/Modal';
@@ -422,6 +426,44 @@ const Servers = () => {
     const { t } = useTranslation();
     const navigate = useNavigate();
     const [servers, setServers] = useState([]);
+    const { user } = useAuth();
+    const { activeWalkthrough, activeProgress, completeStep } = useWalkthroughs();
+    const guideStart = activeWalkthrough?.id === 'connect-server' && activeProgress.entry?.started_at;
+    const targetKey = `serverkit.connect-server.${user?.id}`;
+    const [connection, setConnection] = useState(() => {
+        try { return JSON.parse(sessionStorage.getItem(targetKey)); } catch { return null; }
+    });
+    const targetId = guideStart && connection?.start === guideStart && connection?.key === targetKey
+        ? connection.id : null;
+
+    // Both connection methods allocate an ID before the agent actually comes
+    // online. Remember only the ID for this guide, never the pairing material.
+    function trackConnection(id, claimed = false) {
+        if (!guideStart || !id) return;
+        const target = { key: targetKey, start: guideStart, id };
+        setConnection(target);
+        try { sessionStorage.setItem(targetKey, JSON.stringify(target)); } catch { /* memory only */ }
+        if (claimed) {
+            completeStep('connect-server', 'generate-connection');
+            completeStep('connect-server', 'install-agent');
+        }
+    }
+
+    const status = useServerQuery(
+        ['server-connection', targetId, guideStart],
+        () => api.getServerStatus(targetId),
+        { enabled: Boolean(targetId), refetchInterval: 5000 },
+    );
+    useEffect(() => {
+        const server = status.data;
+        if (!confirmsConnection(server, targetId)) return;
+        setServers(rows => rows.map(row => row.id === targetId ? { ...row, ...server } : row));
+        // The installer can also be copied outside the panel.
+        completeStep('connect-server', 'install-agent');
+        completeStep('connect-server', 'confirm-server-online');
+        setConnection(null);
+        try { sessionStorage.removeItem(targetKey); } catch { /* memory only */ }
+    }, [completeStep, status.data, targetId, targetKey]);
     const [groups, setGroups] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
@@ -697,6 +739,7 @@ const Servers = () => {
             {showAddModal && (
                 <AddServerModal
                     groups={groups}
+                    onConnection={trackConnection}
                     onClose={() => setShowAddModal(false)}
                     onCreated={() => {
                         setShowAddModal(false);
@@ -776,7 +819,7 @@ const PairAgentForm = ({ groups, onClose, onClaimed }) => {
         }
         setLoading(true);
         try {
-            await api.claimPairedAgent({
+            const result = await api.claimPairedAgent({
                 pair_code: formattedCode,
                 passphrase: cleanPass,
                 name: name || undefined,
@@ -784,10 +827,7 @@ const PairAgentForm = ({ groups, onClose, onClaimed }) => {
                 trust_fingerprint: true
             });
             toast.success(t('app.servers.agentPairedSuccessfully', 'Agent paired'));
-            window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
-                detail: { type: 'server-paired' },
-            }));
-            onClaimed();
+            onClaimed(result.server.id);
         } catch (err) {
             const status = err.status || err.response?.status;
             if (status === 429) {
@@ -1028,8 +1068,9 @@ const LevelPicker = ({ value, onChange }) => {
     );
 };
 
-const AddServerModal = ({ groups, onClose, onCreated }) => {
+const AddServerModal = ({ groups, onClose, onCreated, onConnection }) => {
     const { t } = useTranslation();
+    const { isAdmin } = useAuth();
     const [mode, setMode] = useState('install');
     const [step, setStep] = useState(1);
     const [groupId, setGroupId] = useState('');
@@ -1055,6 +1096,7 @@ const AddServerModal = ({ groups, onClose, onCreated }) => {
                 requested_level: level,
             });
             setRegistrationData(result);
+            onConnection(result.id);
             setStep(2);
             window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
                 detail: { type: 'server-connection-string-generated' },
@@ -1088,10 +1130,11 @@ const AddServerModal = ({ groups, onClose, onCreated }) => {
     // Rendering them through the centred Dialog primitive left `left: 50%` and
     // the -50% transform applied on top of `right: 0`, which is what pushed the
     // panel half off-screen.
+    const linking = isAdmin && mode === 'link';
     const title = step === 1
-        ? (mode === 'link' ? 'Link to Master Panel' : 'Add Server')
+        ? (linking ? 'Link to Master Panel' : 'Add Server')
         : (mode === 'pair' ? 'Pair Agent' : 'Connect Agent');
-    const subtitle = step === 1 && mode === 'link'
+    const subtitle = step === 1 && linking
         ? 'Make THIS server manageable by another ServerKit panel'
         : step === 2 && mode !== 'pair'
             ? 'Paste the connection string into the agent'
@@ -1126,23 +1169,28 @@ const AddServerModal = ({ groups, onClose, onCreated }) => {
                         >
                             {t('app.servers.pairCode', 'Pair code')}
                         </Button>
-                        <Button variant="unstyled"
-                            type="button"
-                            className={`mode-switcher__tab${mode === 'link' ? ' is-active' : ''}`}
-                            onClick={() => setMode('link')}
-                        >
-                            {t('app.servers.linkPanel', 'Link panel')}
-                        </Button>
+                        {isAdmin && (
+                            <Button variant="unstyled"
+                                type="button"
+                                className={`mode-switcher__tab${linking ? ' is-active' : ''}`}
+                                onClick={() => setMode('link')}
+                            >
+                                {t('app.servers.linkPanel', 'Link panel')}
+                            </Button>
+                        )}
                     </div>
                 )}
 
-                {step === 1 && mode === 'link' ? (
+                {step === 1 && linking ? (
                     <LinkPanelForm onClose={onClose} />
                 ) : step === 1 && mode === 'pair' ? (
                     <PairAgentForm
                         groups={groups}
                         onClose={onClose}
-                        onClaimed={onCreated}
+                        onClaimed={id => {
+                            onConnection(id, true);
+                            onCreated();
+                        }}
                     />
                 ) : step === 1 ? (
                     <form className="server-setup-form" onSubmit={handleCreateServer} data-walkthrough="server-generate-connection">

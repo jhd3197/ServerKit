@@ -1,5 +1,5 @@
 import { Card as SharedCard } from '@/components/ui/card';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import {
@@ -9,6 +9,9 @@ import {
 
 import { Drawer } from '../components/ds';
 import EmptyState from '../components/EmptyState';
+import ErrorState from '../components/ErrorState';
+import { useFleetTargets } from '../hooks/useFleetTargets';
+import { recipeTargetBlocker } from '../utils/serverTargets';
 import SectionIntro from '../components/SectionIntro';
 import FormField from '../components/FormField';
 import { runRecipe, useRecipeCatalog } from '../hooks/useRecipeCatalog';
@@ -76,7 +79,7 @@ export default function Recipes() {
     const { t } = useTranslation();
     const toast = useToast();
     const navigate = useNavigate();
-    const { recipes, source, isLoading, servers, startRun } = useRecipeCatalog();
+    const { recipes, source, isLoading, startRun } = useRecipeCatalog();
 
     const [search, setSearch] = useState('');
     const [category, setCategory] = useState('all');
@@ -87,13 +90,11 @@ export default function Recipes() {
     const [paramValues, setParamValues] = useState({});
     const [starting, setStarting] = useState(false);
 
-    // Reset the drawer target once the server list arrives so the pre-selected
-    // server is always one that exists in the current workspace scope.
-    useEffect(() => {
-        if (!selected || targetId != null) return;
-        const running = servers.find(s => s.status === 'running');
-        setTargetId(running?.id ?? servers[0]?.id ?? null);
-    }, [selected, servers, targetId]);
+    const fleet = useFleetTargets(Boolean(selected));
+    const targets = fleet.servers.map(server => ({
+        server,
+        blocked: recipeTargetBlocker(server, selected),
+    }));
 
     const categories = useMemo(() => (
         ['all', ...new Set(recipes.map(r => r.category).filter(Boolean))]
@@ -107,18 +108,16 @@ export default function Recipes() {
         ));
     }, [recipes, search, category]);
 
-    const targetServer = useMemo(
-        () => servers.find(s => String(s.id) === String(targetId)) || null,
-        [servers, targetId],
-    );
+    // Never silently switch to another machine if the selected one disconnects.
+    const targetServer = targets.find(({ server, blocked }) => server.id === targetId && !blocked)?.server;
 
-    const openInstall = useCallback((recipe) => {
+    const openInstall = (recipe) => {
         setSelected(recipe);
-        setTargetId(targetServer?.id ?? servers.find(s => s.status === 'running')?.id ?? null);
+        setTargetId(null);
         setParamValues(Object.fromEntries(
             (recipe.inputs || []).map(i => [i.key, i.placeholder || '']),
         ));
-    }, [servers, targetServer]);
+    };
 
     const selectedRows = useMemo(
         () => preflight(selected?.requirements, targetServer),
@@ -272,26 +271,39 @@ export default function Recipes() {
                     <div className="recipe-install">
                         <FormField label={t('app.recipes.runOn', 'Run on')}>
                             <SharedCard variant="legacy" className="recipe-install__servers card">
-                                {servers.filter(s => s.status === 'running').map(server => (
+                                {targets.map(({ server, blocked }) => (
                                     <SharedButton variant="unstyled"
                                         type="button"
                                         key={server.id}
-                                        className={`recipe-install__server${String(targetId) === String(server.id) ? ' is-on' : ''}`}
+                                        disabled={!!blocked}
+                                        disabledReason={blocked === 'monitor' ? t('app.servers.levelMonitorCannot', 'Cannot run commands, open a terminal or change anything. The panel cannot send it any instructions.')
+                                            : blocked === 'protect' ? t('app.servers.levelProtectCannot', 'Cannot touch Docker, files, packages, services, shell or updates.')
+                                                : undefined}
+                                        aria-pressed={targetServer === server}
+                                        className={`recipe-install__server${targetServer === server ? ' is-on' : ''}`}
                                         onClick={() => setTargetId(server.id)}
                                     >
                                         <span className="recipe-install__radio" aria-hidden="true" />
                                         <span className="recipe-install__srvname">{server.name}</span>
                                         <span className="recipe-install__srvspec">
-                                            {server.cpu_cores ? `${t('app.recipes.vcpuCount', '{{count}} vCPU', { count: server.cpu_cores })} · ` : ''}
-                                            {formatBytes(server.total_memory, { decimals: 0 })}
+                                            {blocked ? (
+                                                blocked === 'offline' ? t('app.agentFleet.offline', 'Offline')
+                                                    : blocked === 'observed' ? t('app.surveyTab.observedReadOnly', 'Observed (read-only)')
+                                                        : t('app.integrityTab.notAvailableOnThisServer', 'Not available on this server')
+                                            ) : (
+                                                <>
+                                                    {server.cpu_cores ? `${t('app.recipes.vcpuCount', '{{count}} vCPU', { count: server.cpu_cores })} · ` : ''}
+                                                    {formatBytes(server.total_memory, { decimals: 0 })}
+                                                </>
+                                            )}
                                         </span>
-                                        {String(targetId) === String(server.id) && <Check size={15} />}
+                                        {targetServer === server && <Check size={15} />}
                                     </SharedButton>
                                 ))}
-                                {!servers.some(s => s.status === 'running') && (
-                                    <p className="recipe-install__nosrv">
-                                        {t('app.recipes.noServers', 'No running servers. Start one first.')}
-                                    </p>
+                                {fleet.error ? (
+                                    <ErrorState compact onRetry={fleet.retry} message={t('app.servers.couldntLoadServers', "Couldn't load servers.")} />
+                                ) : !targets.length && (
+                                    <EmptyState loading={fleet.loading} title={fleet.loading ? t('common.loading', 'Loading…') : t('app.fleetCapacityPanel.noServersPairedYet', 'No servers paired yet.')} />
                                 )}
                             </SharedCard>
                         </FormField>

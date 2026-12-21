@@ -19,6 +19,7 @@ import {
 import ChangeBar from '../components/ds/ChangeBar';
 import ShortcutSheet from '../components/ds/ShortcutSheet';
 import EmptyState from '../components/EmptyState';
+import SetupProgress from '../components/setup/SetupProgress';
 import PluginSlot from '../components/PluginSlot';
 import { DashGrid } from '../components/dashboard/grid/DashGrid';
 import { WidgetLibrary } from '../components/dashboard/grid/WidgetLibrary';
@@ -485,6 +486,7 @@ const Dashboard = () => {
     // the page no longer reserves a right-hand gutter for it.
     return (
         <div className="page-container dashboard-page">
+            {isAdmin && !edit && <SetupProgress />}
             {/* Extension slot: widgets contributed to the top of the dashboard */}
             <PluginSlot name="dashboard.top" />
 

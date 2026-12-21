@@ -4728,7 +4728,6 @@
             "loadFailed": "Tarif kataloğu yüklenemedi",
             "memory": "Bellek",
             "noHandoffs": "Hiçbir şey — bu tarif katılımsız çalışır.",
-            "noServers": "Çalışan sunucu yok. Önce bir tane başlatın.",
             "noneMatch": "Eşleşen tarif yok",
             "noneMatchHint": "Farklı bir arama veya kategori deneyin.",
             "preflight": "Ön kontrol",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "Sizin için önerilenler",
             "settingUp": "Kuruluyor…",
             "sidebar": "Kenar çubuğu",
-            "someExtensionsCouldnTBeInstalled": "Bazı uzantılar yüklenemedi. adresinden tekrar deneyebilirsiniz.",
             "specs": "Özellikler",
             "twoFactor": "İki faktörlü",
             "useCases": "Kullanım Durumları",
             "view": "Görüş",
             "visibleOfTotalItems": "{{visible}} / {{total}} öğe",
-            "weLlInstallWhatYouCheck": "Kontrol ettiğiniz şeyi yükleyeceğiz. İhtiyacınız olmayan her şeyin işaretini kaldırın; bunları daha sonra Uzantılar'dan ekleyebilirsiniz.",
-            "youReAllSet": "Artık hazırsınız"
+            "weLlInstallWhatYouCheck": "Kontrol ettiğiniz şeyi yükleyeceğiz. İhtiyacınız olmayan her şeyin işaretini kaldırın; bunları daha sonra Uzantılar'dan ekleyebilirsiniz."
         },
         "sharedVariableGroups": {
             "allGroups": "Tüm gruplar",

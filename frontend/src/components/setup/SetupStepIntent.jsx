@@ -1,35 +1,10 @@
 import { useState } from 'react';
-import { Globe, Code, Server, GitBranch, Check } from 'lucide-react';
+import { Check } from 'lucide-react';
+import { USE_CASE_OPTIONS } from './useCaseOptions';
 
 import { useTranslation } from 'react-i18next';
+import { translateLabel } from '../../i18n/labels';
 import { Button as SharedButton } from '@/components/ui/button';
-
-const USE_CASE_OPTIONS = [
-    {
-        id: 'wordpress',
-        labelKey: 'app.setupStepIntent.wordpressSites', label: 'WordPress sites',
-        descriptionKey: 'app.setupStepIntent.blogsStoresContentSitesWithManaged', description: 'Blogs, stores, content sites with managed MySQL and PHP',
-        icon: Globe,
-    },
-    {
-        id: 'web-apps',
-        labelKey: 'app.setupStepIntent.webApplications', label: 'Web services',
-        descriptionKey: 'app.setupStepIntent.nodeJsPythonPhpOrDocker', description: 'Node.js, Python, PHP, or Docker-based services',
-        icon: Code,
-    },
-    {
-        id: 'self-hosted',
-        labelKey: 'app.setupStepIntent.selfHostedServices', label: 'Self-hosted services',
-        descriptionKey: 'app.setupStepIntent.nextcloudVaultwardenWikiJsMediaServers', description: 'Nextcloud, Vaultwarden, Wiki.js, media servers',
-        icon: Server,
-    },
-    {
-        id: 'devops',
-        labelKey: 'app.setupStepIntent.devopsMonitoring', label: 'DevOps and monitoring',
-        descriptionKey: 'app.setupStepIntent.ciCdGrafanaPrometheusLogAggregation', description: 'CI/CD, Grafana, Prometheus, log aggregation',
-        icon: GitBranch,
-    },
-];
 
 const SetupStepIntent = ({ selections, onComplete }) => {
     const { t } = useTranslation();
@@ -63,20 +38,22 @@ const SetupStepIntent = ({ selections, onComplete }) => {
                     const Icon = option.icon;
                     const isSelected = selectedSet.has(option.id);
                     return (
-                        <div
+                        <SharedButton variant="unstyled"
                             key={option.id}
+                            type="button"
+                            aria-pressed={isSelected}
                             className={`option-card${isSelected ? ' selected' : ''}`}
                             onClick={() => toggleSelection(option.id)}
                         >
-                            <div className="option-card-check">
+                            <span className="option-card-check">
                                 <Check size={14} />
-                            </div>
-                            <div className="option-card-icon">
+                            </span>
+                            <span className="option-card-icon">
                                 <Icon size={20} />
-                            </div>
-                            <div className="option-card-label">{option.label}</div>
-                            <div className="option-card-desc">{option.description}</div>
-                        </div>
+                            </span>
+                            <span className="option-card-label">{translateLabel(t, option)}</span>
+                            <span className="option-card-desc">{translateLabel(t, option, 'description')}</span>
+                        </SharedButton>
                     );
                 })}
             </div>

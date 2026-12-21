@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../contexts/useAuth.js';
+import { useSetupProgressKey } from '../hooks/useSetupProgressKey';
+import { saveSetupProgress } from '../utils/setupProgress';
 import { Check, ArrowLeft } from 'lucide-react';
 import ServerKitLogo from '../components/ServerKitLogo';
 import SetupStepAccount from '../components/setup/SetupStepAccount';
@@ -25,11 +27,13 @@ const Setup = () => {
     const { t } = useTranslation();
     const { isAuthenticated, completeOnboarding, publicTitle } = useAuth();
     const navigate = useNavigate();
+    const progressKey = useSetupProgressKey();
 
     const [currentStep, setCurrentStep] = useState(1);
     const [accountInfo, setAccountInfo] = useState(null);
     const [useCases, setUseCases] = useState([]);
     const [twoFactorEnabled, setTwoFactorEnabled] = useState(false);
+    const [finishing, setFinishing] = useState(false);
 
     // If user is already authenticated (e.g. page refresh mid-wizard), skip to step 2
     useEffect(() => {
@@ -57,9 +61,10 @@ const Setup = () => {
         setCurrentStep(5);
     }
 
-    async function handleFinish(installedExtensions = [], sidebarPreset = null, securityPosture = 'minimal') {
+    async function handleFinish(installedExtensions = [], sidebarPreset = null, securityPosture = 'minimal', failed = []) {
         await completeOnboarding(useCases, installedExtensions, sidebarPreset, securityPosture);
-        navigate('/');
+        saveSetupProgress(progressKey, { failed, templates: useCases.includes('self-hosted') || useCases.includes('wordpress') });
+        navigate('/', { replace: true });
     }
 
     function handleBack() {
@@ -119,6 +124,8 @@ const Setup = () => {
                         useCases={useCases}
                         twoFactorEnabled={twoFactorEnabled}
                         onFinish={handleFinish}
+                        installing={finishing}
+                        setInstalling={setFinishing}
                     />
                 );
             default:
@@ -141,6 +148,7 @@ const Setup = () => {
                     <Button
                         variant="ghost"
                         className="btn-wizard-prev setup-back-action"
+                        disabled={finishing}
                         onClick={handleBack}
                     >
                         <ArrowLeft size={16} />

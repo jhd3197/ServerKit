@@ -4728,7 +4728,6 @@
             "loadFailed": "Không thể tải danh mục công thức",
             "memory": "Bộ nhớ",
             "noHandoffs": "Không có gì — công thức này chạy tự động.",
-            "noServers": "Không có máy chủ nào đang chạy. Hãy khởi động một máy chủ trước.",
             "noneMatch": "Không có công thức nào khớp",
             "noneMatchHint": "Thử tìm kiếm hoặc danh mục khác.",
             "preflight": "Kiểm tra trước chạy",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "Được đề xuất cho bạn",
             "settingUp": "Đang thiết lập…",
             "sidebar": "Thanh bên",
-            "someExtensionsCouldnTBeInstalled": "Không thể cài đặt một số tiện ích mở rộng. Bạn có thể thử lại từ",
             "specs": "Thông số kỹ thuật",
             "twoFactor": "Hai yếu tố",
             "useCases": "Trường hợp sử dụng",
             "view": "Xem",
             "visibleOfTotalItems": "{{visible}} / {{total}} mục",
-            "weLlInstallWhatYouCheck": "Chúng tôi sẽ cài đặt những gì bạn kiểm tra. Bỏ chọn bất kỳ thứ gì bạn không cần — bạn có thể thêm nó sau từ Tiện ích mở rộng.",
-            "youReAllSet": "Bạn đã sẵn sàng"
+            "weLlInstallWhatYouCheck": "Chúng tôi sẽ cài đặt những gì bạn kiểm tra. Bỏ chọn bất kỳ thứ gì bạn không cần — bạn có thể thêm nó sau từ Tiện ích mở rộng."
         },
         "sharedVariableGroups": {
             "allGroups": "Tất cả các nhóm",

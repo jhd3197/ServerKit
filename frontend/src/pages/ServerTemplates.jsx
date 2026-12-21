@@ -1,6 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useId } from 'react';
 import { useTopbarActions } from '@/hooks/useTopbarActions';
 import { useTableSort } from '@/hooks/useTableSort';
+import { useFleetTargets } from '@/hooks/useFleetTargets';
+import { isConnectedTarget } from '@/utils/serverTargets';
 import { useColumnVisibility } from '@/hooks/useColumnVisibility';
 import api from '../services/api';
 import { useToast } from '../contexts/useToast.js';
@@ -232,7 +234,8 @@ const ServerTemplates = () => {
     const [showAssignModal, setShowAssignModal] = useState(false);
     const [selectedTemplate, setSelectedTemplate] = useState(null);
     const [deleteConfirm, setDeleteConfirm] = useState(null);
-    const [servers, setServers] = useState([]);
+    const fleet = useFleetTargets(showAssignModal);
+    const [assigning, setAssigning] = useState(false);
     // null until the first load decides; see loadData.
     const [activeTab, setActiveTab] = useState(null);
 
@@ -288,7 +291,6 @@ const ServerTemplates = () => {
 
     useEffect(() => {
         loadData();
-        api.getServers().then(d => setServers(d.servers || [])).catch(() => {});
     }, [loadData]);
 
     const handleCreate = async () => {
@@ -331,6 +333,7 @@ const ServerTemplates = () => {
     };
 
     const handleAssign = async (templateId, serverId) => {
+        setAssigning(true);
         try {
             await api.assignServerTemplate(templateId, serverId);
             toast.success(t('app.serverTemplates.templateAssigned', 'Template assigned'));
@@ -338,6 +341,8 @@ const ServerTemplates = () => {
             loadData();
         } catch (err) {
             toastError(toast, t('app.serverTemplates.couldntAssign', "Couldn't assign the template."), err);
+        } finally {
+            setAssigning(false);
         }
     };
 
@@ -705,18 +710,22 @@ const ServerTemplates = () => {
             {/* Assign Modal */}
             <Modal
                 open={Boolean(showAssignModal && selectedTemplate)}
-                onClose={() => setShowAssignModal(false)}
+                onClose={() => { if (!assigning) setShowAssignModal(false); }}
                 title={selectedTemplate ? t('app.serverTemplates.assign2', 'Assign {{name}}', { name: selectedTemplate.name }) : t('app.serverTemplates.assignTemplate', 'Assign template')}
             >
-                {selectedTemplate && (
+                {fleet.error ? (
+                    <ErrorState compact onRetry={fleet.retry} message={t('app.servers.couldntLoadServers', "Couldn't load servers.")} />
+                ) : !fleet.servers.length ? (
+                    <EmptyState loading={fleet.loading} title={fleet.loading ? t('common.loading', 'Loading…') : t('app.fleetCapacityPanel.noServersPairedYet', 'No servers paired yet.')} />
+                ) : selectedTemplate && (
                     <>
                         <p>{t('app.serverTemplates.selectAServerToApplyThis', 'Select a server to apply this template:')}</p>
                         <div className="server-select-list">
-                            {servers.map(server => (
-                                <div key={server.id} className="server-select-item" onClick={() => handleAssign(selectedTemplate.id, server.id)}>
-                                    <span className={`status-dot status-dot--${server.status === 'online' ? 'success' : 'danger'}`} />
+                            {fleet.servers.map(server => (
+                                <Button key={server.id} type="button" variant="ghost" disabled={assigning} className="server-select-item" onClick={() => handleAssign(selectedTemplate.id, server.id)}>
                                     <span>{server.name}</span>
-                                </div>
+                                    <Pill kind={isConnectedTarget(server) ? 'green' : 'gray'}>{isConnectedTarget(server) ? t('app.servers.online', 'Online') : t('app.agentFleet.offline', 'Offline')}</Pill>
+                                </Button>
                             ))}
                         </div>
                     </>
