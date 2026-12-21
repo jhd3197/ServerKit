@@ -1853,8 +1853,9 @@ is_docker_deployment() {
     [ -f "$INSTALL_DIR/docker-compose.yml" ] || return 1
     # A usable host venv means this is the hybrid shape — take precedence.
     [ -x "$INSTALL_DIR/venv/bin/python" ] && return 1
-    # The backend container is defined by the all-Docker compose project.
-    docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'serverkit-backend'
+    # Read the whole list. With pipefail, grep -q can close the pipe early
+    # and turn a match into a failed detection when docker receives SIGPIPE.
+    docker ps -a --format '{{.Names}}' 2>/dev/null | grep -x 'serverkit-backend' >/dev/null
 }
 
 dc() {

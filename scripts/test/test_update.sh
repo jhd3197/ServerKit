@@ -153,6 +153,33 @@ else
     bad "is_docker_deployment should pick the docker path for an all-Docker box"
 fi
 
+# The matching row can be in the first batch of a long docker ps response.
+# If the reader exits early, pipefail sees SIGPIPE on the remaining rows.
+if (
+    set -Eeuo pipefail
+    INSTALL_DIR="$t/install"
+    docker() {
+        printf 'serverkit-backend\n'
+        printf 'other-container-%s\n' {1..20000}
+    }
+    is_docker_deployment
+); then
+    ok "is_docker_deployment drains a long container list after an early match"
+else
+    bad "is_docker_deployment lost the first match while docker was still writing"
+fi
+
+if (
+    set -Eeuo pipefail
+    INSTALL_DIR="$t/install"
+    docker() { printf 'serverkit-backend\n'; return 1; }
+    is_docker_deployment
+); then
+    bad "is_docker_deployment accepted output from a failed docker ps"
+else
+    ok "is_docker_deployment preserves a real docker ps error"
+fi
+
 mkdir -p "$t/install/venv/bin"
 printf '#!/bin/sh\n' > "$t/install/venv/bin/python"; chmod +x "$t/install/venv/bin/python"
 if (
