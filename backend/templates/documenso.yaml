@@ -1,6 +1,7 @@
 id: documenso
 name: Documenso
 version: "1.0"
+revision: 2
 description: Open-source document signing platform for sending and signing documents online.
 icon: https://serverkit.ai/imgs/template-icons/documenso.svg
 website: https://documenso.com
@@ -9,6 +10,13 @@ categories:
   - business
   - documents
   - productivity
+
+endpoint:
+  service: documenso
+  protocol: http
+  port_var: HTTP_PORT
+  path: /api/health
+  timeout: 240
 
 variables:
   - name: HTTP_PORT
@@ -74,9 +82,17 @@ compose:
       volumes:
         - documenso-data:/opt/documenso
       depends_on:
-        - db
+        db:
+          condition: service_healthy
       healthcheck:
-        test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:3000/ || exit 1"]
+        test:
+          - CMD
+          - node
+          - -e
+          - >-
+            fetch('http://127.0.0.1:3000/api/health', {redirect: 'error'})
+            .then(response => process.exit(response.ok ? 0 : 1))
+            .catch(() => process.exit(1))
         interval: 30s
         timeout: 10s
         retries: 5
@@ -130,7 +146,7 @@ post_install: |
     docker cp cert.p12 ${APP_NAME}:/opt/documenso/cert.p12
 
   If you set a passphrase in step 2, also set the environment variable
-  NEXT_PRIVATE_SIGNING_LOCAL_FILE_PASSPHRASE to that value and recreate
+  NEXT_PRIVATE_SIGNING_PASSPHRASE to that value and recreate
   the container.
 
   SMTP for email delivery (invites, signing notifications) is left blank.

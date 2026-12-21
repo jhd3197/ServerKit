@@ -1,7 +1,8 @@
 id: authelia
 name: Authelia
-version: "4.39"
-revision: 2
+version: "4.39.28"
+revision: 3
+manual_upgrade_from: ["4.39"]
 description: Authentication and authorization server providing 2FA and SSO
 icon: https://serverkit.ai/imgs/template-icons/authelia.png
 website: https://www.authelia.com
@@ -46,7 +47,8 @@ volumes:
 # Authelia does not start without a configuration file. Secrets are passed
 # through the environment below rather than written here.
 files:
-  - path: /config/configuration.yml
+  # Mount just this file explicitly so the panel keeps the /config volume.
+  - path: configuration.yml
     content: |
       theme: dark
       server:
@@ -80,7 +82,7 @@ requirements:
 compose:
   services:
     authelia:
-      image: authelia/authelia:${VERSION:-4.39}
+      image: authelia/authelia:${VERSION:-4.39.28}
       container_name: ${APP_NAME}
       restart: unless-stopped
       environment:
@@ -89,6 +91,7 @@ compose:
         - AUTHELIA_STORAGE_ENCRYPTION_KEY=${STORAGE_ENCRYPTION_KEY}
       volumes:
         - authelia_config:/config
+        - ./configuration.yml:/config/configuration.yml:ro
       ports:
         - "${HTTP_PORT}:9091"
 

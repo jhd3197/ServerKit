@@ -1,7 +1,9 @@
 """No live listener, Docker daemon, or agent is needed to test template startup."""
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import yaml
 
 from app import db
 from app.models import Application
@@ -12,6 +14,33 @@ from app.services.deployment_runner import DeploymentPlanRunner
 from app.services.docker_service import DockerService
 from app.services.template_service import TemplateService
 from factories import make_user
+
+
+@pytest.mark.parametrize(('name', 'path', 'timeout'), [
+    ('chroma', '/api/v2/heartbeat', 120),
+    ('documenso', '/api/health', 240),
+])
+def test_bundled_application_probes_use_their_health_routes(name, path, timeout):
+    definition = Path(TemplateService.LOCAL_TEMPLATES_DIR) / f'{name}.yaml'
+    template = yaml.safe_load(definition.read_bytes())
+    spec = readiness.readiness_spec(template, {'HTTP_PORT': '18080'})
+    assert (spec['service'], spec['port'], spec['path'], spec['timeout']) == (name, 18080, path, timeout)
+
+
+def test_authelia_render_preserves_named_volume_and_guards_old_installs(tmp_path):
+    definition = Path(TemplateService.LOCAL_TEMPLATES_DIR) / 'authelia.yaml'
+    template = yaml.safe_load(definition.read_bytes())
+    rendered = TemplateService._render_compose_and_files(template, {'DOMAIN': 'ci.example.test'}, str(tmp_path))
+    assert rendered['success']
+    assert 'https://auth.ci.example.test' in rendered['files'][0]['content']
+    compose = yaml.safe_load(rendered['compose_content'])
+    assert 'authelia_config' in compose['volumes']
+    assert compose['services']['authelia']['volumes'] == [
+        'authelia_config:/config', './configuration.yml:/config/configuration.yml:ro',
+    ]
+    conflict = TemplateService.update_conflict(
+        {'template_id': 'authelia', 'template_version': '4.39'}, template)
+    assert 'manual data migration' in conflict
 
 
 @pytest.fixture
