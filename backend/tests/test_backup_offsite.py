@@ -60,6 +60,7 @@ def test_shallow_verify_evidence(app, monkeypatch, md5_match, verified, evidence
     assert run.verified is verified
 
 
+@pytest.mark.usefixtures('registered_job_handlers')
 @pytest.mark.parametrize('fail, expected', [
     ('upload', 'upload_failed'), ('verification', 'verification_failed'), (None, 'verified'),
 ])

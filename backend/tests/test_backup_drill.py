@@ -254,14 +254,13 @@ def test_single_flight_refusal(app, tmp_path):
 
 
 def test_registered_drill_from_api_to_badge(app, client, auth_headers, viewer_headers,
-                                            tmp_path, monkeypatch):
+                                            tmp_path, monkeypatch, registered_job_handlers):
     from app.jobs import registry
-    from app.jobs.builtin_handlers import seed_builtin_schedules
     from app.jobs.models import Job, ScheduledJob
     from app.services.backup_service import BackupService
 
     monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path / 'backups'))
-    seed_builtin_schedules()
+    registered_job_handlers()
     for kind in ('backup.drill.sweep', 'backup.drill.orphan_sweep', 'backup.offsite.verify'):
         assert registry.get(kind)
         assert ScheduledJob.query.filter_by(kind=kind).one().enabled
