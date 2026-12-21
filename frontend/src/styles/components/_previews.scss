@@ -88,6 +88,7 @@
 
 .preview-list__toolbar {
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: $space-3;
@@ -129,7 +130,8 @@
         flex-direction: column;
         gap: $space-2;
         min-width: 0;
-        flex: 1;
+        flex: 1 1 300px;
+        overflow-wrap: anywhere;
     }
 
     &__title {
@@ -183,9 +185,9 @@
 
     &__actions {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: $space-1;
-        flex-shrink: 0;
     }
 }
 
