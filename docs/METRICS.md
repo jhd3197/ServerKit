@@ -167,6 +167,34 @@ observe a deployment and backup while also measuring application response times.
 Use the same hardware, limits, versions, data and workload before/after a fix.
 This sampler measures resource usage, not application latency or throughput.
 
+### Repeat a small-host observation
+
+On a disposable Linux VPS, let startup jobs finish. Record CPU count, RAM,
+database engine, enabled extensions, service count and browser cache state.
+Use a different output name for each run. Start with the browser closed, then
+repeat the same observation with just the dashboard open, then with one
+service detail page open. Keep each page in the foreground for the whole run.
+
+```bash
+python3 scripts/measure-runtime.py --unit serverkit.service --unit nginx.service \
+  --filesystem /opt/serverkit --anonymous-targets \
+  --revision "$RUNNING_SERVERKIT_REVISION" --scenario dashboard-open-warm \
+  --duration 600 --interval 5 --output dashboard-open-warm-01.json
+```
+
+`--filesystem` reads the filesystem containing the supplied path without
+walking the directory. The summary reports minimum free space, peak sampled
+space used and net change in used bytes. These figures include every user
+of the filesystem. Use each cgroup's `io_delta_bytes_by_device` to compare
+read and write activity separately. Missing counters, device changes or
+counter resets produce null deltas where the interval cannot be trusted.
+
+Repeat each case three times. Compare median and p95 memory and CPU, disk
+headroom and per-device I/O under matching conditions. Keep failed runs in
+the report with their reason. `--anonymous-targets` substitutes numbered
+labels and drops cgroup paths and image identifiers. The revision, scenario
+and notes remain verbatim, so avoid identifying details in those fields.
+
 ### Automatic observations in full distro installs
 
 The VM harness and Test Sandbox **full** mode invoke
