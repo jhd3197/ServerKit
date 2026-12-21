@@ -12,7 +12,7 @@ import requests
 
 from app import db
 from app.models.linked_panel import LinkedPanelConfig
-from app.services import linked_panel_agent
+from app.services import linked_panel_agent, panel_transport
 from app.services.linked_panel_agent import AGENT_VERSION, collect_system_info
 
 logger = logging.getLogger(__name__)
@@ -50,12 +50,13 @@ class LinkedPanelService:
         regenerate-token) — the same ``sk_reg_…`` token the Go agent's
         install script consumes.
         """
-        master_url = (master_url or '').strip().rstrip('/')
-        registration_token = (registration_token or '').strip()
-        if not master_url.startswith(('http://', 'https://')):
-            return {'success': False, 'error': 'master_url must start with http:// or https://'}
-        if not registration_token:
+        try:
+            master_url = panel_transport.panel_origin(master_url)
+        except ValueError:
+            return {'success': False, 'error': 'Enter a panel origin such as https://panel.example'}
+        if not isinstance(registration_token, str) or not registration_token.strip():
             return {'success': False, 'error': 'registration_token is required'}
+        registration_token = registration_token.strip()
 
         if LinkedPanelConfig.query.first():
             return {'success': False, 'error': 'This panel is already linked — unlink first'}
@@ -64,7 +65,7 @@ class LinkedPanelService:
         # token for scoped agent credentials (same endpoint the Go agent
         # install script calls).
         try:
-            resp = requests.post(
+            resp = panel_transport.post(
                 f'{master_url}/api/v1/servers/register',
                 json={
                     'token': registration_token,
@@ -74,21 +75,23 @@ class LinkedPanelService:
                 },
                 timeout=REGISTER_TIMEOUT_S,
             )
-        except requests.RequestException as exc:
-            return {'success': False, 'error': f'Cannot reach master panel: {exc}'}
+        except (requests.RequestException, ValueError, OSError):
+            return {'success': False, 'error': 'Master panel unavailable or disallowed by policy'}
 
         if resp.status_code != 200:
-            try:
-                error = resp.json().get('error')
-            except ValueError:
-                error = resp.text[:200]
+            error = ('Invalid or expired registration token' if resp.status_code == 401
+                     else 'Check the panel URL and registration settings')
             return {'success': False,
                     'error': f'Master rejected registration ({resp.status_code}): {error}'}
 
-        data = resp.json()
+        try:
+            data = resp.json()
+        except ValueError:
+            data = None
         required = ('agent_id', 'api_key', 'api_secret', 'server_id')
-        if not all(data.get(k) for k in required):
-            return {'success': False, 'error': f'Unexpected registration response: {data!r}'}
+        if not isinstance(data, dict) or not all(
+                isinstance(data.get(k), str) and data[k] for k in required):
+            return {'success': False, 'error': 'Unexpected registration response'}
 
         cfg = LinkedPanelConfig(
             master_url=master_url,

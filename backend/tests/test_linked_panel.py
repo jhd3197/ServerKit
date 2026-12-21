@@ -58,8 +58,7 @@ def test_link_success_persists_credentials(app, monkeypatch):
         calls['json'] = json
         return _FakeResponse(200, REGISTER_PAYLOAD)
 
-    monkeypatch.setattr(agent.requests, 'post', fake_post)
-    monkeypatch.setattr('app.services.linked_panel_service.requests.post', fake_post)
+    monkeypatch.setattr('app.services.panel_transport.post', fake_post)
 
     with app.app_context():
         result = LinkedPanelService.link('https://master.example/', 'sk_reg_token')
@@ -93,7 +92,7 @@ def test_link_rejects_bad_url(app):
 
 def test_link_master_rejection_surfaces_error(app, monkeypatch):
     monkeypatch.setattr(
-        'app.services.linked_panel_service.requests.post',
+        'app.services.panel_transport.post',
         lambda *a, **k: _FakeResponse(401, {'error': 'Invalid or expired registration token'}),
     )
     with app.app_context():
@@ -105,7 +104,7 @@ def test_link_master_rejection_surfaces_error(app, monkeypatch):
 
 def test_link_twice_refused(app, monkeypatch):
     monkeypatch.setattr(
-        'app.services.linked_panel_service.requests.post',
+        'app.services.panel_transport.post',
         lambda *a, **k: _FakeResponse(200, REGISTER_PAYLOAD),
     )
     with app.app_context():
@@ -117,7 +116,7 @@ def test_link_twice_refused(app, monkeypatch):
 
 def test_unlink_clears_config(app, monkeypatch):
     monkeypatch.setattr(
-        'app.services.linked_panel_service.requests.post',
+        'app.services.panel_transport.post',
         lambda *a, **k: _FakeResponse(200, REGISTER_PAYLOAD),
     )
     with app.app_context():
@@ -139,6 +138,56 @@ def test_api_status_unlinked(client, auth_headers):
 
 def test_api_requires_auth(client):
     assert client.get('/api/v1/linked-panel').status_code in (401, 422)
+
+
+@pytest.mark.parametrize('method', ['post', 'delete'])
+def test_panel_link_changes_require_admin(client, developer_headers, method):
+    response = getattr(client, method)('/api/v1/linked-panel', headers=developer_headers, json={})
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize('origin', [None, 123, 'http://panel.example', 'https://panel.example/sub',
+                                    'https://panel.example?query', 'https://name@panel.example'])
+def test_link_requires_https_origin(app, monkeypatch, origin):
+    monkeypatch.setattr(agent.panel_transport, 'post', lambda *a, **kw: pytest.fail('unexpected request'))
+    assert not LinkedPanelService.link(origin, 'test-registration')['success']
+
+
+def test_panel_private_origin_is_explicit_and_checked_each_time(monkeypatch):
+    from app.utils import safe_http
+    import socket
+
+    def resolve(host, port, **kwargs):
+        return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('10.1.2.3', port))]
+
+    monkeypatch.setattr(socket, 'getaddrinfo', resolve)
+    monkeypatch.setenv('SERVERKIT_ALLOW_PRIVATE_WEBHOOKS', '1')
+    monkeypatch.delenv('SERVERKIT_PRIVATE_PANEL_URLS', raising=False)
+    seen = []
+
+    def record(session, url, **kwargs):
+        seen.append((url, kwargs['headers']['Host'], kwargs['allow_redirects'], session.trust_env))
+        raise safe_http.requests.ConnectionError('test transport stopped')
+
+    monkeypatch.setattr(safe_http.requests.Session, 'post', record)
+    url = 'https://panel.example:8443/api/v1/agent/poll'
+    with pytest.raises(safe_http.UnsafeURLError):
+        agent.panel_transport.post(url)
+    monkeypatch.setenv('SERVERKIT_PRIVATE_PANEL_URLS', 'https://panel.example:8443')
+    with pytest.raises(safe_http.requests.ConnectionError):
+        agent.panel_transport.post(url)
+    monkeypatch.delenv('SERVERKIT_PRIVATE_PANEL_URLS')
+    with pytest.raises(safe_http.UnsafeURLError):
+        agent.panel_transport.post(url)
+    assert seen == [('https://10.1.2.3:8443/api/v1/agent/poll', 'panel.example:8443', False, False)]
+
+
+def test_link_registration_error_is_generic(app, monkeypatch):
+    monkeypatch.setattr(agent.panel_transport, 'post',
+                        lambda *a, **kwargs: _FakeResponse(200, {'name': 'incomplete'}))
+    assert LinkedPanelService.link('https://master.example', 'test-registration') == {
+        'success': False, 'error': 'Unexpected registration response',
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -241,7 +290,7 @@ def test_compose_target_accepts_compose_file_path(tmp_path, monkeypatch):
 
 def test_unknown_action_reported_via_dispatch(monkeypatch):
     posted = {}
-    monkeypatch.setattr(agent.requests, 'post',
+    monkeypatch.setattr(agent.panel_transport, 'post',
                         lambda url, json=None, headers=None, timeout=None:
                         posted.update(json=json) or _FakeResponse(200, {'ok': True}))
     cfg = type('C', (), {'master_url': 'https://m.example'})()

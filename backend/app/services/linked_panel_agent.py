@@ -22,7 +22,7 @@ import socket
 import threading
 import time
 
-import requests
+from app.services import panel_transport
 
 from app import db
 from app.models.linked_panel import LinkedPanelConfig
@@ -75,7 +75,7 @@ class EmbeddedAgentClient:
             try:
                 cfg = self._load_config()
                 if cfg:
-                    requests.post(
+                    panel_transport.post(
                         f'{cfg.master_url}/api/v1/agent/disconnect',
                         headers={'X-Session-Token': token},
                         timeout=CONNECT_TIMEOUT_S,
@@ -121,7 +121,7 @@ class EmbeddedAgentClient:
         signature = hmac.new(
             cfg.api_secret.encode(), message.encode(), hashlib.sha256
         ).hexdigest()
-        resp = requests.post(
+        resp = panel_transport.post(
             f'{cfg.master_url}/api/v1/agent/connect',
             json={
                 'agent_id': cfg.agent_id,
@@ -135,10 +135,10 @@ class EmbeddedAgentClient:
         )
         if resp.status_code != 200:
             raise RuntimeError(
-                f'connect failed ({resp.status_code}): {resp.text[:200]}')
+                f'connect failed ({resp.status_code})')
         data = resp.json()
         if not data.get('success'):
-            raise RuntimeError(f"connect rejected: {data.get('error')}")
+            raise RuntimeError('Panel connection rejected')
         self.session_token = data['session_token']
         self.connected_at = time.time()
         self.last_error = None
@@ -159,7 +159,7 @@ class EmbeddedAgentClient:
                     },
                     'platform': 'linux' if os.name == 'posix' else os.name,
                 }
-            resp = requests.post(
+            resp = panel_transport.post(
                 f'{cfg.master_url}/api/v1/agent/poll',
                 json=body,
                 headers={'X-Session-Token': self.session_token},
@@ -211,7 +211,7 @@ class EmbeddedAgentClient:
                 'duration': time.time() - started,
             }
         try:
-            requests.post(
+            panel_transport.post(
                 f'{cfg.master_url}/api/v1/agent/result',
                 json=result,
                 headers={'X-Session-Token': self.session_token},
