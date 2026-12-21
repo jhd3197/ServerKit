@@ -22,6 +22,12 @@ Before promotion, check the release workflows for the candidate commit, review
 the [upgrade notes](../../CHANGELOG.md#unreleased) and reconcile private reports
 in the maintainer queue. Keep report details and correspondence out of this file.
 
+### Additional rehearsals
+
+- **Panel update.** The [candidate build](https://github.com/jhd3197/ServerKit/actions/runs/50733200285) passed the 1.12.0 to 1.12.1 tarball upgrade including a login before and after cutover. The candidate tarball at `a8869254` had SHA-256 `4ba4900a95c199f7fd8e9424a5893688c2a7d6021ca12fe7245fe858c0a4311b`. The separate [online updater job](https://github.com/jhd3197/ServerKit/actions/runs/50733195780/job/156551598334) failed to resolve the latest release. The updater now tries the public redirect first and falls back to the release API. The live lookup returned v1.12.0. Linux fixtures passed all 91 cases.
+- **Offsite recovery.** A local SeaweedFS 3.85 store received an archive and manifest. After the sender and its files were removed, fresh receivers with empty scratch space and independent SQLite databases used the stored object key and checksums. A corrupted copy of the same length failed the drill. The intact copy restored three files totaling 131,106 bytes. All three hashes matched before cleanup. The test supplied a loopback boto3 client at the storage boundary. This verifies the single-archive path. Cloud configuration, a physically separate host, multipart transfers and incremental recovery remain separate checks.
+- **Catalog startup.** The [four-product Linux run](https://github.com/jhd3197/serverkit-templates/actions/runs/50732725272/job/156550128942) passed on `97c043c9`. Authelia, Chroma and Documenso were ready in 6.1 seconds each. Baserow finished in 153 seconds. The local Baserow run also checked the health API because a UI redirect alone can precede the end of database initialization.
+
 ## Decision
 
 **Make the next maintenance release prove that operators can undo a change.** A site owner selecting “Create a safety backup first” reasonably expects the restore to stop if that backup fails. In a disposable test, the handler proceeded. A separate WordPress promotion test produced the same outcome. These deserve priority over adding more installers.
