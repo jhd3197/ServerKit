@@ -224,6 +224,53 @@ def _coverage(cursor, start, end, level, now):
     return coverage, state
 
 
+def _policy_windows(events, rows, start, end, point_state):
+    """Compare equal numbers of closed, single-policy minutes within the series."""
+    if not isinstance(events, list) or not events:
+        return None
+    minute = timedelta(minutes=1)
+    spans = []
+    try:
+        for i, event in enumerate(reversed(events[-2:])):
+            # Discard both boundary minutes, even on a fast in-place reload.
+            low = max(start, _floor(datetime.fromisoformat(event['since']), 'minute') + minute)
+            high = min(end, _floor(datetime.fromisoformat(event['until']), 'minute')) if i else end
+            if low >= high:
+                break
+            spans.append((event, low, high))
+    except (TypeError, KeyError, ValueError):
+        return None
+    if not spans:
+        return []
+    duration = min(high - low for _, low, high in spans)
+    windows = []
+    for event, _, high in spans:
+        at = high - duration
+        acc = _empty_acc()
+        states = set()
+        while at < high:
+            row = rows.get(at)
+            states.add(point_state(at, row is not None))
+            if row:
+                for key in ('requests', 'status_2xx', 'status_5xx'):
+                    acc[key] += int(getattr(row, key) or 0)
+                _merge_distributions(acc, row.get_distributions())
+            at += minute
+        coverage = ('complete' if states == {'complete'} else
+                    'unknown' if states == {'unknown'} else 'partial')
+        windows.append({
+            'mode': event.get('mode'), 'revision': event.get('revision'),
+            'from': (high - duration).isoformat() + 'Z', 'until': high.isoformat() + 'Z',
+            'minutes': duration // minute, 'coverage': {'state': coverage},
+            'summary': {
+                **{k: acc[k] for k in ('requests', 'status_2xx', 'status_5xx')},
+                'upstream_p95_ms': percentile(acc['upstream'], 0.95),
+                'protection': {'groups': acc['groups']},
+            },
+        })
+    return windows
+
+
 class RequestMetricsService:
 
     # ------------------------------------------------------------------ #
@@ -428,7 +475,7 @@ class RequestMetricsService:
         return Application.query_active().filter_by(id=app_id).first()
 
     @classmethod
-    def series(cls, app_id, period='24h', now=None):
+    def series(cls, app_id, period='24h', now=None, *, activations=None):
         """Series plus observed totals. Only covered, idle intervals are zero.
 
         Hit ratio counts STALE/UPDATING as served from cache and leaves BYPASS
@@ -508,5 +555,8 @@ class RequestMetricsService:
             'protection': protection,
             'cache_hit_ratio': cached / cacheable if cacheable else None,
         })
-        return {'app_id': int(app_id), 'period': period, 'level': level,
-                'points': points, 'summary': summary, 'coverage': coverage}
+        result = {'app_id': int(app_id), 'period': period, 'level': level,
+                  'points': points, 'summary': summary, 'coverage': coverage}
+        if period == '1h' and activations:
+            result['policy_windows'] = _policy_windows(activations, rows, start, end, point_state)
+        return result

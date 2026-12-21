@@ -6,6 +6,7 @@ import json
 import os
 import socket
 import time
+from datetime import datetime
 
 from app import db
 from app.services import deploy_settings
@@ -40,6 +41,18 @@ def _site(app):
 
 def _current(app):
     return deploy_settings.get(app, 'traffic_protection') or dict(DEFAULTS)
+
+
+def _record_activation(app, previous, policy, started):
+    """Retain two verified activations. The reload interval belongs to neither."""
+    history = deploy_settings.get(app, 'traffic_activations') or []
+    prior = history[-1] if isinstance(history, list) and history else None
+    events = []
+    if isinstance(prior, dict) and prior.get('revision') == signal(app.name, previous)[1]:
+        events.append({**prior, 'until': started.isoformat()})
+    events.append({'revision': signal(app.name, policy)[1], 'mode': policy['mode'],
+                   'since': datetime.utcnow().isoformat()})
+    deploy_settings.set_internal(app, 'traffic_activations', events)
 
 
 def describe(app):
@@ -133,12 +146,14 @@ def apply(app, policy, digest):
             enabling = clean['mode'] != 'off'
             if enabling:
                 _probe(kwargs, clean['probe_path'])
+            started = datetime.utcnow()
             written = NginxService.write_vhost(app.name, after, expected_current=before)
             if not written.get('success'):
                 return {'error': written.get('error') or 'Nginx rejected this configuration.'}, 409
             try:
                 _wait_for_reload(kwargs, clean)
                 status = _probe(kwargs, clean['probe_path']) if enabling else None
+                _record_activation(app, previous, clean, started)
                 deploy_settings.set_internal(app, 'traffic_protection', clean if enabling else None)
                 db.session.commit()
             except Exception as exc:
