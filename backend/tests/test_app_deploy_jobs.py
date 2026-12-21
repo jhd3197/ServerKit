@@ -13,13 +13,7 @@ from app.jobs.consumer import JobConsumer
 from app.queue_bus.service import QueueBusService
 
 
-@pytest.fixture(autouse=True)
-def reset_jobs(app):
-    """Clean broker + handler registry before each test (same as test_jobs.py)."""
-    QueueBusService.reset_broker()
-    registry.clear()
-    yield
-    registry.clear()
+pytestmark = pytest.mark.usefixtures('isolated_job_registry')
 
 
 def _drain_once(consumer=None):

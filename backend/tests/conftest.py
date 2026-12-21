@@ -278,6 +278,16 @@ def app(request, _flask_app):
 
 
 @pytest.fixture
+def isolated_job_registry(app, monkeypatch):
+    """Start job tests empty without wiping the shared app's boot handlers."""
+    from app.jobs import registry
+    from app.queue_bus.service import QueueBusService
+
+    monkeypatch.setattr(registry, '_HANDLERS', {})
+    monkeypatch.setattr(QueueBusService, '_broker', None)
+
+
+@pytest.fixture
 def client(app):
     """Flask test client."""
     return app.test_client()

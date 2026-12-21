@@ -16,12 +16,7 @@ from app.queue_bus.models import QueueMessage
 from app.queue_bus.service import QueueBusService
 
 
-@pytest.fixture(autouse=True)
-def clean_bus(app):
-    QueueBusService.reset_broker()
-    registry.clear()
-    yield
-    registry.clear()
+pytestmark = pytest.mark.usefixtures('isolated_job_registry')
 
 
 def _status(message_id):
