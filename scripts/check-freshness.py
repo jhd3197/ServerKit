@@ -87,10 +87,12 @@ class Fetcher:
             headers['Authorization'] = f'Bearer {self.token}'
         return self._get(url, headers)[0]
 
-    def tags(self, registry, repository):
+    def tags(self, registry, repository, *, page_limit=100):
         """Every tag of an image, from the registry's own v2 API with an
         anonymous pull token, following its pagination. Docker Hub's web API
         lists only the most recent pushes, so an old pin looks current there."""
+        if type(page_limit) is not int or not 1 <= page_limit <= 500:
+            raise FetchError('registry page limit must be an integer from 1 to 500')
         auth, base = REGISTRIES[registry]
         response = self.json(auth.format(repository=repository))
         token = response.get('token') if isinstance(response, dict) else None
@@ -98,7 +100,11 @@ class Fetcher:
             raise FetchError('no pull token')
         endpoint = f'{base}/v2/{repository}/tags/list'
         url, tags = endpoint + '?n=1000', []
-        for _ in range(100):
+        visited = set()
+        for _ in range(page_limit):
+            if url in visited:
+                raise FetchError('repeated registry pagination link')
+            visited.add(url)
             data, link = self._get(url, {'Authorization': f'Bearer {token}'})
             page = data.get('tags') if isinstance(data, dict) else None
             if not isinstance(page, list) or not all(isinstance(t, str) for t in page):
@@ -112,7 +118,7 @@ class Fetcher:
             url = urllib.parse.urljoin(url, following.group(1))
             if url.partition('?')[0] != endpoint:
                 raise FetchError('unexpected registry pagination link')
-        raise FetchError('tag list runs past 100 pages')
+        raise FetchError(f'tag list runs past {page_limit} pages')
 
     def _get(self, url, extra_headers):
         """``(parsed JSON, Link header)``."""
@@ -641,7 +647,8 @@ def check_images(policy, root, fetcher, today):
                 '?page_size=100&ordering=last_updated')
 
     fetched = fetch_all(fetcher, [url(kind, key) for kind, key, *_ in jobs])
-    tag_lists = fetch_tag_lists(fetcher, {(r, p) for r, p, _, _ in listed.values()})
+    tag_lists = fetch_tag_lists(fetcher, {(r, p) for r, p, _, _ in listed.values()},
+                                rules.get('tag_page_limits') or {})
     findings = []
     for kind, key, image, version, where in jobs:
         data = fetched[url(kind, key)]
@@ -675,13 +682,15 @@ def check_images(policy, root, fetcher, today):
     return findings, unwatched
 
 
-def fetch_tag_lists(fetcher, keys):
+def fetch_tag_lists(fetcher, keys, page_limits):
     """{(registry, repository): [tags], or the FetchError that stopped it}."""
+    if not isinstance(page_limits, dict):
+        raise ValueError('images.tag_page_limits must map image repositories to page limits')
     keys = sorted(keys)
 
     def one(key):
         try:
-            return fetcher.tags(*key)
+            return fetcher.tags(*key, page_limit=page_limits.get('/'.join(key), 100))
         except FetchError as exc:
             return exc
 
@@ -703,6 +712,8 @@ def judge_by_tag_list(finding, entry, tag_lists, rules, alone=False):
     status, latest, why = assess_distance(tag, tags, rules)
     if status == BEHIND and finding.status != BEHIND:
         finding.status, finding.latest, finding.why, finding.kind = BEHIND, latest, why, 'major'
+    elif alone and tag not in tags:
+        finding.status, finding.why = UNKNOWN, f'{registry}: pinned tag absent from registry list'
     elif alone:
         finding.latest = latest or finding.have
     return finding
