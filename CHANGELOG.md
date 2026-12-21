@@ -20,6 +20,26 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- Panel links require an administrator and HTTPS. Configure [private peers](SECURITY.md#before-upgrading-linked-panels) before updating.
+- Host updates now stop the panel writer before taking the final database snapshot and running migrations. Allow time for the snapshot and migration during the panel maintenance window. Host nginx keeps serving managed sites.
+- If you run Authelia 4.39, keep the existing installation in place and back up the configuration and data. Moving to the new volume layout requires a manual migration.
+
+### Fixed
+
+- Restores and promotions stop if the requested safety copy is incomplete or unreadable. Host database promotions keep excluded tables.
+- Database backup listings retain the engine and destination through a refresh. Confirm the target before restoring older archives.
+- Backup policies show remote copy failures, offer a retry and report restore proof separately. See [recovery limits](docs/BACKUP_PROTECTION.md).
+- Fleet selectors agree on online server identities. Setup can resume on the dashboard and tracks health, HTTPS and recovery. Preview rows show errors, runtime details and expiry.
+
+## [1.12.0] - 2026-12-16
+
+This section summarizes the [changes since 1.11.4](https://github.com/jhd3197/ServerKit/compare/v1.11.4...v1.12.0),
+including the intervening 1.11 maintenance releases. See the [release history](https://github.com/jhd3197/ServerKit/releases)
+for individual builds. The 1.12.0 release includes traffic protection and
+[reproducible measurements](docs/METRICS.md).
+
 ### Added
 
 - WordPress multisite networks on subdomains: the site's nginx config also
@@ -1119,7 +1139,8 @@ require their matching extensions. Review the installed extensions after updatin
 - Established the earliest published panel release covered by this backfill, with the Flask/React control panel, application and database management, Docker operations, backups and server monitoring.
 - Moved the agent into the separate serverkit-agent repository and introduced a dedicated panel release workflow.
 
-[Unreleased]: https://github.com/jhd3197/ServerKit/compare/v1.11.4...dev
+[Unreleased]: https://github.com/jhd3197/ServerKit/compare/v1.12.0...dev
+[1.12.0]: https://github.com/jhd3197/ServerKit/releases/tag/v1.12.0
 [1.11.4]: https://github.com/jhd3197/ServerKit/releases/tag/v1.11.4
 [1.11.0]: https://github.com/jhd3197/ServerKit/releases/tag/v1.11.0
 [1.10.0]: https://github.com/jhd3197/ServerKit/releases/tag/v1.10.0
