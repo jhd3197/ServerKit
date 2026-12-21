@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220" viewBox="0 0 400 220" role="img" aria-labelledby="title" lang="en">
+<title id="title">Bundled app templates 121 · Core route declarations 1,245 · Blueprints 109</title>
+<rect x=".5" y=".5" width="399" height="219" rx="14" fill="#101218" stroke="#2c313b"/>
+<g transform="translate(352 19)" fill="none" stroke="#a2abff" stroke-width="2" stroke-linecap="round">
+<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/>
+<path d="M6 6h.01 M6 18h.01"/>
+</g>
+<g font-family="IBM Plex Sans, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" fill="#e9ebf0">
+<text x="24" y="37" font-size="18" font-weight="600">Bundled app templates</text>
+<text x="22" y="109" font-size="62" font-weight="600" fill="#a2abff">121</text>
+<g stroke="#8b93ff" fill="none" stroke-width="1.5">
+<path d="M249 73l50-19 50 19-50 19Z" fill="#252b54"/>
+<path d="M249 84l50 19 50-19 M249 95l50 19 50-19"/>
+</g><path d="M24 135H376" stroke="#34394b"/>
+<text x="24" y="170" fill="#b4bdcc">Core route declarations</text>
+<text x="376" y="170" text-anchor="end" font-weight="600">1,245</text>
+<text x="24" y="198" fill="#b4bdcc">Blueprints</text>
+<text x="376" y="198" text-anchor="end" font-weight="600">109</text>
+</g>
+</svg>

@@ -72,7 +72,15 @@ Elige una plantilla o usa tu propio código. Mira ambas formas de desplegar en Y
 ## 📊 En Números
 
 <!-- BEGIN GENERATED MEASUREMENTS -->
+<p align="center">
+  <img src="images/readme/catalog.es.svg" width="400" alt="Plantillas de apps incluidas 121 · Rutas declaradas 1.245 · Blueprints 109" />
+  <img src="images/readme/build.es.svg" width="400" alt="JS y CSS compilados · gzip 3,87 MB · Desde index.html 0,74 MB · Resto del código 3,13 MB" />
+</p>
+
 Inventario del código **2026-12-16** · Compilación de la interfaz **2026-12-16** · [Definiciones y comandos de reproducción](METRICS.md)
+
+<details>
+<summary>Detalles de las mediciones</summary>
 
 | | |
 |---|---|
@@ -83,6 +91,8 @@ Inventario del código **2026-12-16** · Compilación de la interfaz **2026-12-1
 | **$0** de licencia | Licencia MIT, sin suscripciones ni tarifas por usuario |
 
 Los valores gzip suman archivos comprimidos por separado a nivel 9; no son tiempos de carga medidos. La RAM y el tamaño de imagen dependen de la compilación, plataforma y carga de trabajo.
+
+</details>
 <!-- END GENERATED MEASUREMENTS -->
 
 ---

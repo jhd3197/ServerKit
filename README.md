@@ -72,7 +72,15 @@ Choose a template or bring your own code. Watch both deployment paths on YouTube
 ## 📊 By the Numbers
 
 <!-- BEGIN GENERATED MEASUREMENTS -->
+<p align="center">
+  <img src="docs/images/readme/catalog.en.svg" width="400" alt="Bundled app templates 121 · Core route declarations 1,245 · Blueprints 109" />
+  <img src="docs/images/readme/build.en.svg" width="400" alt="Built JS and CSS · gzip 3.87 MB · Linked by index.html 0.74 MB · Other code 3.13 MB" />
+</p>
+
 Source inventory **2026-12-16** · Frontend build **2026-12-16** · [Definitions and reproduction commands](docs/METRICS.md)
+
+<details>
+<summary>Measurement details</summary>
 
 | | |
 |---|---|
@@ -83,6 +91,8 @@ Source inventory **2026-12-16** · Frontend build **2026-12-16** · [Definitions
 | **$0** license cost | MIT-licensed, without subscription or seat fees |
 
 The total sums files individually compressed with gzip at level 9; it is not a measured page-load time. RAM usage and image size depend on the build, platform and workload; no universal footprint is claimed.
+
+</details>
 <!-- END GENERATED MEASUREMENTS -->
 
 ---

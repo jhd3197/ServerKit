@@ -61,6 +61,11 @@ requests in the same minute as the container CPU sample.
 
 ## Refresh the source and build measurements
 
+The same command updates the tables and both localized SVGs in each README.
+The cyan bar shows the share of compressed JS and CSS referenced directly by
+`index.html`. The remainder includes lazy chunks and other build output.
+The bar uses the byte counts before rounding.
+
 Use the backend Python environment with its dependencies installed. From the
 repository root:
 

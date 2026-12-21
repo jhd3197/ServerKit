@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Render all README measurement tables from the same reviewed JSON snapshots.
+"""Render all README measurement graphics and tables from reviewed JSON snapshots.
 
 Run with --write after refreshing docs/measurements/*.json; without it, check
 that all four language versions match. This validates documentation agreement,
@@ -7,6 +7,7 @@ not whether a stored build was rebuilt from the current checkout.
 """
 
 import argparse
+from html import escape
 import json
 from pathlib import Path
 import re
@@ -14,6 +15,72 @@ import re
 ROOT = Path(__file__).resolve().parents[1]
 BEGIN = '<!-- BEGIN GENERATED MEASUREMENTS -->'
 END = '<!-- END GENERATED MEASUREMENTS -->'
+
+LABELS = {
+    'en': ('Bundled app templates', 'Core route declarations', 'Blueprints',
+           'Built JS and CSS · gzip', 'Linked by index.html', 'Other code', 'Measurement details'),
+    'es': ('Plantillas de apps incluidas', 'Rutas declaradas', 'Blueprints',
+           'JS y CSS compilados · gzip', 'Desde index.html', 'Resto del código', 'Detalles de las mediciones'),
+    'pt': ('Templates de apps incluídos', 'Rotas declaradas', 'Blueprints',
+           'JS e CSS compilados · gzip', 'Via index.html', 'Demais arquivos', 'Detalhes das medições'),
+    'zh-CN': ('内置应用模板', '核心路由声明', '蓝图声明',
+              '构建后的 JS 和 CSS · gzip', '由 index.html 引用', '其他代码', '测量详情'),
+}
+
+
+def artwork(source, build, locale):
+    """Return localized, standalone SVGs with identical alt text in Markdown."""
+    templates, routes, blueprints, code, linked, other, _ = LABELS[locale]
+
+    def fmt(value, spec=','):
+        result = format(value, spec)
+        return result.translate(str.maketrans(',.', '.,')) if locale in ('es', 'pt') else result
+
+    def mb(size):
+        return fmt(size / 1_000_000, '.2f') + ' MB'
+
+    def card(name, title, number, rows, accent, graphic):
+        alt = ' · '.join(f'{label} {value}' for label, value in [(title, number), *rows])
+        labels = []
+        for i, (label, value) in enumerate(rows):
+            y = 170 + i * 28
+            labels.append(f'<text x="24" y="{y}" fill="#b4bdcc">{escape(label)}</text>')
+            labels.append(f'<text x="376" y="{y}" text-anchor="end" font-weight="600">{value}</text>')
+        # The two-bar server glyph follows ServerKitLogo.jsx.
+        svg = f'''<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220" viewBox="0 0 400 220" role="img" aria-labelledby="title" lang="{locale}">
+<title id="title">{escape(alt)}</title>
+<rect x=".5" y=".5" width="399" height="219" rx="14" fill="#101218" stroke="#2c313b"/>
+<g transform="translate(352 19)" fill="none" stroke="{accent}" stroke-width="2" stroke-linecap="round">
+<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/>
+<path d="M6 6h.01 M6 18h.01"/>
+</g>
+<g font-family="IBM Plex Sans, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" fill="#e9ebf0">
+<text x="24" y="37" font-size="18" font-weight="600">{escape(title)}</text>
+<text x="22" y="109" font-size="62" font-weight="600" fill="{accent}">{number}</text>
+{graphic}
+{chr(10).join(labels)}
+</g>
+</svg>
+'''
+        return f'{name}.{locale}.svg', alt, svg
+
+    total = build['all_code']['gzip_bytes']
+    html = build['html_linked_code']['gzip_bytes']
+    if not 0 <= html <= total or total == 0:
+        raise ValueError('HTML-linked code must be a subset of the build')
+    width = 352 * html / total
+    return [
+        card('catalog', templates, fmt(source['bundled_app_templates']), [
+            (routes, fmt(source['core_route_declarations'])),
+            (blueprints, fmt(source['core_blueprint_declarations'])),
+        ], '#a2abff', '''<g stroke="#8b93ff" fill="none" stroke-width="1.5">
+<path d="M249 73l50-19 50 19-50 19Z" fill="#252b54"/>
+<path d="M249 84l50 19 50-19 M249 95l50 19 50-19"/>
+</g><path d="M24 135H376" stroke="#34394b"/>'''),
+        card('build', code, mb(total), [(linked, mb(html)), (other, mb(total - html))],
+             '#60d2f6', f'''<rect x="24" y="131" width="352" height="8" rx="4" fill="#444b62"/>
+<rect x="24" y="131" width="{width:.2f}" height="8" rx="4" fill="#60d2f6"/>'''),
+    ]
 
 
 def blocks(source, build):
@@ -69,7 +136,17 @@ def blocks(source, build):
                              (f'{tests:,}', f'{tests:,}'.replace(',', '.')),
                              (f'{total:.2f} MB', f'{total:.2f} MB'.replace('.', ','))]:
                 rows = [row.replace(old, new) for row in rows]
-        result[path] = '\n'.join([BEGIN, rows[0], '', '| | |', '|---|---|', *rows[1:-1], '', rows[-1], END])
+        locale = path.split('.')[1] if path.startswith('docs/') else 'en'
+        prefix = '' if path.startswith('docs/') else 'docs/'
+        images = [
+            f'  <img src="{prefix}images/readme/{file}" width="400" alt="{escape(alt)}" />'
+            for file, alt, _ in artwork(source, build, locale)
+        ]
+        result[path] = '\n'.join([
+            BEGIN, '<p align="center">', *images, '</p>', '', rows[0], '', '<details>',
+            f'<summary>{LABELS[locale][-1]}</summary>', '',
+            '| | |', '|---|---|', *rows[1:-1], '', rows[-1], '', '</details>', END,
+        ])
     return result
 
 
@@ -77,6 +154,14 @@ def update(write=False):
     source = json.loads((ROOT / 'docs/measurements/repository.json').read_text(encoding='utf-8'))
     build = json.loads((ROOT / 'docs/measurements/frontend-build.json').read_text(encoding='utf-8'))
     stale = []
+    for locale in LABELS:
+        for filename, _, svg in artwork(source, build, locale):
+            image = ROOT / 'docs/images/readme' / filename
+            if not image.exists() or image.read_text(encoding='utf-8') != svg:
+                stale.append(str(image.relative_to(ROOT)))
+                if write:
+                    image.parent.mkdir(parents=True, exist_ok=True)
+                    image.write_text(svg, encoding='utf-8', newline='\n')
     for path, block in blocks(source, build).items():
         file = ROOT / path
         original = file.read_text(encoding='utf-8')
@@ -92,7 +177,7 @@ def update(write=False):
                 file.write_text(result, encoding='utf-8')
     if stale and not write:
         raise SystemExit('README measurements are stale: ' + ', '.join(stale))
-    print(('Updated' if write else 'Checked') + ' all four README measurement tables.')
+    print(('Updated' if write else 'Checked') + ' all four README measurement sections and their SVGs.')
 
 
 if __name__ == '__main__':

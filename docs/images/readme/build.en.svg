@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="400" height="220" viewBox="0 0 400 220" role="img" aria-labelledby="title" lang="en">
+<title id="title">Built JS and CSS · gzip 3.87 MB · Linked by index.html 0.74 MB · Other code 3.13 MB</title>
+<rect x=".5" y=".5" width="399" height="219" rx="14" fill="#101218" stroke="#2c313b"/>
+<g transform="translate(352 19)" fill="none" stroke="#60d2f6" stroke-width="2" stroke-linecap="round">
+<rect x="2" y="2" width="20" height="8" rx="2"/><rect x="2" y="14" width="20" height="8" rx="2"/>
+<path d="M6 6h.01 M6 18h.01"/>
+</g>
+<g font-family="IBM Plex Sans, Segoe UI, Microsoft YaHei, Arial, sans-serif" font-size="16" fill="#e9ebf0">
+<text x="24" y="37" font-size="18" font-weight="600">Built JS and CSS · gzip</text>
+<text x="22" y="109" font-size="62" font-weight="600" fill="#60d2f6">3.87 MB</text>
+<rect x="24" y="131" width="352" height="8" rx="4" fill="#444b62"/>
+<rect x="24" y="131" width="67.44" height="8" rx="4" fill="#60d2f6"/>
+<text x="24" y="170" fill="#b4bdcc">Linked by index.html</text>
+<text x="376" y="170" text-anchor="end" font-weight="600">0.74 MB</text>
+<text x="24" y="198" fill="#b4bdcc">Other code</text>
+<text x="376" y="198" text-anchor="end" font-weight="600">3.13 MB</text>
+</g>
+</svg>
