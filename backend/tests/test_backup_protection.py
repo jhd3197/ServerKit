@@ -58,6 +58,37 @@ def test_expected_retained_count_and_projection(app, monkeypatch):
 # Policy CRUD + schedule wiring
 # --------------------------------------------------------------------------- #
 
+def test_first_load_reuses_concurrently_created_policy(app, monkeypatch):
+    """The policy and history requests can both read a missing target."""
+    from app.jobs.models import ScheduledJob
+    from app.models.backup_policy import BackupPolicy
+
+    winner = BackupPolicyService.get_or_create_policy('files', 2001)
+    BackupPolicyService.update_policy(winner, {'retention_count': 25})
+    # Replay the other request's stale initial read. Let the database enforce
+    # the real unique constraint and leave all subsequent reads untouched.
+    lookup = BackupPolicyService.get_policy
+    first_read = True
+
+    def stale_lookup(kind, target_id):
+        nonlocal first_read
+        if first_read:
+            first_read = False
+            return None
+        return lookup(kind, target_id)
+
+    monkeypatch.setattr(BackupPolicyService, 'get_policy', staticmethod(stale_lookup))
+    policy = BackupPolicyService.get_or_create_policy(
+        'files', 2001, target_subtype='pathlist', target_meta={'paths': ['/data']})
+    assert policy.id == winner.id
+    db.session.expire_all()
+    saved = BackupPolicy.query.filter_by(target_type='files', target_id=2001).one()
+    assert saved.retention_count == 25
+    assert saved.target_subtype == 'pathlist'
+    assert saved.get_target_meta() == {'paths': ['/data']}
+    assert ScheduledJob.query.filter_by(name='backup.files.2001').count() == 1
+
+
 def test_policy_update_syncs_scheduled_job(app):
     from app.jobs.models import ScheduledJob
     policy = BackupPolicyService.get_or_create_policy('application', 2002)

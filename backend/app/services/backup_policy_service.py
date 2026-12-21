@@ -15,6 +15,8 @@ import shutil
 from datetime import datetime, timedelta
 from decimal import Decimal
 
+from sqlalchemy.exc import IntegrityError
+
 from app import db
 from app.utils.system import run_checked
 from app.utils.formatting import format_bytes
@@ -78,24 +80,34 @@ class BackupPolicyService:
         from app.models.backup_policy import BackupPolicy
         cls.validate_target_type(target_type)
         policy = cls.get_policy(target_type, target_id)
-        if policy:
-            # Refresh target descriptors for non-resource targets (database/files)
-            # whose connection/path details can change between calls.
+        if policy is None:
+            policy = BackupPolicy(target_type=target_type, target_id=int(target_id))
             if target_subtype is not None:
                 policy.target_subtype = target_subtype
             if target_meta is not None:
                 policy.set_target_meta(target_meta)
-            if target_subtype is not None or target_meta is not None:
+            try:
+                # Protection loads policy and history in parallel. Isolate this
+                # insert so a competing first load cannot abort the caller's work.
+                with db.session.begin_nested():
+                    db.session.add(policy)
+                    db.session.flush()
+            except IntegrityError:
+                policy = cls.get_policy(target_type, target_id)
+                if policy is None:
+                    raise
+            else:
                 db.session.commit()
-            return policy
-        policy = BackupPolicy(target_type=target_type, target_id=int(target_id))
+                cls.ensure_scheduled_job(policy)
+                return policy
+
+        # Refresh descriptors on existing policies, including a concurrent insert.
         if target_subtype is not None:
             policy.target_subtype = target_subtype
         if target_meta is not None:
             policy.set_target_meta(target_meta)
-        db.session.add(policy)
-        db.session.commit()
-        cls.ensure_scheduled_job(policy)
+        if target_subtype is not None or target_meta is not None:
+            db.session.commit()
         return policy
 
     @classmethod
