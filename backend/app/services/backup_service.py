@@ -285,6 +285,8 @@ class BackupService:
                 'type': cls.TYPE_DATABASE,
                 'database_type': db_type,
                 'database_name': db_name,
+                'database_host': host or 'localhost',
+                'database_port': port,
                 'size': os.path.getsize(backup_path),
                 'remote_status': 'local'
             }
@@ -294,6 +296,15 @@ class BackupService:
 
             # Auto-upload to remote if configured
             cls._auto_upload(backup_path, backup_info)
+
+            # File archives need a durable restore destination after a reload.
+            # Keep credentials and paths out of the portable sidecar.
+            saved = save_json_config(backup_path + '.json', {
+                key: backup_info[key] for key in cls._DATABASE_FIELDS if key in backup_info
+            })
+            if not saved.get('success'):
+                logger.warning('Could not save database backup metadata for %s', backup_name)
+                backup_info['metadata_missing'] = True
 
             TelemetryService.emit(
                 source='backup',
@@ -540,6 +551,9 @@ class BackupService:
         backup_crypto.decrypt_file(enc_path, dest=tmp_path)
         return tmp_path, tmp_path
 
+    _DATABASE_FIELDS = ('database_type', 'database_name', 'database_host', 'database_port',
+                        'remote_status', 'remote_key')
+
     @classmethod
     def list_backups(cls, backup_type: str = None) -> List[Dict]:
         """List all backups."""
@@ -579,16 +593,22 @@ class BackupService:
                             backups.append(backup_info)
                         except Exception:
                             pass
-                elif item.endswith('.sql.gz'):
+                elif item.endswith(('.sql.gz', '.sql.gz.enc')):
                     # Database backup (file)
                     stat = os.stat(item_path)
+                    meta = load_json_config(item_path + '.json', {})
+                    if not isinstance(meta, dict):
+                        meta = {}
                     backups.append({
+                        **{key: meta[key] for key in cls._DATABASE_FIELDS if key in meta},
                         'name': item,
                         'path': item_path,
                         'type': cls.TYPE_DATABASE,
                         'size': stat.st_size,
                         'timestamp': datetime.fromtimestamp(stat.st_mtime).isoformat(),
-                        'remote_status': 'local'
+                        'encrypted': item.endswith('.enc'),
+                        'metadata_missing': not (meta.get('database_name') and meta.get('database_type')),
+                        'remote_status': meta.get('remote_status', 'unknown')
                     })
                 elif item.endswith('.tar.gz') and search_dir.endswith('files'):
                     # File backup - check for metadata
@@ -630,6 +650,8 @@ class BackupService:
                 shutil.rmtree(backup_path)
             elif os.path.exists(backup_path):
                 os.remove(backup_path)
+                if backup_path.endswith(('.sql.gz', '.sql.gz.enc')):
+                    Path(backup_path + '.json').unlink(missing_ok=True)
                 # Also remove metadata file for file backups
                 if backup_path.endswith('.tar.gz'):
                     meta_path = backup_path.replace('.tar.gz', '.json')

@@ -13,6 +13,7 @@ from ..middleware.rbac import admin_required, viewer_required
 from ..models import Application
 from ..services.bandwidth_service import BandwidthService
 from ..services.request_metrics_service import RequestMetricsService
+from ..services import deploy_settings
 from ..services.resource_grant_service import ResourceGrantService
 from app.api._request import json_object
 
@@ -59,7 +60,8 @@ def get_app_request_metrics(app_id):
     if app is None or not ResourceGrantService.can_access_app(get_current_user(), app):
         raise NotFoundError('Not found')
     return jsonify(RequestMetricsService.series(
-        app_id, period=request.args.get('period', '24h')))
+        app_id, period=request.args.get('period', '24h'),
+        activations=deploy_settings.get(app, 'traffic_activations')))
 
 
 @bandwidth_bp.route('/aggregate', methods=['POST'])

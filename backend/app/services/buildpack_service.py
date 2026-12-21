@@ -38,6 +38,7 @@ import json
 import os
 import re
 import hashlib
+import tomllib
 from typing import Dict, List, Optional
 
 from app.services.cache_service import CacheService
@@ -293,14 +294,38 @@ class BuildpackService:
     def _detect_rust(cls, repo_path: str, files: set, plan: Dict) -> bool:
         if 'Cargo.toml' not in files:
             return False
-        plan['builder'] = 'nixpacks'
         plan['language'] = 'rust'
+        try:
+            with open(os.path.join(repo_path, 'Cargo.toml'), 'rb') as manifest:
+                cargo = tomllib.load(manifest)
+        except (OSError, ValueError):
+            plan['notes'].append('Could not read Cargo.toml. Check the manifest or supply a Dockerfile.')
+            return True
+
+        package = cargo.get('package', {})
+        package = package if isinstance(package, dict) else {}
+        entries = cargo.get('bin', [])
+        binaries = (
+            [entry.get('name') for entry in entries if isinstance(entry, dict)]
+            if isinstance(entries, list) else []
+        )
+        binary = package.get('default-run')
+        if not binary:
+            if len(binaries) == 1:
+                binary = binaries[0]
+            elif not binaries or package.get('name') in binaries:
+                binary = package.get('name')
+        if not isinstance(binary, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', binary):
+            plan['notes'].append('Set package.default-run in Cargo.toml or choose a Dockerfile for this workspace.')
+            return True
+
+        plan['builder'] = 'nixpacks'
         plan['confidence'] = 0.7
         plan['versions']['rust'] = '1'
         plan['port'] = 8080
         plan['build_command'] = 'cargo build --release'
-        plan['start_command'] = './target/release/app'
-        plan['notes'].append('Detected Rust crate.')
+        plan['start_command'] = f'./{binary}'
+        plan['notes'].append(f'Detected Rust binary {binary}.')
         return True
 
     @classmethod
@@ -767,9 +792,16 @@ class BuildpackService:
     @classmethod
     def _dockerfile_rust(cls, plan: Dict) -> str:
         version = plan.get('versions', {}).get('rust', '1')
+        # Keep the default builder and runtime on the same glibc baseline.
+        if version == '1':
+            version = '1-bookworm'
         port = cls._port(plan)
         build = plan.get('build_command') or 'cargo build --release'
-        start = plan.get('start_command') or './target/release/app'
+        start = plan.get('start_command') or './app'
+        # Earlier plans used the builder path even though only its contents
+        # are copied into the runtime working directory.
+        if start == './target/release/app':
+            start = './app'
         return '\n'.join([
             '# syntax=docker/dockerfile:1',
             f'FROM rust:{version} AS build',

@@ -3,6 +3,8 @@ import { useTranslation } from 'react-i18next';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import api from '../../services/api';
 import { useToast } from '../../contexts/useToast.js';
+import { useSetupProgressKey } from '../../hooks/useSetupProgressKey';
+import { rememberFirstService } from '../../utils/setupProgress';
 import { toastError } from '@/utils/errorMessage';
 
 export const APP_TYPE_OPTIONS = [
@@ -74,6 +76,7 @@ export function formatBuildMethod(value) {
  * pre-redesign monolith — this is a flow re-skin, not a backend change.
  */
 export function useNewServiceForm() {
+    const progressKey = useSetupProgressKey();
     const navigate = useNavigate();
     const toast = useToast();
     const { t } = useTranslation();
@@ -445,6 +448,7 @@ export function useNewServiceForm() {
                     ...projectEnvPayload,
                 };
                 const result = await api.createManualApp(payload);
+                rememberFirstService(progressKey, result);
                 window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
                     detail: { type: 'service-created', appId: result.app.id },
                 }));
@@ -458,6 +462,7 @@ export function useNewServiceForm() {
                     add_database: addDatabase,
                     ...projectEnvPayload,
                 });
+                rememberFirstService(progressKey, result);
                 window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
                     detail: { type: 'service-created', appId: result.app?.id },
                 }));
@@ -473,6 +478,7 @@ export function useNewServiceForm() {
                 if (projectEnvPayload.project_id) formData.append('project_id', projectEnvPayload.project_id);
                 if (projectEnvPayload.environment_id) formData.append('environment_id', projectEnvPayload.environment_id);
                 const result = await api.uploadAppZip(formData);
+                rememberFirstService(progressKey, result);
                 window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
                     detail: { type: 'service-created', appId: result.app.id },
                 }));
@@ -508,6 +514,7 @@ export function useNewServiceForm() {
                 }
 
                 const result = await api.createAppFromRepository(payload);
+                rememberFirstService(progressKey, result);
                 window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
                     detail: { type: 'service-created', appId: result.app?.id },
                 }));

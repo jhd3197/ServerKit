@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import unittest
+from xml.etree import ElementTree
 
 
 def load(name, filename):
@@ -53,6 +54,21 @@ def dynamic(): pass
         self.assertIn('**5.678**', blocks['docs/README.es.md'])
         self.assertIn('**3,20 MB**', blocks['docs/README.pt.md'])
         self.assertIn('**3.20 MB**', blocks['docs/README.zh-CN.md'])
+        for locale in readmes.LABELS:
+            key = 'README.md' if locale == 'en' else f'docs/README.{locale}.md'
+            cards = readmes.artwork(source, build, locale)
+            self.assertEqual(len(cards), 2)
+            for filename, alt, svg in cards:
+                root = ElementTree.fromstring(svg)
+                self.assertEqual(root.attrib['lang'], locale)
+                self.assertEqual(root.find('{*}title').text, alt)
+                self.assertIn(f'alt="{alt}"', blocks[key])
+                self.assertIn(f'images/readme/{filename}', blocks[key])
+            self.assertIn('width="88.00"', cards[1][2])  # 800k of 3.2 MB
+        self.assertIn('0,80 MB', blocks['docs/README.es.md'])
+        self.assertIn('2.40 MB', blocks['README.md'])
+        with self.assertRaisesRegex(ValueError, 'subset'):
+            readmes.artwork(source, {**build, 'html_linked_code': {'gzip_bytes': 3_200_001}}, 'en')
 
     def test_unknown_test_count_cannot_be_published_as_zero(self):
         with self.assertRaisesRegex(ValueError, 'collect-tests'):

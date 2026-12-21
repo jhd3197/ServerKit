@@ -4728,7 +4728,6 @@
             "loadFailed": "Nie można załadować katalogu przepisów",
             "memory": "Pamięć",
             "noHandoffs": "Nic — ten przepis działa bez nadzoru.",
-            "noServers": "Brak uruchomionych serwerów. Najpierw uruchom jeden.",
             "noneMatch": "Żaden przepis nie pasuje",
             "noneMatchHint": "Spróbuj innego wyszukiwania lub kategorii.",
             "preflight": "Kontrola wstępna",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "Polecane dla Ciebie",
             "settingUp": "Konfigurowanie…",
             "sidebar": "Pasek boczny",
-            "someExtensionsCouldnTBeInstalled": "Nie udało się zainstalować niektórych rozszerzeń. Możesz spróbować ponownie z poziomu",
             "specs": "Okular",
             "twoFactor": "Dwuczynnikowy",
             "useCases": "Przypadki użycia",
             "view": "Pogląd",
             "visibleOfTotalItems": "{{visible}} z {{total}} elementów",
-            "weLlInstallWhatYouCheck": "Zainstalujemy to, co sprawdzisz. Odznacz wszystko, czego nie potrzebujesz — możesz dodać to później z poziomu rozszerzeń.",
-            "youReAllSet": "Wszystko gotowe"
+            "weLlInstallWhatYouCheck": "Zainstalujemy to, co sprawdzisz. Odznacz wszystko, czego nie potrzebujesz — możesz dodać to później z poziomu rozszerzeń."
         },
         "sharedVariableGroups": {
             "allGroups": "Wszystkie grupy",

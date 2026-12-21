@@ -308,8 +308,21 @@ remote_release_tag() {
         printf '%s' "$RELEASE_VERSION"
         return 0
     fi
-    curl -sf "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null \
-        | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true
+    # Use the same public redirect as install.sh. Shared runners can exhaust
+    # the unauthenticated API quota even when the release is downloadable.
+    local url tag
+    url="$(curl -fsSLI --connect-timeout 5 --max-time 20 --retry 2 \
+        -o /dev/null -w '%{url_effective}' "https://github.com/${GITHUB_REPO}/releases/latest" \
+        2>/dev/null)" || url=""
+    tag="${url##*/releases/tag/}"
+    if [[ "$tag" != "$url" && "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        printf '%s' "$tag"
+        return 0
+    fi
+    curl -fsS --connect-timeout 5 --max-time 20 --retry 2 \
+        "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" 2>/dev/null \
+        | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' \
+        | head -1 || true
 }
 
 # Return 0 when the install is already at the target version/ref (the caller
@@ -1054,16 +1067,9 @@ backup_current() {
     active="$(active_real_dir)"
     db_file="$active/backend/instance/serverkit.db"
 
-    # Branch on the DECLARED engine, not on which files happen to exist. An
-    # install migrated SQLite -> PostgreSQL keeps its old serverkit.db on disk
-    # (both deploy paths copy it forward on file-existence alone, so it is
-    # carried into every future slot), and a file-first test then backed up
-    # that abandoned file, skipped the dump, and left PRE_UPGRADE_DUMP unset —
-    # silently disabling the auto-restore in migrate_database, which reads it
-    # as "${PRE_UPGRADE_DUMP:-}" and just does nothing. PostgreSQL is the ONE
-    # install type that migrates in place and cannot roll back by switching
-    # slots, so that dump is its only way home. migrate_database has always
-    # keyed off DATABASE_URL; this keeps the two functions in agreement.
+    # A previous SQLite file may still exist after moving to PostgreSQL.
+    # The shared database needs its own verified dump for rollback.
+    PRE_UPGRADE_SQLITE=""
     if grep -qE '^DATABASE_URL=postgres' "$active/.env" 2>/dev/null; then
         # PostgreSQL: the DB is external and SHARED between slots — there is
         # no per-slot file to snapshot, and the migration runs in place. A
@@ -1100,6 +1106,7 @@ backup_current() {
             rm -f "$backup_file"
             halt "Database backup verification failed — refusing to update without a VALID safety net"
         fi
+        PRE_UPGRADE_SQLITE="$backup_file"
         good "Database backed up to $backup_file"
     else
         # Neither engine matched. Say which one, and say plainly that the
@@ -1300,6 +1307,28 @@ quarantine_carried_plugins() {
 }
 
 # ---------------------------------------------------------------------------
+# Capture the last acknowledged writes, then migrate only the staged SQLite
+# copy. Keep the verified backup and previous slot available for rollback.
+cutover_database() {
+    local target="$1" slot_db="$1/backend/instance/serverkit.db"
+    PREVIOUS_DIR="$(active_real_dir)"
+    phase "Stopping Services"
+    if [ "$DRY_RUN" != "1" ]; then
+        systemctl stop "$BACKEND_SERVICE" || halt "Could not stop the panel before migration"
+        wait_for_service "$BACKEND_SERVICE" inactive 30 || halt "Panel is still writing to the database"
+        cp "$PREVIOUS_DIR/.env" "$target/.env" || halt "Could not refresh the active configuration"
+    fi
+
+    backup_current
+    if [ "$DRY_RUN" != "1" ] && grep -qE '^DATABASE_URL=sqlite' "$target/.env"; then
+        [ -s "${PRE_UPGRADE_SQLITE:-}" ] || halt "Missing verified SQLite snapshot at cutover"
+        mkdir -p "$target/backend/instance"
+        cp "$PRE_UPGRADE_SQLITE" "$slot_db" || halt "Could not stage the final SQLite snapshot"
+    fi
+    migrate_database "$target"
+}
+
+# ---------------------------------------------------------------------------
 # Deploy source into the next directory
 # ---------------------------------------------------------------------------
 deploy_source() {
@@ -1313,30 +1342,12 @@ deploy_source() {
         return 0
     fi
 
-    # Preserve .env and database across rewrites. The DB snapshot must be
-    # consistent (online backup API) — a racy cp of the live DB can come out
-    # malformed and sink the migration in the new slot.
-    local tmp_env tmp_db live_db
-    tmp_env="$(mktemp)"
-    tmp_db="$(mktemp)"
-    cp "$INSTALL_DIR/.env" "$tmp_env" 2>/dev/null || true
-    live_db="$INSTALL_DIR/backend/instance/serverkit.db"
-    if [ -f "$live_db" ]; then
-        copy_sqlite_db "$live_db" "$tmp_db" \
-            || halt "Could not snapshot the live database consistently — aborting before any switch"
-    fi
-
+    # Only stage code here. The active slot remains writable until cutover.
     rm -rf "$target"
     git clone --depth 1 --branch "$branch" "https://github.com/${GITHUB_REPO}.git" "$target" \
         || halt "Failed to clone ${GITHUB_REPO}:$branch"
 
-    cp "$tmp_env" "$target/.env" 2>/dev/null || true
-    if [ -s "$tmp_db" ]; then
-        mkdir -p "$target/backend/instance"
-        cp "$tmp_db" "$target/backend/instance/serverkit.db" 2>/dev/null || true
-    fi
-    rm -f "$tmp_env" "$tmp_db"
-
+    cp "$INSTALL_DIR/.env" "$target/.env" || halt "Could not stage the active configuration"
     preserve_installed_plugins "$INSTALL_DIR" "$target"
 
     chmod +x "$target/serverkit"
@@ -1383,15 +1394,7 @@ deploy_release() {
     fi
     [ -d "$unpacked" ] || halt "Release tarball layout is unrecognized"
 
-    # Preserve live state. Same consistent-snapshot rule as deploy_source:
-    # never plain-cp the live DB into the new slot.
-    cp "$INSTALL_DIR/.env" "$unpacked/.env" 2>/dev/null || true
-    local live_db="$INSTALL_DIR/backend/instance/serverkit.db"
-    if [ -f "$live_db" ]; then
-        mkdir -p "$unpacked/backend/instance"
-        copy_sqlite_db "$live_db" "$unpacked/backend/instance/serverkit.db" \
-            || halt "Could not snapshot the live database consistently — aborting before any switch"
-    fi
+    cp "$INSTALL_DIR/.env" "$unpacked/.env" || halt "Could not stage the active configuration"
     preserve_installed_plugins "$INSTALL_DIR" "$unpacked"
 
     rm -rf "$target"
@@ -2171,6 +2174,12 @@ preflight_check
 OLD_VERSION="$(local_version)"
 if [ "$USE_RELEASE" = "1" ]; then
     UPDATE_MODE="release"
+    # Resolve once for both the comparison and the download. Offline updates
+    # take their installed version from the archive and never need GitHub.
+    if [ -z "$SERVERKIT_OFFLINE_TARBALL" ]; then
+        RELEASE_VERSION="$(remote_release_tag)"
+        [ -n "$RELEASE_VERSION" ] || halt "Could not determine the latest release. Pin --release vX.Y.Z or use SERVERKIT_OFFLINE_TARBALL."
+    fi
 elif [ -n "$TARGET_BRANCH" ]; then
     UPDATE_MODE="branch:$TARGET_BRANCH"
 else
@@ -2179,18 +2188,12 @@ fi
 version_gate
 
 ensure_bluegreen_layout
-backup_current
 
 # Determine update mode.
 NEXT_DIR="$(next_real_dir)"
 
 if [ "$USE_RELEASE" = "1" ]; then
-    if [ -z "$RELEASE_VERSION" ]; then
-        RELEASE_VERSION="$(curl -sf "https://api.github.com/repos/${GITHUB_REPO}/releases/latest" \
-            | grep '"tag_name"' | head -1 | cut -d'"' -f4 || true)"
-        [ -n "$RELEASE_VERSION" ] || halt "Could not determine the latest release"
-    fi
-    step "Updating to release $RELEASE_VERSION"
+    step "Updating to release ${RELEASE_VERSION:-from offline archive}"
     deploy_release "$NEXT_DIR" "$RELEASE_VERSION"
 elif [ -n "$TARGET_BRANCH" ]; then
     step "Updating to branch $TARGET_BRANCH"
@@ -2201,9 +2204,6 @@ fi
 
 # Ensure venv in the new tree.
 require_venv "$NEXT_DIR/venv"
-
-# Run database migrations before switching.
-migrate_database "$NEXT_DIR"
 
 # Sync templates.
 if [ "$DRY_RUN" = "0" ]; then
@@ -2250,15 +2250,7 @@ refresh_config "$NEXT_DIR"
 # can prove afterwards that the update did not knock any of them offline.
 APP_BASELINE="$(snapshot_app_reachability)"
 
-phase "Stopping Services"
-# Guarded like the rollback path: `systemctl stop` exits non-zero when the unit
-# is not loaded (exit 5) — a reason to warn, never to abort a healthy update.
-run_or_dry systemctl stop "$BACKEND_SERVICE" \
-    || warn "Backend service did not stop cleanly (unit may not be loaded) — continuing"
-wait_for_service "$BACKEND_SERVICE" inactive 30 || warn "Backend did not stop within 30 seconds"
-
-# Record the currently active directory before switching.
-PREVIOUS_DIR="$(active_real_dir)"
+cutover_database "$NEXT_DIR"
 
 # Atomic switch.
 atomic_switch "$NEXT_DIR"

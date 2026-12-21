@@ -11,14 +11,7 @@ from app.queue_bus.service import QueueBusService
 from app.queue_bus.models import QueueMessage
 
 
-@pytest.fixture(autouse=True)
-def reset_jobs(app):
-    """Clean broker + handler registry before each test (after create_app has
-    registered the built-in handlers)."""
-    QueueBusService.reset_broker()
-    registry.clear()
-    yield
-    registry.clear()
+pytestmark = pytest.mark.usefixtures('isolated_job_registry')
 
 
 def _drain_once(consumer=None):
@@ -207,11 +200,19 @@ class TestBuiltins:
         # the monitor sweep, security-feed check, recycle-bin retention and the
         # fleet threshold check) + login-link/SSO reapers + drift/FIM/bandwidth
         # sweeps + the host doctor sweep AND the fleet doctor sweep (plan 26)
-        # + the setup-health nag (plan 22).
-        assert ScheduledJob.query.count() == 29
+        # + the setup-health nag (plan 22) and three backup protection sweeps.
+        assert ScheduledJob.query.count() == 32
+        assert {
+            row.kind: (row.interval_seconds, row.max_attempts)
+            for row in ScheduledJob.query.filter(ScheduledJob.kind.like('backup.%'))
+        } == {
+            'backup.drill.sweep': (3600, 1),
+            'backup.drill.orphan_sweep': (86400, 1),
+            'backup.offsite.verify': (604800, 1),
+        }
         # Seeding twice doesn't duplicate.
         builtin_handlers.seed_builtin_schedules()
-        assert ScheduledJob.query.count() == 29
+        assert ScheduledJob.query.count() == 32
 
 
 class TestApi:

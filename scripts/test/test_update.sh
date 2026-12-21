@@ -63,6 +63,41 @@ set +e +u   # hand control back to the harness; tests re-arm set -e per subshell
 
 printf '\nupdate.sh unit tests\n\n'
 
+if (
+    set -Eeuo pipefail
+    RELEASE_VERSION=""
+    curl() {
+        case "$*" in
+            *api.github.com*) return 22 ;;
+            *) printf 'https://github.com/example/panel/releases/tag/v1.12.1' ;;
+        esac
+    }
+    [ "$(remote_release_tag)" = v1.12.1 ]
+); then
+    ok "latest release resolves by redirect when the API is unavailable"
+else
+    bad "latest release depended on the API despite a valid redirect"
+fi
+if (
+    set -Eeuo pipefail
+    RELEASE_VERSION=""
+    curl() {
+        case "$*" in
+            *api.github.com*) printf '{"id":13,"tag_name":"v1.12.0","name":"Release"}' ;;
+            *) printf 'https://github.com/example/panel/releases/latest' ;;
+        esac
+    }
+    [ "$(remote_release_tag)" = v1.12.0 ] || exit 1
+    curl() { return 22; }
+    [ -z "$(remote_release_tag)" ] || exit 1
+    RELEASE_VERSION=v1.12.1-dev.abcdef0
+    [ "$(remote_release_tag)" = "$RELEASE_VERSION" ]
+); then
+    ok "missing redirect uses the API, unavailable sources stay empty, explicit pins win"
+else
+    bad "release fallback or pinned version regression"
+fi
+
 # --------------------------------------------------------------------------
 # T1 — the headline regression: refresh_config must NOT die when the live
 # nginx has no serverkit.conf (HTTP-only boxes). This is the exact 1.7.0
@@ -366,6 +401,55 @@ PYEOF
     else
         bad "copy_sqlite_db: rc=$snap_rc, snapshot check=[$snap_check], expected 'ok 1000'"
     fi
+fi
+
+# A write accepted while the candidate builds must survive cutover. Simulate
+# one final commit as the service drains, then migrate only the new slot.
+if [ -n "$PY" ]; then
+    t="$WORK/cutover"
+    mkdir -p "$t/live/backend/instance" "$t/next" "$t/backups"
+    printf 'DATABASE_URL=sqlite:////opt/serverkit/backend/instance/serverkit.db\n' > "$t/live/.env"
+    cut_rc=0
+    (
+        set -Eeuo pipefail
+        DRY_RUN=0 INSTALL_DIR="$t/live" BACKUP_DIR="$t/backups" BACKEND_SERVICE=serverkit
+        live="$INSTALL_DIR/backend/instance/serverkit.db"
+        sql() {
+            "$PY" -c 'import sqlite3,sys
+with sqlite3.connect(sys.argv[1]) as db:
+    for row in db.execute(sys.argv[2]): print(row[0])' "$1" "$2"
+        }
+        sql "$live" 'CREATE TABLE marker (value INTEGER)'
+        systemctl() {
+            [ "$1" = stop ] || return 1
+            sql "$live" 'INSERT INTO marker VALUES (17)'
+        }
+        wait_for_service() { [ "$2" = inactive ]; }
+        migrate_database() { sql "$1/backend/instance/serverkit.db" 'INSERT INTO marker VALUES (25)'; }
+        cutover_database "$t/next"
+        [ "$(sql "$live" 'SELECT sum(value) FROM marker')" = 17 ] || exit 1
+        [ "$(sql "$PRE_UPGRADE_SQLITE" 'SELECT sum(value) FROM marker')" = 17 ] || exit 1
+        [ "$(sql "$t/next/backend/instance/serverkit.db" 'SELECT sum(value) FROM marker')" = 42 ]
+    ) >/dev/null 2>&1 || cut_rc=$?
+    if [ "$cut_rc" = 0 ]; then
+        ok "cutover includes late commits and keeps the rollback DB and backup unchanged"
+    else
+        bad "late SQLite commit or migration lost at cutover (rc=$cut_rc)"
+    fi
+fi
+cut_rc=0
+(
+    DRY_RUN=0 BACKEND_SERVICE=serverkit
+    active_real_dir() { echo "$WORK"; }
+    systemctl() { return 1; }
+    backup_current() { touch "$WORK/unsafe-backup"; }
+    migrate_database() { touch "$WORK/unsafe-migration"; }
+    cutover_database "$WORK"
+) >/dev/null 2>&1 || cut_rc=$?
+if [ "$cut_rc" -ne 0 ] && [ ! -e "$WORK/unsafe-backup" ] && [ ! -e "$WORK/unsafe-migration" ]; then
+    ok "failed stop blocks snapshot and migration"
+else
+    bad "updater continued after service stop failed"
 fi
 
 # Contract: no racy plain-cp of the LIVE database anywhere in update.sh —
@@ -1077,6 +1161,7 @@ fi
 # operator's offline tarball must survive; stale leftovers are swept.
 # --------------------------------------------------------------------------
 t="$WORK/t20b"; mkdir -p "$t/bin" "$t/tmp" "$t/src/serverkit/scripts" "$t/live" "$t/slot"
+printf 'DATABASE_URL=sqlite:////opt/serverkit/backend/instance/serverkit.db\n' > "$t/live/.env"
 if [ -z "$tarch" ] || ! command -v sha256sum >/dev/null 2>&1 || ! command -v tar >/dev/null 2>&1; then
     skip "deploy_release scratch cleanup — needs sha256sum, tar + a known arch (runs on Linux CI)"
 else

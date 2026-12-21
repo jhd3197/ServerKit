@@ -1,13 +1,21 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState } from 'react';
 import {
-    GitPullRequest, ExternalLink, RefreshCw, Trash2, RotateCcw,
+    GitPullRequest, ExternalLink, RefreshCw, Trash2, RotateCcw, Copy,
 } from 'lucide-react';
 import api from '../../services/api';
 import { useToast } from '../../contexts/useToast.js';
+import { useAuth } from '../../contexts/useAuth.js';
+import { useOperations } from '../../contexts/OperationsContext';
 import { useConfirm } from '../../hooks/useConfirm';
+import { useClipboard } from '../../hooks/useClipboard';
+import { useServerQuery } from '../../hooks/useServerQuery';
+import { usePolling } from '../../hooks/usePolling';
+import { formatDateTime } from '../../utils/intl';
 import EmptyState from '../EmptyState';
+import ErrorState from '../ErrorState';
 import PreviewCreateForm from './PreviewCreateForm';
-import { Pill, serviceStatusKind } from '../ds';
+import { previewRows } from './previewStatus';
+import { Pill, serviceStatusKind, statusKind, statusLabel } from '../ds';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -18,45 +26,53 @@ import InfoTip from '@/components/InfoTip';
 
 const DEFAULT_TEMPLATE = 'pr-{pr_number}.{app_domain}';
 
-const PreviewList = ({ appId }) => {
+const PreviewPanel = ({ appId }) => {
     const { t } = useTranslation();
     const toast = useToast();
     const { confirm } = useConfirm();
 
-    const [previews, setPreviews] = useState([]);
-    const [settings, setSettings] = useState(null);
-    const [loading, setLoading] = useState(true);
+    const { copy } = useClipboard();
+    const { isAdmin } = useAuth();
+    const { operations, openRun, refresh } = useOperations();
+    const [requests, setRequests] = useState({});
+    const [savedSettings, setSettings] = useState(null);
+    const config = useServerQuery(['preview-settings', appId], () => api.getPreviewSettings(appId));
+    const list = useServerQuery(['previews', appId, isAdmin], () => api.getPreviews(appId));
+    const settings = savedSettings ?? config.data;
+    const previews = previewRows(list.data?.previews || [], requests, isAdmin ? operations : []);
     const [saving, setSaving] = useState(false);
     const [syncing, setSyncing] = useState(false);
     const [busyId, setBusyId] = useState(null);
     const [creating, setCreating] = useState(false);
-    const [template, setTemplate] = useState(DEFAULT_TEMPLATE);
+    const [draft, setTemplate] = useState(null);
+    const template = draft ?? settings?.domain_template ?? DEFAULT_TEMPLATE;
 
-    const load = useCallback(async () => {
-        try {
-            const [list, conf] = await Promise.all([
-                api.getPreviews(appId),
-                api.getPreviewSettings(appId),
-            ]);
-            setPreviews(list?.previews || []);
-            setSettings(conf || null);
-            setTemplate(conf?.domain_template || DEFAULT_TEMPLATE);
-        } catch (err) {
-            console.error('Failed to load previews:', err);
-            toastError(toast, t('app.previewList.couldNotLoadPrPreviews', "Couldn't load PR previews."), err);
-        } finally {
-            setLoading(false);
+    // Poll only the rows. Refreshes must leave a domain template being edited intact.
+    usePolling(list.refetch, 5000, {
+        enabled: !list.isError && previews.some(p => p.refresh),
+        immediate: false,
+    });
+
+    function load() {
+        // The queries surface failures inline. A failed refresh after a successful
+        // mutation must not report that the mutation itself failed.
+        return Promise.allSettled([list.refetch(), ...(config.isError ? [config.refetch()] : [])]);
+    }
+
+    function trackJob(pr, result, kind) {
+        if (result?.job_id) {
+            const request = { id: result.job_id, kind, submittedAt: Date.now() };
+            setRequests(previous => ({ ...previous, [pr.pr_number]: request }));
+            if (isAdmin) refresh();
         }
-    }, [appId, t, toast]);
-
-    useEffect(() => { load(); }, [load]);
+    }
 
     async function saveSettings(patch) {
         setSaving(true);
         try {
             const updated = await api.updatePreviewSettings(appId, patch);
             setSettings(updated);
-            setTemplate(updated?.domain_template || DEFAULT_TEMPLATE);
+            if ('domain_template' in patch) setTemplate(null);
             toast?.success?.(t('app.previewList.previewSettingsSaved', 'Preview settings saved'));
         } catch (err) {
             console.error('Failed to save preview settings:', err);
@@ -91,6 +107,7 @@ const PreviewList = ({ appId }) => {
         setBusyId(preview.id);
         try {
             const result = await api.redeployPreview(appId, preview.id);
+            trackJob(preview, result, 'preview.create');
             if (result.status === 'unavailable' || result.status === 'failed') {
                 toastError(toast, t('app.previewList.previewNotDeployed', 'The preview was not deployed. Review its status below.'));
             } else {
@@ -107,7 +124,8 @@ const PreviewList = ({ appId }) => {
     async function handleCreate(pr) {
         setCreating(true);
         try {
-            await api.createPreview(appId, pr);
+            const result = await api.createPreview(appId, pr);
+            trackJob(pr, result, 'preview.create');
             toast?.success?.(t('app.previewList.queued', 'Preview deployment queued. Refresh for status; execution details are in Jobs.'));
             await load();
         } catch (err) {
@@ -128,6 +146,7 @@ const PreviewList = ({ appId }) => {
         setBusyId(preview.id);
         try {
             const result = await api.destroyPreview(appId, preview.id);
+            trackJob(preview, result, 'preview.destroy');
             toast?.success?.(result.status === 'queued'
                 ? t('app.previewList.deletionQueued', 'Preview deletion queued. Refresh for status.')
                 : t('app.previewList.previewForPrDestroyed', 'Preview for PR #{{prnumber}} deleted', { prnumber: preview.pr_number }));
@@ -139,8 +158,13 @@ const PreviewList = ({ appId }) => {
         }
     }
 
-    if (loading) {
+    if (config.isLoading || list.isLoading) {
         return <EmptyState loading loadingVariant="cards" title={t('app.previewList.loadingPreviews', 'Loading previews…')} />;
+    }
+
+    if (config.isError || (list.isError && !list.data)) {
+        return <ErrorState title={t('app.previewList.couldNotLoadPrPreviews', "Couldn't load PR previews.")}
+            error={config.error || list.error} onRetry={load} />;
     }
 
     const enabled = !!settings?.enabled;
@@ -209,14 +233,15 @@ const PreviewList = ({ appId }) => {
             {/* Active previews */}
             <div className="preview-list__toolbar">
                 <h4>{t('app.previewList.activePreviews', 'Active previews')}</h4>
-                <Button variant="ghost" onClick={load}>{t('app.previewList.refresh', 'Refresh status')}</Button>
+                <Button variant="ghost" onClick={load} disabled={list.isFetching}>{t('app.previewList.refresh', 'Refresh status')}</Button>
                 <Button variant="ghost" onClick={handleSync} disabled={syncing}>
                     <RefreshCw size={15} className={syncing ? 'spin' : undefined} />
                     {t('app.previewList.syncWithOpenPrs', 'Sync with open PRs')}
                 </Button>
             </div>
 
-            {previews.length === 0 ? (
+            {list.isError && <ErrorState compact message={t('app.previewList.couldNotLoadPrPreviews', "Couldn't load PR previews.")} onRetry={load} />}
+            {previews.length === 0 ? !list.isError && (
                 <EmptyState
                     icon={GitPullRequest}
                     title={t('app.previewList.noActivePreviews', 'No active previews')}
@@ -238,7 +263,13 @@ const PreviewList = ({ appId }) => {
                                 </div>
                                 <div className="preview-item__meta">
                                     {p.branch && <span className="preview-item__branch mono">{p.branch}</span>}
-                                    {p.short_sha && <span className="preview-item__sha mono">{p.short_sha}</span>}
+                                    {p.commit_sha && (
+                                        <Button variant="ghost" size="sm" className="preview-item__sha mono" onClick={() => copy(p.commit_sha)}
+                                            aria-label={`${t('common.actions.copy', 'Copy')} ${t('app.previewList.commit', 'Full commit SHA')} ${p.commit_sha}`}
+                                            title={p.commit_sha}>
+                                            {p.short_sha || p.commit_sha.slice(0, 7)} <Copy size={12} />
+                                        </Button>
+                                    )}
                                     {p.url && p.status === 'running' && (
                                         <a
                                             className="preview-item__url"
@@ -249,8 +280,21 @@ const PreviewList = ({ appId }) => {
                                             {p.domain}
                                         </a>
                                     )}
+                                    {p.expiry && <span>{t('app.settingsTab.expires', 'Expires')} <time dateTime={p.expiry}>{formatDateTime(p.expiry)}</time></span>}
                                 </div>
-                                {p.status_reason && p.status !== 'running' && <p className="preview-settings__hint">{p.status_reason}</p>}
+                                {isAdmin && p.job && (
+                                    <div className="preview-item__meta">
+                                        <span>{p.job.kind === 'preview.destroy'
+                                            ? t('app.previewList.destroyPreview', 'Delete preview')
+                                            : t('app.previewList.createPreview', 'Deploy preview')}</span>
+                                        <Pill kind={statusKind(p.job.status)}>{statusLabel(p.job.status)}</Pill>
+                                        <Button variant="ghost" size="sm" onClick={() => openRun('job', p.job.id)}>
+                                            {t('app.diskReclaim.viewJob', 'View job')}
+                                        </Button>
+                                    </div>
+                                )}
+                                {p.status_reason && <p className="preview-settings__hint">{p.status_reason}</p>}
+                                {isAdmin && p.job?.error && p.job.error !== p.status_reason && <p className="preview-settings__hint">{p.job.error}</p>}
                                 {p.status === 'unavailable' && !p.status_reason && (
                                     <p className="preview-settings__hint">
                                         {t('app.previewList.noRuntime', 'No provisioned runtime is recorded for this preview. Its URL is unavailable.')}
@@ -293,4 +337,6 @@ const PreviewList = ({ appId }) => {
     );
 };
 
-export default PreviewList;
+export default function PreviewList({ appId }) {
+    return <PreviewPanel key={appId} appId={appId} />;
+}

@@ -1,7 +1,7 @@
 import { Pill, MetricCard, KpiBand, statusKind, statusLabel } from '@/components/ds';
 import { Switch } from '@/components/ui/switch';
 import { Button } from '@/components/ui/button';
-import { Archive, Clock, DollarSign, HardDrive, Play, ExternalLink, Loader2 } from 'lucide-react';
+import { Archive, Clock, DollarSign, HardDrive, Play, ExternalLink, Loader2, FlaskConical } from 'lucide-react';
 import { humanSize, formatMoney, formatWhen, formatDateTime } from './format';
 import { useTranslation } from 'react-i18next';
 
@@ -17,9 +17,9 @@ import { useTranslation } from 'react-i18next';
 // a broken last run is never hidden behind an "enabled" badge.
 function resolveStatus(policy, isRunning) {
     if (policy.last_status === 'failed') return 'failed';
+    if (policy.last_status === 'degraded') return 'degraded';
     if (policy.enabled && (policy.last_status === 'running' || isRunning)) return 'running';
     if (!policy.enabled) return 'off';
-    if (!policy.last_run) return 'pending';
     if (policy.last_status === 'success') return 'protected';
     // Enabled but no definitive status yet (e.g. queued first run).
     return 'pending';
@@ -29,10 +29,12 @@ const ProtectionStatusCard = ({
     policyView,
     onToggle,
     onBackupNow,
+    onRunDrill,
     onViewGlobal,
     onViewJobs,
     busy,
     backingUp,
+    drilling,
 }) => {
     const { t } = useTranslation();
     if (!policyView) {
@@ -51,6 +53,14 @@ const ProtectionStatusCard = ({
     const enabled = !!policy.enabled;
     const isRunning = !!policyView.is_running;
     const nextRunAt = policyView.next_run_at;
+    const proof = policyView.restore_proof;
+    const proofLabel = {
+        ok: t('app.protectionStatusCard.drillPassed', 'Passed'),
+        failed: t('app.protectionStatusCard.drillFailed', 'Failed'),
+        stale: t('app.protectionStatusCard.drillOverdue', 'Overdue'),
+        skipped: t('app.protectionStatusCard.drillSkipped', 'Skipped for lack of space'),
+        never: t('app.protectionStatusCard.drillNever', 'Never run'),
+    }[proof?.badge] || t('app.protectionStatusCard.drillUnknown', 'Unknown');
 
     const statusKey = resolveStatus(policy, isRunning);
     const statusPill = <Pill kind={statusKind(statusKey)}>{statusLabel(statusKey)}</Pill>;
@@ -62,8 +72,10 @@ const ProtectionStatusCard = ({
     // Inline status line (and, for the failed state, a deep-link to Jobs).
     let statusLine = null;
     let statusAction = null;
-    if (statusKey === 'failed') {
-        statusLine = `Last backup failed at ${formatWhen(policy.last_run_at)}`;
+    if (statusKey === 'failed' || statusKey === 'degraded') {
+        statusLine = statusKey === 'degraded'
+            ? t('app.protectionStatusCard.remoteFailed', 'Local backup saved. The remote copy could not be confirmed.')
+            : `Last backup failed at ${formatWhen(policy.last_run_at)}`;
         statusAction = (
             <Button variant="ghost" size="sm" onClick={onViewJobs}>
                 {t('app.protectionStatusCard.viewInJobs', 'View in Jobs')}
@@ -111,6 +123,14 @@ const ProtectionStatusCard = ({
                     {statusAction}
                 </div>
 
+                {proof && (
+                    <div className="protection-status-card__status">
+                        <span>{t('app.protectionStatusCard.lastDrill', 'Last restore drill')}</span>
+                        <Pill kind={statusKind(proof.badge === 'stale' ? 'degraded' : proof.badge)}>{proofLabel}</Pill>
+                        {policy.last_drill_at && <span>{formatWhen(policy.last_drill_at)}</span>}
+                    </div>
+                )}
+
                 <KpiBand>
                     <MetricCard
                         tone="accent"
@@ -137,6 +157,12 @@ const ProtectionStatusCard = ({
                         {backingUp ? <Loader2 size={14} className="spin" /> : <Play size={14} />}
                         {t('app.protectionStatusCard.backUpNow', 'Back up now')}
                     </Button>
+                    {proof && onRunDrill && (
+                        <Button variant="ghost" size="sm" onClick={onRunDrill} disabled={drilling || !proof.can_drill}>
+                            {drilling ? <Loader2 size={14} className="spin" /> : <FlaskConical size={14} />}
+                            {t('app.protectionStatusCard.runDrill', 'Run drill now')}
+                        </Button>
+                    )}
                     <Button variant="ghost" size="sm" onClick={onViewGlobal}>
                         <ExternalLink size={14} />
                         {t('app.protectionStatusCard.viewInGlobalBackups', 'View in global backups')}

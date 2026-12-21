@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
-import { Link } from 'react-router-dom';
+import ErrorState from '../ErrorState';
+import { USE_CASE_OPTIONS } from './useCaseOptions';
+import { installSetupExtensions } from '../../utils/setupExtensions';
 import { useResourceTier } from '../../contexts/useResourceTier.js';
 import { Sparkles, Check, Loader, AlertTriangle } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
@@ -14,14 +16,7 @@ import {
 } from '../sidebarItems';
 import { Button as SharedButton } from '@/components/ui/button';
 
-const USE_CASE_LABELS = {
-    wordpress: 'WordPress Sites',
-    'web-apps': 'Web services',
-    'self-hosted': 'Self-Hosted Services',
-    devops: 'DevOps & Monitoring',
-};
-
-const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish }) => {
+const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish, installing, setInstalling }) => {
     const { t } = useTranslation();
     const { specs, headroom, profile, profiles, loading } = useResourceTier();
 
@@ -38,7 +33,10 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
     const [recommendations, setRecommendations] = useState([]);
     const [recsLoading, setRecsLoading] = useState(true);
     const [checked, setChecked] = useState(() => new Set());
-    const [installing, setInstalling] = useState(false);
+    const [recsError, setRecsError] = useState(null);
+    const [loadAttempt, setLoadAttempt] = useState(0);
+    const [saveError, setSaveError] = useState(null);
+    const [partial, setPartial] = useState(null);
     const [installState, setInstallState] = useState({}); // slug -> 'installing'|'done'|'error'
 
     // Security posture. Levels come catalog-resolved from the
@@ -51,6 +49,7 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
     useEffect(() => {
         let active = true;
         setRecsLoading(true);
+        setRecsError(null);
         api.getRecommendedExtensions(useCases)
             .then((res) => {
                 if (!active) return;
@@ -60,8 +59,8 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
                 // Default: everything checked ("lean" = uncheck what you don't want)
                 setChecked(new Set(recs.filter((r) => !r.installed).map((r) => r.slug)));
             })
-            .catch(() => {
-                if (active) setRecommendations([]);
+            .catch((error) => {
+                if (active) setRecsError(error);
             })
             .finally(() => {
                 if (active) setRecsLoading(false);
@@ -69,7 +68,7 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
         return () => {
             active = false;
         };
-    }, [useCases]);
+    }, [useCases, loadAttempt]);
 
     function toggle(slug) {
         setChecked((prev) => {
@@ -80,43 +79,28 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
         });
     }
 
-    async function handleFinish() {
-        // Install the checked (not-already-installed) extensions plus the
-        // chosen security posture's extensions, source-aware, one at a time
-        // with per-item progress. Fail-soft: an install failure is surfaced
-        // but never blocks completing onboarding.
-        const postureExts = (postures[securityPosture] || []);
-        // Posture extensions install regardless of the recommendation
-        // checkboxes — the posture choice is the authorization. Overlapping
-        // slugs are dropped from the recommendations half, not the posture
-        // half, so unchecking a recommendation can't veto the posture.
-        const postureSlugs = new Set(postureExts.map((r) => r.slug));
-        const queue = recommendations
-            .filter((r) => checked.has(r.slug) && !r.installed && !postureSlugs.has(r.slug))
-            .concat(postureExts.filter((r) => !r.installed));
-        const installedSlugs = recommendations
-            .filter((r) => r.installed && checked.has(r.slug))
-            .map((r) => r.slug);
-
-        if (queue.length > 0) {
-            setInstalling(true);
-            for (const rec of queue) {
-                setInstallState((s) => ({ ...s, [rec.slug]: 'installing' }));
-                try {
-                    if (rec.source === 'registry') {
-                        await api.installRegistryExtension(rec.slug);
-                    } else {
-                        await api.installBuiltinExtension(rec.slug);
-                    }
-                    installedSlugs.push(rec.slug);
-                    setInstallState((s) => ({ ...s, [rec.slug]: 'done' }));
-                } catch {
-                    setInstallState((s) => ({ ...s, [rec.slug]: 'error' }));
-                }
+    async function handleFinish(skipFailed = false) {
+        if (installing || recsLoading) return;
+        setInstalling(true);
+        setSaveError(null);
+        try {
+            const result = skipFailed ? partial : await installSetupExtensions({
+                api, recommendations, checked,
+                posture: postures[securityPosture] || [],
+                previous: installState,
+                setStatus: (slug, status) => setInstallState(s => ({ ...s, [slug]: status })),
+            });
+            if (result.failed.length && !skipFailed) {
+                setPartial(result);
+                return;
             }
+            setPartial(result.failed.length ? result : null);
+            await onFinish(result.installed, sidebarPreset, result.postureReady ? securityPosture : 'minimal', result.failed);
+        } catch (error) {
+            setSaveError(error);
+        } finally {
+            setInstalling(false);
         }
-
-        await onFinish(installedSlugs, sidebarPreset, securityPosture);
     }
 
     function formatSpecs() {
@@ -131,8 +115,6 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
         if (loading) return 'Detecting...';
         return profiles?.[profile]?.label || 'Standard';
     }
-
-    const anyError = Object.values(installState).some((v) => v === 'error');
 
     function renderRecStatus(rec) {
         if (rec.installed) {
@@ -153,7 +135,7 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
 
     return (
         <div className="wizard-step">
-            <h2 className="wizard-step-title">{t('app.setupStepSummary.youReAllSet', 'Setup complete')}</h2>
+            <h2 className="wizard-step-title">{t('notifications.review', 'Review')}</h2>
             <p className="wizard-step-description">
                 {t('app.setupStepSummary.hereSASummaryOfYour', 'Here\'s a summary of your setup. You can change these later in Settings.')}
             </p>
@@ -177,7 +159,7 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
                         <div className="summary-tags">
                             {useCases.map((uc) => (
                                 <Badge key={uc} variant="secondary">
-                                    {USE_CASE_LABELS[uc] || uc}
+                                    {translateLabel(t, USE_CASE_OPTIONS.find(option => option.id === uc)) || uc}
                                 </Badge>
                             ))}
                         </div>
@@ -236,7 +218,7 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
                                     className={`summary-preset-card${securityPosture === level.key ? ' active' : ''}`}
                                     onClick={() => setSecurityPosture(level.key)}
                                     aria-pressed={securityPosture === level.key}
-                                    disabled={installing}
+                                    disabled={installing || !!partial || (level.key !== 'minimal' && !exts.length)}
                                 >
                                     <span className="summary-preset-card__head">
                                         <span className="summary-preset-card__label">{level.label}</span>
@@ -307,16 +289,19 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
                     )}
                 </div>
 
-                {(recsLoading || recommendations.length > 0) && (
-                    <div className="summary-section">
+                <div className="summary-section">
                         <div className="summary-section-title">
                             <Sparkles size={14} className="summary-rec-ico" />
                             {t('app.setupStepSummary.recommendedForYou', 'Recommended for you')}
                         </div>
-                        {recsLoading ? (
+                        {recsError ? (
+                            <ErrorState compact error={recsError} onRetry={() => setLoadAttempt(n => n + 1)} />
+                        ) : recsLoading ? (
                             <div className="summary-row">
                                 <span className="summary-label">{t('app.setupStepSummary.loadingRecommendations', 'Loading recommendations…')}</span>
                             </div>
+                        ) : !recommendations.length ? (
+                            <p className="recommendation-hint">{t('common.state.noResults', 'No results found')}</p>
                         ) : (
                             <>
                                 <p className="recommendation-hint">
@@ -329,7 +314,7 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
                                                 type="checkbox"
                                                 className="recommendation-item__check"
                                                 checked={rec.installed || checked.has(rec.slug)}
-                                                disabled={rec.installed || installing}
+                                                disabled={rec.installed || installing || !!partial || installState[rec.slug] === 'done'}
                                                 onChange={() => toggle(rec.slug)}
                                             />
                                             <span className="recommendation-item__body">
@@ -346,25 +331,30 @@ const SetupStepSummary = ({ accountInfo, useCases, twoFactorEnabled, onFinish })
                                         </label>
                                     ))}
                                 </div>
-                                {anyError && (
-                                    <p className="recommendation-error">
-                                        {t('app.setupStepSummary.someExtensionsCouldnTBeInstalled', 'Some extensions couldn\'t be installed. You can retry from the')} <Link to="/extensions">{t('common.labels.extensions', 'Extensions')}</Link> page.
-                                    </p>
-                                )}
                             </>
                         )}
-                    </div>
-                )}
+                </div>
             </div>
 
+            {saveError && <ErrorState compact error={saveError} />}
+            {partial && (
+                <p className="recommendation-error" role="alert">
+                    {t('common.state.failed', 'Failed')} · {partial.failed.join(', ')}
+                </p>
+            )}
             <div className="wizard-nav wizard-nav--flush">
+                {partial && (
+                    <SharedButton type="button" variant="ghost" disabled={installing} onClick={() => handleFinish(true)}>
+                        {t('app.setupStepSecurity.skipForNow', 'Skip for now')}
+                    </SharedButton>
+                )}
                 <SharedButton variant="unstyled"
                     type="button"
                     className="btn-wizard-next"
-                    onClick={handleFinish}
-                    disabled={installing}
+                    onClick={() => handleFinish()}
+                    disabled={installing || recsLoading}
                 >
-                    {installing ? t('app.setupStepSummary.settingUp', 'Setting up…') : t('app.setupStepSummary.goToDashboard', 'Go to dashboard')}
+                    {installing ? t('app.setupStepSummary.settingUp', 'Setting up…') : partial || saveError ? t('common.actions.retry', 'Retry') : t('app.setupStepSummary.goToDashboard', 'Go to dashboard')}
                 </SharedButton>
             </div>
         </div>

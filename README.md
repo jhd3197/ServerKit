@@ -72,17 +72,27 @@ Choose a template or bring your own code. Watch both deployment paths on YouTube
 ## 📊 By the Numbers
 
 <!-- BEGIN GENERATED MEASUREMENTS -->
-Source inventory **2026-12-16** · Frontend build **2026-12-16** · [Definitions and reproduction commands](docs/METRICS.md)
+<p align="center">
+  <img src="docs/images/readme/catalog.en.svg" width="400" alt="Bundled app templates 121 · Core route declarations 1,247 · Blueprints 109" />
+  <img src="docs/images/readme/build.en.svg" width="400" alt="Built JS and CSS · gzip 3.87 MB · Linked by index.html 0.74 MB · Other code 3.13 MB" />
+</p>
+
+Source inventory **2026-12-21** · Frontend build **2026-12-21** · [Definitions and reproduction commands](docs/METRICS.md)
+
+<details>
+<summary>Measurement details</summary>
 
 | | |
 |---|---|
-| **1,245** core route declarations | in **109** blueprint declarations under `backend/app/api`; source inventory, excluding extensions |
+| **1,247** core route declarations | in **109** blueprint declarations under `backend/app/api`; source inventory, excluding extensions |
 | **121** bundled app templates | root-level app YAML files; database extension templates counted separately |
-| **6,522** backend test cases collected | clean-checkout collection; this is not a claim that every case passed or ran |
+| **6,584** backend test cases collected | clean-checkout collection; this is not a claim that every case passed or ran |
 | **3.87 MB** total JS/CSS, gzipped | includes lazy chunks, locale bundles and vendor shims; excludes fonts and images |
 | **$0** license cost | MIT-licensed, without subscription or seat fees |
 
 The total sums files individually compressed with gzip at level 9; it is not a measured page-load time. RAM usage and image size depend on the build, platform and workload; no universal footprint is claimed.
+
+</details>
 <!-- END GENERATED MEASUREMENTS -->
 
 ---

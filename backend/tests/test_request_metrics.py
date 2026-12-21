@@ -374,6 +374,41 @@ def test_series_rejects_an_unknown_period(app):
         RequestMetricsService.series(1, '5y')
 
 
+def test_policy_windows_compare_closed_minutes_and_skip_transitions(app, tmp_path):
+    site = _make_app()
+    # Transition during minute 2. Minutes 0/1 and 3/4 can be compared.
+    events = [
+        {'since': '2026-07-03T09:56:21', 'until': '2026-07-03T10:02:10',
+         'mode': 'observe', 'revision': 'a'},
+        {'since': '2026-07-03T10:02:11', 'mode': 'enforce', 'revision': 'b'},
+    ]
+    _write(tmp_path / 'shop.access.log', [
+        _line(0, rt='0.010') + ' lr=REJECTED_DRY_RUN lc=- tg=public',
+        _line(1, rt='0.020') + ' lr=- lc=- tg=excluded',
+        _line(2, rt='5.0', status=502),
+        _line(3, rt='0.010', status=429) + ' lr=REJECTED lc=- tg=public',
+        _line(4, rt='0.040', status=503) + ' lr=- lc=- tg=excluded',
+        _line(5, rt='5.0', status=502),
+    ], 'w')
+    RequestMetricsService.sample(log_dir=str(tmp_path), now=NOW)
+    data = RequestMetricsService.series(site.id, '1h', NOW, activations=events)
+    current, previous = data['policy_windows']
+    assert current['minutes'] == previous['minutes'] == 2
+    assert current['from'] == '2026-07-03T10:03:00Z'
+    assert previous['until'] == '2026-07-03T10:02:00Z'
+    assert current['summary']['protection']['groups']['public']['rejected'] == 1
+    assert previous['summary']['protection']['groups']['public']['would_reject'] == 1
+    assert current['summary']['upstream_p95_ms'] == 50
+    assert previous['summary']['upstream_p95_ms'] == 25
+    assert current['summary']['status_5xx'] == 1
+    assert previous['summary']['status_2xx'] == 2
+    assert data['summary']['requests'] == 6
+    assert data['summary']['status_5xx'] == 3
+    events[-1]['since'] = '2026-07-03T10:04:01'
+    assert RequestMetricsService.series(site.id, '1h', NOW, activations=events)['policy_windows'] == []
+    assert 'policy_windows' not in RequestMetricsService.series(site.id, '24h', NOW, activations=events)
+
+
 def test_api(app, client, auth_headers):
     site = _make_app()
     ok = client.get(f'/api/v1/bandwidth/apps/{site.id}/requests?period=1h',

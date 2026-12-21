@@ -282,10 +282,16 @@ jobs:
             ```bash
             git clone https://github.com/${{ github.repository }}.git
             cd ServerKit
+            cp .env.example .env
+            # Set the secrets and origins in .env before starting the panel.
             docker compose up -d
             ```
 
-            Default credentials: `admin` / `admin`
+            Open the panel and create the first administrator in setup. Docker runs
+            the panel only. For local system services and site hosting, follow the
+            [host installation guide](https://github.com/${{ github.repository }}/blob/main/docs/INSTALLATION.md).
+
+            Before upgrading linked panels, check [HTTPS and private peer configuration](https://github.com/${{ github.repository }}/blob/main/SECURITY.md#before-upgrading-linked-panels).
 
             ### What's New
 

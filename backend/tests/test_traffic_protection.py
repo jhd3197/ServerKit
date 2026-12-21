@@ -84,6 +84,12 @@ def test_observe_enforce_and_detach_restore_exact_config(site, client, auth_head
         assert result.status_code == 200, result.json
         assert protection.describe(row)['policy']['mode'] == policy['mode']
         assert deploy_settings.get(row, 'keep_images') == 5
+        events = deploy_settings.get(row, 'traffic_activations')
+        assert events[-1]['mode'] == policy['mode']
+        assert events[-1]['revision'] == protection.signal(row.name, plan['policy'])[1]
+        assert len(events) == (1 if policy['mode'] == 'observe' else 2)
+        if len(events) == 2:
+            assert events[0]['until'] <= events[1]['since']
         if policy['mode'] == 'enforce':
             assert 'limit_req_dry_run off;' in path.read_text()
     assert original == path.read_text()
@@ -108,6 +114,7 @@ def test_failure_after_reload_rolls_back_file_and_settings(site, monkeypatch):
     assert status == 502 and result['restored']
     assert original == path.read_text()
     assert deploy_settings.get(row, 'traffic_protection') is None
+    assert deploy_settings.get(row, 'traffic_activations') is None
 
 
 def test_failed_reload_does_not_persist_policy(site, monkeypatch):

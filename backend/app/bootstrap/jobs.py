@@ -16,6 +16,10 @@ def register_job_handlers(app):
     BackupService.register_jobs()
     from app.services.backup_policy_service import BackupPolicyService
     BackupPolicyService.register_jobs()
+    from app.services.backup_drill_service import BackupDrillService
+    BackupDrillService.register_jobs()
+    from app.services.backup_offsite_service import BackupOffsiteService
+    BackupOffsiteService.register_jobs()
     from app.services.server_onboarding_service import ServerOnboardingService
     ServerOnboardingService.register_jobs()
     from app.services.preview_service import PreviewService

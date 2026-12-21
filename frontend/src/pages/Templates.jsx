@@ -4,6 +4,8 @@ import {
     Search, BookOpen, Container, Globe, BarChart3, Database, Shield, Cloud, MessageSquare, Video, Music, Image, Home, Code, Server, GitBranch, Workflow, HardDrive, Lock, Users, FileText, Layers, LayoutTemplate, Check, Cpu, Newspaper, TrendingUp, Rocket, Box, Download, ChevronRight, CheckCircle2, AlertTriangle, XCircle, HelpCircle,
 } from 'lucide-react';
 import api from '../services/api';
+import { useSetupProgressKey } from '../hooks/useSetupProgressKey';
+import { rememberFirstService } from '../utils/setupProgress';
 import { useToast } from '../contexts/useToast.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -682,6 +684,7 @@ const CapacityNote = ({ capacity, loading }) => {
 };
 
 const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
+    const progressKey = useSetupProgressKey();
     const fieldId = useId();
     const { t } = useTranslation();
     const navigate = useNavigate();
@@ -784,6 +787,7 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
                     auto_deploy: true,
                     ingress_plane: 'nginx',
                 });
+                rememberFirstService(progressKey, result);
                 onClose?.();
                 if (result.deploy_job_id) {
                     navigate(`/deployments/${result.deploy_job_id}`);
@@ -814,6 +818,7 @@ const InstallModal = ({ template, onClose, onSuccess, renderIcon }) => {
                 serverId: selectedServerId,
                 autoDomain: domainPreview ? true : undefined,
             });
+            if (result.success) rememberFirstService(progressKey, result);
             if (result.success && result.job_id) {
                 // Job started — hand off to the full-page Deploy Console.
                 onClose?.();

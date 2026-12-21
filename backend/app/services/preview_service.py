@@ -291,6 +291,8 @@ class PreviewService:
                 db.session.add(preview)
 
             if manual:
+                # A synchronous reconciliation has no queued job of its own.
+                preview.request_token = None
                 preview.requested_action = 'create'
             preview.branch = branch
             preview.pr_title = pr_title

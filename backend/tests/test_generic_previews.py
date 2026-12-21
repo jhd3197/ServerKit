@@ -275,6 +275,61 @@ def test_api_queues_without_building_and_requires_app_write(host, client, monkey
     assert len(queued) == 1
 
 
+def test_preview_job_link_tracks_only_current_request_for_admins(host, client, monkeypatch):
+    from factories import headers_for, make_user
+    from app.models import User
+    from app.jobs.service import JobService
+    from app.services.previews.requests import enqueue
+
+    parent, _ = host
+    monkeypatch.setattr(JobService, '_publish', lambda *_args, **_kwargs: None)
+    url = f'/api/v1/apps/{parent.id}/previews'
+    owner = db.session.get(User, parent.user_id)
+    admin_headers = headers_for(owner)
+
+    def read(headers):
+        response = client.get(url, headers=headers)
+        assert response.status_code == 200
+        [row] = response.json['previews']
+        assert 'request_token' not in row
+        return row
+
+    # Both the UI and signed webhooks reserve the PR through enqueue().
+    first = enqueue(parent.id, PR)
+    db.session.expire_all()
+    assert read(admin_headers)['job'] == {
+        'id': first.id, 'kind': 'preview.create', 'status': 'pending',
+    }
+    replacement = enqueue(parent.id, PR, action='destroy')
+    replacement.status = 'failed'
+    db.session.commit()
+    assert read(admin_headers)['job'] == {
+        'id': replacement.id, 'kind': 'preview.destroy', 'status': 'failed',
+    }
+
+    developer = make_user(db, role='developer')
+    parent.user_id = developer.id
+    db.session.commit()
+    assert 'job' not in read(headers_for(developer))
+    # When history is pruned, the older job must not be linked by PR number.
+    db.session.delete(replacement)
+    db.session.commit()
+    assert read(admin_headers)['job'] is None
+
+
+def test_synchronous_preview_update_clears_previous_queued_job(host, client, monkeypatch):
+    from factories import headers_for
+    from app.jobs.service import JobService
+    from app.services.previews.requests import enqueue
+
+    parent, _ = host
+    monkeypatch.setattr(JobService, '_publish', lambda *_args, **_kwargs: None)
+    enqueue(parent.id, PR)
+    assert PreviewService.create_preview(parent, PR)['status'] == 'running'
+    response = client.get(f'/api/v1/apps/{parent.id}/previews', headers=headers_for(parent.user_id))
+    assert response.json['previews'][0]['job'] is None
+
+
 def test_source_checkout_is_pinned_and_removes_git_credentials(tmp_path, monkeypatch):
     calls = []
     target = tmp_path / 'checkout'

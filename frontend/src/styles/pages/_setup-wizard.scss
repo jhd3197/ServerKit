@@ -149,9 +149,34 @@
     }
 }
 
+.setup-checks {
+    display: flex;
+    flex-wrap: wrap;
+    gap: $space-3 $space-6;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+
+    li {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: $space-2;
+    }
+}
+
 .option-card {
     display: flex;
     flex-direction: column;
+    align-items: flex-start;
+    text-align: start;
+    font: inherit;
+    color: inherit;
+    white-space: normal;
+    &:focus-visible {
+        outline: 2px solid $accent-primary;
+        outline-offset: $space-1;
+    }
     gap: $space-3;
     padding: $space-5;
     background: $bg-elevated;

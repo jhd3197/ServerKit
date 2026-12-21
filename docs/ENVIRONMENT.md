@@ -107,6 +107,7 @@ variable that is not listed here.
 | `REDIS_URL` | `redis://localhost:6379/0` | Optional Redis for the cache; the panel works without it. |
 | `SERVERKIT_AGENT_GITHUB_REPO` | the official agent repository | Repository agent releases and installers are fetched from. |
 | `SERVERKIT_CLOUD_URL` | the hosted service URL | Endpoint `serverkit connect` pairs with. A `--cloud` flag wins. |
+| `SERVERKIT_PRIVATE_PANEL_URLS` | empty | Comma-separated exact HTTPS origins allowed for panel links on a LAN, for example `https://panel.internal:8443`. Only private IPv4 and IPv6 unique-local networks are added. Configure before upgrading a private link. Public panel origins require HTTPS by default. |
 | `LINKED_PANEL_ALLOWED_WRITE_ROOTS` | `/var/serverkit/apps,/etc/serverkit` | Comma-separated directories a master panel may write to when this panel runs as its linked worker. |
 | `ANTHROPIC_BASE_URL` | unset | Not a panel setting: when set in the panel's process environment the native Claude driver would inherit it, so Claude connections refuse to run. Remove it, or configure a compatible-gateway connection instead. |
 

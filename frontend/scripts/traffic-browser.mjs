@@ -35,12 +35,22 @@ try {
                         bounds: { rate: [1, 1000], burst: [1, 2000], concurrency: [1, 10000] } };
                 }
             } else if (pathname.endsWith('/requests')) {
-                json = { coverage: { state: 'partial' }, summary: { protection: { groups: { public: { observed: 994, would_reject: 12 } } } } };
+                const sample = (observed) => ({ coverage: { state: 'partial' },
+                    summary: { protection: { groups: { public: { observed, would_reject: 12 } } } } });
+                const interval = { from: '2026-12-20T10:01:00Z', until: '2026-12-20T10:06:00Z', minutes: 5 };
+                json = { ...sample(994), policy_windows: [
+                    { ...sample(321), ...interval, revision: '0123456789', mode: 'off' },
+                    { ...sample(245), ...interval, revision: 'abcde12345', mode: 'observe' },
+                ] };
             }
             await route.fulfill({ json });
         });
         await page.goto(server.resolvedUrls.local[0] + 'tests/browser/settings-ui.html?pane=traffic');
         const button = (name) => page.getByRole('button', { name, exact: true });
+        await page.getByText('321', { exact: true }).waitFor();
+        await page.getByText('Previous', { exact: true }).click();
+        await page.getByText('245', { exact: true }).waitFor();
+        await page.getByText('All policies', { exact: true }).click();
         await page.getByText('994', { exact: true }).waitFor();
         await page.getByText(/Coverage is incomplete/).waitFor();
         await button('Preview changes').click();

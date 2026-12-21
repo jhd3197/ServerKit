@@ -14,21 +14,35 @@ import {createRoot} from 'react-dom/client';
 import {MemoryRouter} from 'react-router-dom';
 import EnvironmentPanel from '/src/components/environment/EnvironmentPanel.jsx';
 import PreviewList from '/src/components/previews/PreviewList.jsx';
+import BuildTab from '/src/components/appdetail/BuildTab.jsx';
 import {ConfirmProvider} from '/src/contexts/ConfirmContext.jsx';
+import {OperationsProvider} from '/src/contexts/OperationsContext.jsx';
 window.pending=[]; window.calls=[]; window.toasts=[];
+const historicJob={id:'preview-history',kind:'preview.create',status:'succeeded'};
+window.jobReads=[]; window.logReads=[]; window.rollbacks=[];
 window.answer=(service,data)=>window.pending.splice(window.pending.findIndex(x=>x.service===service),1)[0].resolve(data);
 window.testApi={
  getEnvVars:()=>Promise.resolve({env_vars:[]}),
  getComposeServices:()=>window.discoveryError?Promise.reject(Error('no discovery')):Promise.resolve({services:['web','worker']}),
  getEffectiveEnvVars:(id,service)=>{window.calls.push(service);return new Promise((resolve,reject)=>window.pending.push({service,resolve,reject}));},
- getPreviews:()=>Promise.resolve({previews:[{id:1,pr_number:1,status:'unavailable',domain:'unavailable.test',url:'https://unavailable.test'},{id:2,pr_number:2,status:'running',domain:'running.test',url:'https://running.test'}]}),
+ getPreviews:()=>Promise.resolve({previews:[{id:1,pr_number:1,status:'unavailable',domain:'unavailable.test',url:'https://unavailable.test'},{id:2,pr_number:2,status:'running',domain:'running.test',url:'https://running.test',job:historicJob}]}),
+ getJobs:async()=>({jobs:[]}),
+ getJob:async id=>{window.jobReads.push(id);return {job:historicJob}},
+ getRunLogs:async(kind,id)=>{window.logReads.push([kind,id]);return {logs:[]}},
+ getBuildConfig:async()=>({configured:false}),
+ detectBuildMethod:async()=>({}),
+ getDeployments:async()=>({current:{version:9},deployments:[
+  {version:9,status:'live'},{version:7,status:'rolled_back',image_tag:'shop:v7'},{version:3,status:'failed'}]}),
+ rollback:async(id,version)=>{window.rollbacks.push([id,version]);return {success:true}},
  getPreviewSettings:()=>Promise.resolve({enabled:true}),
  redeployPreview:()=>Promise.resolve({status:'unavailable'}),
  createPreview:(id,pr)=>{window.created=pr;return Promise.resolve({status:'queued',job_id:'job'});},
  destroyPreview:()=>Promise.resolve({status:'queued'}),
  updatePreviewSettings:(id,patch)=>{window.settingsPatch=patch;return Promise.resolve({enabled:true,...patch});},
 };
-createRoot(document.getElementById('root')).render(<MemoryRouter><ConfirmProvider>{location.search==='?preview'?<PreviewList appId={1}/>:<EnvironmentPanel appId={1}/>}</ConfirmProvider></MemoryRouter>);
+const view=location.search.startsWith('?preview')?<OperationsProvider><PreviewList appId={1}/></OperationsProvider>
+ :location.search==='?build'?<BuildTab appId={1} app={{name:'shop'}}/>:<EnvironmentPanel appId={1}/>;
+createRoot(document.getElementById('root')).render(<MemoryRouter><ConfirmProvider>{view}</ConfirmProvider></MemoryRouter>);
 `;
 const server = await createServer({
     root, configFile: false, logLevel: 'error', resolve: { alias: { '@': path.join(root, 'src') } },
@@ -42,8 +56,9 @@ const server = await createServer({
         },
         load(id) {
             const normalized = id.replaceAll('\\', '/');
-            if (id === '\0test-i18n') return `const t=(key,f)=>typeof f==='string'?f:(f&&(f.defaultValue_other||f.defaultValue))||key;export const useTranslation=()=>({t,i18n:{language:'en'}});export const Trans=({children})=>children;export const initReactI18next={type:'3rdParty',init(){}};`;
-            if (normalized.endsWith('/src/contexts/useAuth.js')) return `import {createContext} from 'react';export const AuthContext=createContext(null);const auth={user:{id:1,role:'admin'},isAdmin:true,isAuthenticated:true,hasPermission:()=>true};export const useAuth=()=>auth;`;
+            if (normalized.endsWith('/src/services/socket.js')) return 'export default { connect(){}, on(){return ()=>{}}, subscribeRun(){}, unsubscribeRun(){} };';
+            if (id === '\0test-i18n') return `const t=(key,f,values)=>typeof f==='string'?f.replace(/{{(\\w+)}}/g,(match,k)=>values?.[k]??match):(f&&(f.defaultValue_other||f.defaultValue))||key;export const useTranslation=()=>({t,i18n:{language:'en'}});export const Trans=({children})=>children;export const initReactI18next={type:'3rdParty',init(){}};`;
+            if (normalized.endsWith('/src/contexts/useAuth.js')) return `import {createContext} from 'react';export const AuthContext=createContext(null);const isAdmin=location.search!=='?preview=developer';const auth={user:{id:1,role:isAdmin?'admin':'developer'},isAdmin,isAuthenticated:true,hasPermission:()=>true};export const useAuth=()=>auth;`;
             if (normalized.endsWith('/src/contexts/useWorkspace.js')) return `const ws={activeWorkspaceId:null,workspaces:[],setActiveWorkspace(){}};export const useWorkspace=()=>ws;`;
             if (normalized.endsWith('/src/contexts/useToast.js')) return `const toast={error(m){(window.toasts=window.toasts||[]).push(m)},success(m){(window.toasts=window.toasts||[]).push('SUCCESS:'+m)},info(){},warning(){}};export const useToast=()=>toast;`;
             if (normalized.endsWith('/src/services/api.js') || normalized.endsWith('/src/services/api/index.js')) return `const api=new Proxy({}, {get:(_,key)=>(...args)=>(window.testApi[key]?window.testApi[key](...args):Promise.resolve({}))});export {api};export default api;`;
@@ -65,7 +80,7 @@ try {
     browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), headless: true });
     const page = await browser.newPage();
     const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
+    page.on('pageerror', error => { errors.push(error.message); console.error(error.message); });
     const url = `http://127.0.0.1:${server.httpServer.address().port}/env-check`;
     await page.goto(url);
     await page.getByRole('tab', {name:'Effective environment', exact:true}).click();
@@ -128,6 +143,35 @@ try {
     await page.waitForFunction(()=>window.toasts.some(t=>t.includes('deletion queued')));
     assert.deepEqual(errors,[]);
     console.log('PASS previews: pinned create form, explicit inheritance and queued deletion');
+
+    await page.reload();
+    await page.getByRole('button',{name:'View job',exact:true}).click();
+    await page.waitForFunction(()=>window.logReads.length>0);
+    assert.deepEqual(await page.evaluate(()=>window.jobReads),['preview-history']);
+    assert.deepEqual(await page.evaluate(()=>window.logReads[0]),['job','preview-history']);
+    await page.goto(url+'?preview=developer');
+    await page.getByText('running',{exact:true}).waitFor();
+    assert.equal(await page.getByRole('button',{name:'View job',exact:true}).count(),0);
+    assert.deepEqual(await page.evaluate(()=>window.jobReads),[]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS previews: reloaded admin link opens older job logs, no developer lookup');
+
+    await page.goto(url+'?build');
+    const rollbacks = page.getByRole('button',{name:'Rollback',exact:true});
+    assert.equal(await rollbacks.last().getAttribute('aria-disabled'),'true');
+    await rollbacks.first().click();
+    const confirm = page.getByRole('alertdialog');
+    await confirm.getByText('Roll back shop from v9 to v7?',{exact:true}).waitFor();
+    assert.match(await confirm.innerText(),/shop:v7/);
+    assert.match(await confirm.innerText(),/persistent files or databases/);
+    await confirm.getByRole('button',{name:'Cancel'}).click();
+    assert.deepEqual(await page.evaluate(()=>window.rollbacks),[]);
+    await rollbacks.first().click();
+    await confirm.getByRole('button',{name:'Rollback',exact:true}).click();
+    await page.waitForFunction(()=>window.rollbacks.length>0);
+    assert.deepEqual(await page.evaluate(()=>window.rollbacks),[[1,7]]);
+    assert.deepEqual(errors,[]);
+    console.log('PASS rollback: unavailable artifact, target image and data scope, cancellation and explicit version');
 
 } finally {
     await browser?.close();

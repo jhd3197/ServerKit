@@ -13,6 +13,7 @@ import math
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
 import time
@@ -150,6 +151,51 @@ def distribution(values):
             'sampled_max': max(values) if values else None}
 
 
+def io_deltas(rows):
+    """Counter deltas per device. Missing or reset counters cannot imply zero I/O."""
+    if len(rows) < 2 or any(row['error'] or row.get('io_by_device') is None for row in rows):
+        return None
+    devices = {device for row in rows for device in row['io_by_device']}
+    deltas = {}
+    for device in sorted(devices):
+        deltas[device] = {}
+        for field in ('rbytes', 'wbytes'):
+            series = [row['io_by_device'].get(device, {}).get(field) for row in rows]
+            continuous = None not in series and all(b >= a for a, b in zip(series, series[1:]))
+            deltas[device][field] = series[-1] - series[0] if continuous else None
+    return deltas
+
+
+def filesystem_usage(path):
+    """Read filesystem counters without enumerating any application files."""
+    try:
+        usage = shutil.disk_usage(path)
+        return {'total': usage.total, 'used': usage.used, 'free': usage.free}
+    except OSError:
+        return None
+
+
+def filesystem_summary(samples):
+    values = [sample['filesystem_bytes'] for sample in samples]
+    valid = [value for value in values if value is not None]
+    complete = len(valid) == len(values) and len(valid) >= 2
+    return {
+        'failed_samples': len(values) - len(valid),
+        'minimum_free': min((value['free'] for value in valid), default=None),
+        'sampled_max_used': max((value['used'] for value in valid), default=None),
+        'used_delta': valid[-1]['used'] - valid[0]['used'] if complete else None,
+    }
+
+
+def report_targets(targets, anonymous):
+    if not anonymous:
+        return targets
+    return [
+        {'name': f"{target['kind']}-{index}", 'kind': target['kind'], 'limits': target['limits']}
+        for index, target in enumerate(targets, 1)
+    ]
+
+
 def summarize(samples, targets):
     summaries = []
     for index, target in enumerate(targets):
@@ -158,6 +204,7 @@ def summarize(samples, targets):
         summaries.append({
             'name': target['name'], 'kind': target['kind'],
             'failed_samples': sum(bool(row['error']) for row in rows),
+            'io_delta_bytes_by_device': io_deltas(rows),
             'unavailable_files': sorted({name for row in rows for name in row['unavailable']}),
             **{field: distribution([row[field] for row in valid])
                for field in ('memory_bytes', 'swap_bytes', 'tasks', 'cpu_percent_one_core')},
@@ -165,7 +212,7 @@ def summarize(samples, targets):
     return summaries
 
 
-def collect(targets, duration, interval):
+def collect(targets, duration, interval, filesystem=None):
     samples, previous, interrupted = [], [None] * len(targets), False
     started = time.perf_counter()
     deadline = started + duration
@@ -173,6 +220,8 @@ def collect(targets, duration, interval):
         while True:
             sample = {'elapsed_seconds': time.perf_counter() - started,
                       'host_memory_bytes': host_memory(), 'targets': []}
+            if filesystem is not None:
+                sample['filesystem_bytes'] = filesystem_usage(filesystem)
             for index, target in enumerate(targets):
                 row = read_target(target)
                 row['cpu_percent_one_core'] = cpu_percent(previous[index], row)
@@ -197,10 +246,15 @@ def main(argv=None):
     parser.add_argument('--scenario', required=True, help='e.g. idle-closed, dashboard-open, deploy')
     parser.add_argument('--revision', required=True, help='revision actually running, not sampler revision')
     parser.add_argument('--notes', default='', help='workload, enabled extensions, DB and warmup; no secrets')
+    parser.add_argument('--filesystem', type=Path, help='track capacity of one existing host filesystem')
+    parser.add_argument('--anonymous-targets', action='store_true',
+                        help='omit target names, cgroup paths and image identifiers')
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args(argv)
     if not args.unit and not args.container:
         parser.error('select at least one --unit or --container')
+    if args.filesystem is not None and filesystem_usage(args.filesystem) is None:
+        parser.error('cannot read counters for the requested filesystem')
     if (not all(math.isfinite(value) and value > 0 for value in (args.duration, args.interval))
             or args.interval > args.duration):
         parser.error('require finite duration >= interval > 0')
@@ -215,6 +269,7 @@ def main(argv=None):
                 raise ValueError(f"required counters unavailable for {target['name']}")
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         parser.error(f'target discovery failed ({type(exc).__name__}); check names, permissions and cgroup v2')
+    recorded_targets = report_targets(targets, args.anonymous_targets)
     # Exclusive create prevents accidentally overwriting a before/after baseline.
     with args.output.open('x', encoding='utf-8') as output:
         report = {
@@ -225,24 +280,29 @@ def main(argv=None):
                      'logical_cpus': os.cpu_count(), 'python': platform.python_version(),
                      'uptime_seconds': float(Path('/proc/uptime').read_text().split()[0])},
             'requested_duration_seconds': args.duration, 'interval_seconds': args.interval,
-            'targets': targets,
+            'targets': recorded_targets,
             'accounting': {
                 'memory': 'cgroup memory.current; includes cache, kernel and descendants; not process RSS',
                 'cpu': 'delta usage_usec / actual elapsed time; 100% = one logical CPU',
-                'io': 'cumulative per-device counters; do not sum stacked devices blindly',
+                'io': 'per-device cumulative counters and deltas. Stacked devices can overlap',
                 'scope': 'explicit targets only; excludes other services and separately created app containers',
                 'peaks': 'sampled maxima only; short spikes between samples can be missed',
             },
         }
         print('Sampling explicit targets; Ctrl+C saves a partial report.', file=sys.stderr, flush=True)
-        samples, interrupted = collect(targets, args.duration, args.interval)
+        samples, interrupted = collect(targets, args.duration, args.interval, args.filesystem)
         report.update(samples=samples, interrupted=interrupted,
                       finished_at=datetime.now(timezone.utc).isoformat(),
-                      summary=summarize(samples, targets))
+                      summary=summarize(samples, recorded_targets))
+        if args.filesystem is not None:
+            report['accounting']['filesystem'] = 'capacity across all users of one filesystem'
+            report['filesystem_summary_bytes'] = filesystem_summary(samples)
         json.dump(report, output, indent=2, allow_nan=False)
         output.write('\n')
     print(json.dumps(report['summary'], indent=2))
-    return 130 if interrupted else int(any(row['failed_samples'] for row in report['summary']))
+    failed = (any(row['failed_samples'] for row in report['summary'])
+              or bool(report.get('filesystem_summary_bytes', {}).get('failed_samples')))
+    return 130 if interrupted else int(failed)
 
 
 if __name__ == '__main__':

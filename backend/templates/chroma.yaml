@@ -1,6 +1,7 @@
 id: chroma
 name: Chroma
 version: "1.0"
+revision: 2
 description: Open-source vector database for embeddings and semantic search in AI and RAG applications.
 icon: https://serverkit.ai/imgs/template-icons/chroma.svg
 website: https://www.trychroma.com
@@ -9,6 +10,13 @@ categories:
   - ai
   - database
   - search
+
+endpoint:
+  service: chroma
+  protocol: http
+  port_var: HTTP_PORT
+  path: /api/v2/heartbeat
+  timeout: 120
 
 variables:
   - name: HTTP_PORT

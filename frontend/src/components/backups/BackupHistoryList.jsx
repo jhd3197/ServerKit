@@ -13,6 +13,13 @@ import { t } from '../../i18n/t';
 // Card 3 of the backup "Protection" panel: a data-table of backup runs.
 // The table is .sk-dtable; .backup-history-list__* styles cell content only.
 function storageIcon(run) {
+    const remoteStatus = run.metadata?.offsite?.status;
+    if (remoteStatus === 'upload_failed' || remoteStatus === 'verification_failed') {
+        return <Pill kind="amber">{t('app.backupHistoryList.remoteUnconfirmed', 'Remote copy unconfirmed')}</Pill>;
+    }
+    if (run.metadata?.offsite?.evidence === 'size_only') {
+        return <Pill kind="cyan">{t('app.backupHistoryList.remoteSizeOnly', 'Remote size matched')}</Pill>;
+    }
     const label = storageLabel(run);
     if (label === 'both') {
         return (

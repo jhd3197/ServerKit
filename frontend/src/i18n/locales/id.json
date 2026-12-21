@@ -4728,7 +4728,6 @@
             "loadFailed": "Tidak dapat memuat katalog resep",
             "memory": "Memori",
             "noHandoffs": "Tidak ada — resep ini berjalan tanpa pengawasan.",
-            "noServers": "Tidak ada server yang berjalan. Jalankan satu terlebih dahulu.",
             "noneMatch": "Tidak ada resep yang cocok",
             "noneMatchHint": "Coba pencarian atau kategori lain.",
             "preflight": "Pemeriksaan awal",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "Direkomendasikan untuk Anda",
             "settingUp": "Menyiapkan…",
             "sidebar": "Bilah samping",
-            "someExtensionsCouldnTBeInstalled": "Beberapa ekstensi tidak dapat dipasang. Anda dapat mencoba lagi dari",
             "specs": "Spesifikasi",
             "twoFactor": "Dua faktor",
             "useCases": "Kasus Penggunaan",
             "view": "Melihat",
             "visibleOfTotalItems": "{{visible}} dari {{total}} item",
-            "weLlInstallWhatYouCheck": "Kami akan memasang apa yang Anda periksa. Hapus centang apa pun yang tidak Anda perlukan — Anda dapat menambahkannya nanti dari Ekstensi.",
-            "youReAllSet": "Anda sudah siap"
+            "weLlInstallWhatYouCheck": "Kami akan memasang apa yang Anda periksa. Hapus centang apa pun yang tidak Anda perlukan — Anda dapat menambahkannya nanti dari Ekstensi."
         },
         "sharedVariableGroups": {
             "allGroups": "Semua kelompok",

@@ -4728,7 +4728,6 @@
             "loadFailed": "Der Rezeptkatalog konnte nicht geladen werden",
             "memory": "Arbeitsspeicher",
             "noHandoffs": "Nichts — dieses Rezept läuft unbeaufsichtigt.",
-            "noServers": "Keine laufenden Server. Starten Sie zuerst einen.",
             "noneMatch": "Keine passenden Rezepte",
             "noneMatchHint": "Versuchen Sie eine andere Suche oder Kategorie.",
             "preflight": "Vorprüfung",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "Für Sie empfohlen",
             "settingUp": "Wird eingerichtet…",
             "sidebar": "Seitenleiste",
-            "someExtensionsCouldnTBeInstalled": "Einige Erweiterungen konnten nicht installiert werden. Sie können es erneut versuchen",
             "specs": "Spezifikationen",
             "twoFactor": "Zwei-Faktor",
             "useCases": "Anwendungsfälle",
             "view": "Ansicht",
             "visibleOfTotalItems": "{{visible}} von {{total}} Elementen",
-            "weLlInstallWhatYouCheck": "Wir installieren, was Sie überprüfen. Deaktivieren Sie alles, was Sie nicht benötigen – Sie können es später über „Erweiterungen“ hinzufügen.",
-            "youReAllSet": "Sie sind bereit"
+            "weLlInstallWhatYouCheck": "Wir installieren, was Sie überprüfen. Deaktivieren Sie alles, was Sie nicht benötigen – Sie können es später über „Erweiterungen“ hinzufügen."
         },
         "sharedVariableGroups": {
             "allGroups": "Alle Gruppen",

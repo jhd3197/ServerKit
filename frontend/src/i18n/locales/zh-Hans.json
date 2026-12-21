@@ -4728,7 +4728,6 @@
             "loadFailed": "无法加载配方目录",
             "memory": "内存",
             "noHandoffs": "无 — 此配方可无人值守运行。",
-            "noServers": "没有正在运行的服务器。请先启动一台。",
             "noneMatch": "没有匹配的配方",
             "noneMatchHint": "请尝试其他搜索或分类。",
             "preflight": "预检",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "为您推荐",
             "settingUp": "正在设置…",
             "sidebar": "侧边栏",
-            "someExtensionsCouldnTBeInstalled": "某些扩展无法安装。您可以从",
             "specs": "规格",
             "twoFactor": "双因素",
             "useCases": "使用案例",
             "view": "看法",
             "visibleOfTotalItems": "{{visible}} / {{total}} 项",
-            "weLlInstallWhatYouCheck": "我们将安装您检查的内容。取消选中您不需要的任何内容 - 您可以稍后从扩展中添加它。",
-            "youReAllSet": "你已经准备好了"
+            "weLlInstallWhatYouCheck": "我们将安装您检查的内容。取消选中您不需要的任何内容 - 您可以稍后从扩展中添加它。"
         },
         "sharedVariableGroups": {
             "allGroups": "所有组",

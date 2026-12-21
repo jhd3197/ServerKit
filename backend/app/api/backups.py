@@ -8,7 +8,7 @@ from app.services.backup_service import BackupService
 from app.services.backup_policy_service import BackupPolicyService, BackupPolicyError
 from app.services.storage_provider_service import StorageProviderService
 from app import db, paths
-from app.exceptions import DependencyUnavailableError, field_required, not_found
+from app.exceptions import ConflictError, DependencyUnavailableError, ValidationError, field_required, not_found
 from app.api._request import json_object
 
 backups_bp = Blueprint('backups', __name__)
@@ -222,6 +222,21 @@ def run_target_policy(target_type, target_id):
         job = BackupPolicyService.run_policy_now(policy, manual=True)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 409
+    return jsonify({'success': True, 'job_id': job.id}), 202
+
+
+@backups_bp.route('/policies/<target_type>/<int:target_id>/drill', methods=['POST'])
+@admin_required
+def drill_target_backup(target_type, target_id):
+    from app.services.backup_drill_service import BackupDrillError, BackupDrillService
+    try:
+        BackupPolicyService.validate_target_type(target_type)
+        policy = BackupPolicyService.get_policy(target_type, target_id)
+        job = BackupDrillService.request_drill(policy)
+    except BackupPolicyError as exc:
+        raise ValidationError(str(exc)) from exc
+    except BackupDrillError as exc:
+        raise ConflictError(str(exc)) from exc
     return jsonify({'success': True, 'job_id': job.id}), 202
 
 

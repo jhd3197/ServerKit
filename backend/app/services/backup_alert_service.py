@@ -93,13 +93,18 @@ class BackupAlertService:
         verification failure if it has a ``verify_error`` or its offsite deep
         check reported a mismatch."""
         offsite = (run.get_metadata() or {}).get('offsite') or {}
-        failed = bool(run.verify_error) or (offsite.get('deep_match') is False)
+        remote_failed = offsite.get('status') in ('upload_failed', 'verification_failed')
+        failed = bool(run.verify_error) or remote_failed or (offsite.get('deep_match') is False)
         outcome = 'failed' if failed else 'success'
         key = _VERIFY_KEY.format(policy_id=policy.id)
         prev = cls._get_state(key)
         label = cls._policy_label(policy)
         if outcome == 'failed' and prev != 'failed':
-            detail = run.verify_error or 'The offsite copy did not match its stored checksum.'
+            detail = run.verify_error or (
+                'The local backup was saved, but its offsite upload failed.'
+                if offsite.get('status') == 'upload_failed' else
+                'The offsite copy could not be verified.'
+            )
             cls._notify('backup.verify_failed', {
                 'policy': label, 'target': label,
                 'error_message': detail[:300],

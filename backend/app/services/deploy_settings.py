@@ -36,6 +36,7 @@ DEFAULTS = {
     'compose_data_split': False,
     # Only the previewed and verified vhost apply path writes this policy.
     'traffic_protection': None,
+    'traffic_activations': None,
 }
 
 # key -> (type, min, max). Anything outside is rejected, not clamped: a typo'd

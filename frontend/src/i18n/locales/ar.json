@@ -4728,7 +4728,6 @@
             "loadFailed": "تعذر تحميل كتالوج الوصفات",
             "memory": "الذاكرة",
             "noHandoffs": "لا شيء — تعمل هذه الوصفة دون إشراف.",
-            "noServers": "لا توجد خوادم قيد التشغيل. شغّل واحدًا أولاً.",
             "noneMatch": "لا توجد وصفات مطابقة",
             "noneMatchHint": "جرّب بحثًا أو فئة مختلفة.",
             "preflight": "الفحص المسبق",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "موصى به لك",
             "settingUp": "جارٍ الإعداد…",
             "sidebar": "الشريط الجانبي",
-            "someExtensionsCouldnTBeInstalled": "تعذر تثبيت بعض الإضافات. يمكنك إعادة المحاولة من",
             "specs": "المواصفات",
             "twoFactor": "عاملين",
             "useCases": "حالات الاستخدام",
             "view": "منظر",
             "visibleOfTotalItems": "{{visible}} من {{total}} عناصر",
-            "weLlInstallWhatYouCheck": "سنقوم بتثبيت ما قمت بفحصه. قم بإلغاء تحديد أي شيء لا تحتاجه — يمكنك إضافته لاحقًا من الإضافات.",
-            "youReAllSet": "أنت جاهز تمامًا"
+            "weLlInstallWhatYouCheck": "سنقوم بتثبيت ما قمت بفحصه. قم بإلغاء تحديد أي شيء لا تحتاجه — يمكنك إضافته لاحقًا من الإضافات."
         },
         "sharedVariableGroups": {
             "allGroups": "جميع المجموعات",

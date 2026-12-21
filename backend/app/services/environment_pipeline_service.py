@@ -32,6 +32,8 @@ from app.models.promotion_job import PromotionJob
 from app.services.environment_docker_service import EnvironmentDockerService
 from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.db_sync_service import DatabaseSyncService
+from app.services import promotion_files
+from app.services.backup_artifacts import require_readable_dump
 from app.utils.slug import slugify
 
 
@@ -474,8 +476,10 @@ class EnvironmentPipelineService:
                         db_user=env_vars.get('DB_USER', env_site.db_user),
                         db_password=env_vars.get('DB_PASSWORD'),
                     )
-                    if snapshot_result['success']:
-                        pre_sync_snapshot_path = snapshot_result['file_path']
+                    if not snapshot_result.get('success'):
+                        raise ValueError(snapshot_result.get('error') or 'Pre-sync snapshot failed')
+                    pre_sync_snapshot_path = snapshot_result.get('file_path')
+                    require_readable_dump(pre_sync_snapshot_path)
 
                 # Build clone options
                 clone_options = {
@@ -582,9 +586,43 @@ class EnvironmentPipelineService:
     # ==================== CODE PROMOTION ====================
 
     @classmethod
+    def _snapshot_target(cls, job, site, compose):
+        """Persist a usable recovery point before the first target write."""
+        name = f'pre-promotion-{job.id}-{secrets.token_hex(6)}'
+        if compose:
+            env = cls._read_env_vars(site)
+            result = DatabaseSyncService.export_from_container(
+                compose_path=compose, db_name=site.db_name,
+                db_user=env.get('DB_USER', site.db_user),
+                db_password=env.get('DB_PASSWORD') or cls._get_env_password(site),
+                output_path=os.path.join(DatabaseSyncService.SNAPSHOT_DIR, name + '.sql.gz'),
+            )
+        else:
+            result = DatabaseSyncService.create_snapshot(
+                db_name=site.db_name, name=name, tag='pre-promotion',
+                host=site.db_host or 'localhost', user=site.db_user,
+                password=cls._get_db_password_from_config(site),
+            )
+        if not result.get('success'):
+            raise ValueError(f"Pre-promotion snapshot failed: {result.get('error') or 'export failed'}")
+        info = result.get('snapshot') or result
+        path = info.get('file_path')
+        require_readable_dump(path)
+        snapshot = DatabaseSnapshot(
+            site_id=site.id, name=name, tag='pre-promotion', file_path=path,
+            size_bytes=os.path.getsize(path), compressed=path.endswith('.gz'),
+            status='completed',
+        )
+        db.session.add(snapshot)
+        job.pre_promotion_snapshot = snapshot
+        db.session.commit()
+        DatabaseSyncService.upload_snapshot_offsite(path)
+        return snapshot.id
+
+    @classmethod
     def promote_code(cls, source_site_id: int, target_site_id: int,
                       config: Dict = None, user_id: int = None,
-                      progress_callback=None) -> Dict:
+                      progress_callback=None, *, _with_database=False) -> Dict:
         """
         Promote code (wp-content: themes, plugins, mu-plugins) from source to target.
 
@@ -663,46 +701,17 @@ class EnvironmentPipelineService:
 
             cls._emit_progress(progress_callback, 1, 5, 'Locking environments...')
 
-            # Step 1: Backup target wp-content if requested
+            sync_paths = promotion_files.selected_paths(source_wp_dir, config)
+            if not sync_paths:
+                raise ValueError('No selected WordPress code directories exist on the source.')
             pre_snapshot_id = None
-            if config.get('backup_target_first', True) and target_compose:
+            if config.get('backup_target_first', True):
                 cls._emit_progress(progress_callback, 2, 5, 'Creating pre-promotion snapshot...')
-                target_vars = cls._read_env_vars(target_site)
-                snapshot_result = DatabaseSyncService.export_from_container(
-                    compose_path=target_compose,
-                    db_name=target_site.db_name,
-                    db_user=target_vars.get('DB_USER', target_site.db_user),
-                    db_password=target_vars.get('DB_PASSWORD'),
-                )
-                if snapshot_result['success']:
-                    # Save snapshot record
-                    snapshot_record = DatabaseSnapshot(
-                        site_id=target_site_id,
-                        name=f'pre-promotion-{datetime.now().strftime("%Y%m%d_%H%M%S")}',
-                        tag='pre-promotion',
-                        file_path=snapshot_result['file_path'],
-                        size_bytes=snapshot_result['size_bytes'],
-                        compressed=snapshot_result['compressed'],
-                        status='completed',
-                    )
-                    db.session.add(snapshot_record)
-                    db.session.flush()
-                    pre_snapshot_id = snapshot_record.id
-                    job.pre_promotion_snapshot_id = pre_snapshot_id
-                    DatabaseSyncService.upload_snapshot_offsite(snapshot_result['file_path'])
+                if target_compose or _with_database:
+                    pre_snapshot_id = cls._snapshot_target(job, target_site, target_compose)
+                promotion_files.capture_files(job, target_wp_dir, sync_paths)
 
             cls._emit_progress(progress_callback, 3, 5, 'Syncing code files...')
-
-            # Step 2: Rsync wp-content directories
-            sync_paths = []
-            if config.get('include_plugins', True):
-                sync_paths.append('wp-content/plugins/')
-            if config.get('include_themes', True):
-                sync_paths.append('wp-content/themes/')
-            if config.get('include_mu_plugins', True):
-                sync_paths.append('wp-content/mu-plugins/')
-            if config.get('include_uploads', False):
-                sync_paths.append('wp-content/uploads/')
 
             for rel_path in sync_paths:
                 source_path = os.path.join(source_wp_dir, rel_path)
@@ -778,7 +787,7 @@ class EnvironmentPipelineService:
     @classmethod
     def promote_database(cls, source_site_id: int, target_site_id: int,
                           config: Dict = None, user_id: int = None,
-                          progress_callback=None) -> Dict:
+                          progress_callback=None, *, _prepared_snapshot_id=None) -> Dict:
         """
         Promote database from source environment to target.
 
@@ -844,45 +853,20 @@ class EnvironmentPipelineService:
 
             cls._emit_progress(progress_callback, 2, 5, 'Creating pre-promotion snapshot...')
 
-            # Step 1: Backup target DB
             pre_snapshot_id = None
             if config.get('backup_target_first', True):
-                if target_compose:
-                    target_vars = cls._read_env_vars(target_site)
-                    snapshot_result = DatabaseSyncService.export_from_container(
-                        compose_path=target_compose,
-                        db_name=target_site.db_name,
-                        db_user=target_vars.get('DB_USER', target_site.db_user),
-                        db_password=target_vars.get('DB_PASSWORD'),
-                    )
+                if _prepared_snapshot_id is None:
+                    pre_snapshot_id = cls._snapshot_target(job, target_site, target_compose)
                 else:
-                    snapshot_result = DatabaseSyncService.create_snapshot(
-                        db_name=target_site.db_name,
-                        name=f'pre-promotion-{datetime.now().strftime("%Y%m%d_%H%M%S")}',
-                        tag='pre-promotion',
-                        host=target_site.db_host or 'localhost',
-                        user=target_site.db_user,
-                        password=cls._get_db_password_from_config(target_site),
-                    )
-
-                if snapshot_result['success']:
-                    file_path = snapshot_result.get('file_path') or snapshot_result.get('snapshot', {}).get('file_path')
-                    size_bytes = snapshot_result.get('size_bytes') or snapshot_result.get('snapshot', {}).get('size_bytes', 0)
-
-                    snapshot_record = DatabaseSnapshot(
-                        site_id=target_site_id,
-                        name=f'pre-promotion-{datetime.now().strftime("%Y%m%d_%H%M%S")}',
-                        tag='pre-promotion',
-                        file_path=file_path,
-                        size_bytes=size_bytes,
-                        compressed=snapshot_result.get('compressed', True),
-                        status='completed',
-                    )
-                    db.session.add(snapshot_record)
-                    db.session.flush()
-                    pre_snapshot_id = snapshot_record.id
-                    job.pre_promotion_snapshot_id = pre_snapshot_id
-                    DatabaseSyncService.upload_snapshot_offsite(file_path)
+                    # A full promotion captured this before changing any files.
+                    snapshot = DatabaseSnapshot.query.filter_by(
+                        id=_prepared_snapshot_id, site_id=target_site.id, status='completed'
+                    ).first()
+                    if not snapshot:
+                        raise ValueError('Pre-promotion snapshot is no longer available.')
+                    require_readable_dump(snapshot.file_path)
+                    job.pre_promotion_snapshot_id = pre_snapshot_id = snapshot.id
+                    db.session.commit()
 
             cls._emit_progress(progress_callback, 3, 5, 'Cloning database with transformations...')
 
@@ -984,27 +968,47 @@ class EnvironmentPipelineService:
             return {'success': False, 'error': str(e)}
 
     @classmethod
-    def rollback_promotion(cls, promotion_id: int, user_id: int = None) -> Dict:
-        """Restore a promotion's pre-promotion snapshot into its target environment DB.
+    def rollback_scope(cls, job):
+        """Report available recovery data in history, including interrupted promotions."""
+        if job.status not in ('completed', 'failed'):
+            return None
+        if job.promotion_type == 'code' and job.started_at:
+            path = promotion_files.archive_path(job)
+        elif job.promotion_type == 'database':
+            snapshot = job.pre_promotion_snapshot
+            if not snapshot or snapshot.site_id != job.target_site_id or snapshot.status != 'completed':
+                return None
+            path = snapshot.file_path
+        else:
+            return None
+        try:
+            if path and os.path.isfile(path) and os.path.getsize(path) > 0:
+                return job.promotion_type
+        except OSError:
+            pass
+        return None
 
-        Finds the PromotionJob's pre_promotion_snapshot (a DatabaseSnapshot of the
-        target taken just before the promotion) and restores that dump into the
-        target environment's database — container import when the target runs in
-        Docker, host restore otherwise — then sets job.status='rolled_back'.
-        """
+    @classmethod
+    def rollback_promotion(cls, promotion_id: int, user_id: int = None) -> Dict:
+        """Roll back the selected promotion leg, keeping database and file scope separate."""
         job = PromotionJob.query.get(promotion_id)
         if not job:
             return {'success': False, 'error': 'Promotion not found'}
 
-        if not job.pre_promotion_snapshot_id:
-            return {'success': False, 'error': 'No pre-promotion snapshot available for this promotion'}
+        if not cls.rollback_scope(job):
+            if job.promotion_type == 'code':
+                return {'success': False, 'error': (
+                    'No code backup exists for this promotion. A database snapshot cannot restore files.'
+                )}
+            return {'success': False, 'error': 'No completed pre-promotion database snapshot available'}
 
-        snapshot = DatabaseSnapshot.query.get(job.pre_promotion_snapshot_id)
-        if not snapshot or not snapshot.file_path:
-            return {'success': False, 'error': 'Pre-promotion snapshot record not found'}
-
-        if not os.path.exists(snapshot.file_path):
-            return {'success': False, 'error': f'Snapshot file not found: {snapshot.file_path}'}
+        snapshot = None
+        if job.promotion_type == 'database':
+            snapshot = job.pre_promotion_snapshot
+            try:
+                require_readable_dump(snapshot.file_path)
+            except ValueError as exc:
+                return {'success': False, 'error': str(exc)}
 
         target_site = WordPressSite.query.get(job.target_site_id)
         if not target_site:
@@ -1025,7 +1029,13 @@ class EnvironmentPipelineService:
         cls._lock_environment(target_site, 'Promotion rollback in progress', user_id)
         try:
             target_compose = cls._get_compose_path(target_site)
-            if target_compose:
+            if job.promotion_type == 'code':
+                root = target_site.application.root_path
+                if target_compose:
+                    root = os.path.join(root, 'wordpress')
+                promotion_files.restore_files(job, root, cls._rsync_directory)
+                restore_result = {'success': True}
+            elif target_compose:
                 target_vars = cls._read_env_vars(target_site)
                 restore_result = DatabaseSyncService.import_to_container(
                     compose_path=target_compose,
@@ -1061,16 +1071,19 @@ class EnvironmentPipelineService:
             cls._unlock_environment(target_site)
             cls._finish_activity(activity, 'completed', None, start_time, {
                 'promotion_job_id': job.id,
-                'restored_snapshot_id': snapshot.id,
+                'restored_snapshot_id': snapshot.id if snapshot else None,
+                'rollback_scope': job.promotion_type,
             })
 
+            message = f'Promotion #{promotion_id} rolled back ({job.promotion_type} only)'
             cls._send_notification('Promotion Rolled Back', {
-                'message': f'Promotion #{promotion_id} rolled back on {target_site.environment_type}',
+                'message': f'{message} on {target_site.environment_type}',
             }, user_id)
 
             return {
                 'success': True,
-                'message': f'Promotion #{promotion_id} rolled back',
+                'message': message,
+                'rollback_scope': job.promotion_type,
                 'promotion_job': job.to_dict(),
             }
 
@@ -1107,7 +1120,8 @@ class EnvironmentPipelineService:
             target_site_id=target_site_id,
             config=config,
             user_id=user_id,
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
+            _with_database=True,
         )
 
         if not code_result['success']:
@@ -1124,13 +1138,17 @@ class EnvironmentPipelineService:
             target_site_id=target_site_id,
             config=config,
             user_id=user_id,
-            progress_callback=progress_callback
+            progress_callback=progress_callback,
+            _prepared_snapshot_id=code_result['promotion_job']['pre_promotion_snapshot_id'],
         )
 
         if not db_result['success']:
             return {
                 'success': False,
-                'error': f"Database promotion failed (code was promoted): {db_result.get('error')}",
+                'error': (
+                    f"Database promotion failed after code promotion #{code_result['promotion_job']['id']}. "
+                    f"Review code and database separately before rollback. {db_result.get('error')}"
+                ),
                 'code_result': code_result,
                 'db_result': db_result,
             }

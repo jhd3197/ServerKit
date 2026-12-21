@@ -786,6 +786,7 @@ Regenerate (backend/):
 - `POST /apps/upload`
 - `POST /apps/{app_id}/attachments/{kind}`
 - `POST /apps/{app_id}/backups`
+- `POST /apps/{app_id}/backups/drill`
 - `POST /apps/{app_id}/backups/{run_id}/restore`
 - `POST /apps/{app_id}/backups/{run_id}/verify`
 - `POST /apps/{app_id}/config-checkpoints/{snap_id}/restore`
@@ -836,6 +837,7 @@ Regenerate (backend/):
 - `POST /backups/cleanup`
 - `POST /backups/database`
 - `POST /backups/files`
+- `POST /backups/policies/{target_type}/{target_id}/drill`
 - `POST /backups/policies/{target_type}/{target_id}/run`
 - `POST /backups/policies/{target_type}/{target_id}/runs/{run_id}/restore`
 - `POST /backups/policies/{target_type}/{target_id}/runs/{run_id}/verify`
@@ -1203,6 +1205,7 @@ Regenerate (backend/):
 - `POST /services/sweep-idle`
 - `POST /services/upload`
 - `POST /services/{app_id}/backups`
+- `POST /services/{app_id}/backups/drill`
 - `POST /services/{app_id}/backups/{run_id}/restore`
 - `POST /services/{app_id}/backups/{run_id}/verify`
 - `POST /services/{app_id}/db-snapshots`

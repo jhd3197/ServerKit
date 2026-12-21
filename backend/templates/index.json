@@ -1,7 +1,7 @@
 {
   "name": "serverkit-official",
   "schema_version": 1,
-  "updated": "2026-12-16",
+  "updated": "2026-12-21",
   "count": 121,
   "templates": [
     {
@@ -66,7 +66,7 @@
     {
       "id": "authelia",
       "name": "Authelia",
-      "version": "4.39",
+      "version": "4.39.28",
       "description": "Authentication and authorization server providing 2FA and SSO",
       "icon": "https://serverkit.ai/imgs/template-icons/authelia.png",
       "categories": [
@@ -74,9 +74,10 @@
         "authentication",
         "sso"
       ],
-      "sha256": "e7088ba4d1aa3c9080d43d1192cc262e78bdf36b7de9b7332a30fe683ee23f91",
+      "sha256": "330c371ba4962d8ca276b04032e143c07f8b7478047f1b8ac579c496cf30ae6d",
       "kind": "compose",
-      "revision": 2
+      "revision": 3,
+      "manual_upgrade_from": ["4.39"]
     },
     {
       "id": "authentik",
@@ -177,9 +178,9 @@
         "database",
         "search"
       ],
-      "sha256": "c112aa491faa805e91cf0a8dab5e580294923618ccfa6af43b51154926766274",
+      "sha256": "418e8dd02ecbf9d201a67daa70a193938c4a0de11d0b5ca32f25065c560b15f8",
       "kind": "compose",
-      "revision": 1
+      "revision": 2
     },
     {
       "id": "clickhouse",
@@ -334,9 +335,9 @@
         "documents",
         "productivity"
       ],
-      "sha256": "6a9b385c1b475a04d22b13add69acf3a8e88f4a53710b4b29cef9a162aeb276f",
+      "sha256": "b70a3d48c87c02f11c55588a547f45c1971fb4017da59768de25456817645bfe",
       "kind": "compose",
-      "revision": 1
+      "revision": 2
     },
     {
       "id": "drone",

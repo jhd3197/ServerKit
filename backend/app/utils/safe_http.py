@@ -31,7 +31,7 @@ def _is_public(addr):
     return addr.is_global and not addr.is_multicast
 
 
-def resolve_public(url):
+def resolve_public(url, *, address_allowed=None):
     """Validate *url* and return ``(parts, ip)`` — the address to connect to.
 
     Raises :class:`UnsafeURLError` for a non-http(s) URL, an unresolvable
@@ -54,7 +54,10 @@ def resolve_public(url):
     addrs = [ipaddress.ip_address(info[4][0].split('%')[0]) for info in infos]
     if not addrs:
         raise UnsafeURLError(f'Could not resolve {host}')
-    if not env_bool(ALLOW_PRIVATE_ENV):
+    if address_allowed is not None:
+        if not all(address_allowed(a) for a in addrs):
+            raise UnsafeURLError('Address not permitted by the destination policy')
+    elif not env_bool(ALLOW_PRIVATE_ENV):
         blocked = [a for a in addrs if not _is_public(a)]
         if blocked:
             raise UnsafeURLError(
@@ -77,20 +80,24 @@ class _PinnedAdapter(HTTPAdapter):
         super().init_poolmanager(*args, **kwargs)
 
 
-def post(url, *, timeout=10, max_bytes=MAX_RESPONSE_BYTES, headers=None, **kwargs):
+def post(url, *, timeout=10, max_bytes=MAX_RESPONSE_BYTES, headers=None,
+         address_allowed=None, **kwargs):
     """``requests.post`` to a public address only; see the module docstring.
 
     The returned response's body is truncated to *max_bytes*.
     """
-    parts, ip = resolve_public(url)
+    parts, ip = resolve_public(url, address_allowed=address_allowed)
     ip_host = f'[{ip}]' if ip.version == 6 else str(ip)
     netloc = ip_host if parts.port is None else f'{ip_host}:{parts.port}'
     pinned = urlunsplit((parts.scheme, netloc, parts.path, parts.query, parts.fragment))
 
-    host_header = parts.hostname if parts.port is None else f'{parts.hostname}:{parts.port}'
+    host = f'[{parts.hostname}]' if ':' in parts.hostname else parts.hostname
+    host_header = host if parts.port is None else f'{host}:{parts.port}'
     headers = {**(headers or {}), 'Host': host_header}
 
     with requests.Session() as session:
+        if address_allowed is not None:
+            session.trust_env = False
         if parts.scheme == 'https':
             session.mount('https://', _PinnedAdapter(parts.hostname))
         resp = session.post(pinned, headers=headers, timeout=timeout,

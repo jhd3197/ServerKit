@@ -22,7 +22,6 @@ import hashlib
 import json
 import logging
 import os
-import tarfile
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -65,6 +64,14 @@ def _base_dir(run, meta):
     return '.'
 
 
+def _manifest_path(run, meta):
+    # Database and file backups live beside other runs in shared directories.
+    # Never hash every sibling or overwrite another backup's manifest.
+    if run.storage_path and not os.path.isdir(run.storage_path):
+        return os.fspath(run.storage_path) + '.manifest.json'
+    return os.path.join(_base_dir(run, meta), MANIFEST_NAME)
+
+
 # --------------------------------------------------------------------------- #
 # Manifest writer
 # --------------------------------------------------------------------------- #
@@ -80,7 +87,7 @@ def write_manifest(run, meta):
     primary_name = os.path.basename(primary) if primary else None
 
     artifacts = []
-    if os.path.isdir(base):
+    if run.storage_path and os.path.isdir(run.storage_path) and os.path.isdir(base):
         for entry in sorted(os.listdir(base)):
             if entry == MANIFEST_NAME:
                 continue
@@ -132,9 +139,9 @@ def write_manifest(run, meta):
     if primary_sha256:
         run.checksum_sha256 = primary_sha256
 
-    if os.path.isdir(base):
+    if run.storage_path and os.path.isdir(base):
         try:
-            with open(os.path.join(base, MANIFEST_NAME), 'w', encoding='utf-8') as fh:
+            with open(_manifest_path(run, meta), 'w', encoding='utf-8') as fh:
                 json.dump(manifest, fh, indent=2)
         except OSError as exc:  # best-effort — the row still carries the hash
             logger.warning('could not write manifest for run %s: %s', run.id, exc)
@@ -145,8 +152,7 @@ def write_manifest(run, meta):
 def read_manifest(run, meta=None):
     """Load a run's on-disk manifest, or ``None`` if absent/unreadable."""
     meta = meta if meta is not None else (run.get_metadata() or {})
-    base = _base_dir(run, meta)
-    path = os.path.join(base, MANIFEST_NAME)
+    path = _manifest_path(run, meta)
     if not os.path.isfile(path):
         return None
     try:
@@ -170,15 +176,17 @@ def _tool_versions():
 # Post-run verifier (Tier 1)
 # --------------------------------------------------------------------------- #
 
-def _list_archive(path):
-    """Return ``(ok, member_count, error)`` for a tar/tar.gz archive, using
-    Python's ``tarfile`` so it works cross-platform."""
+def _list_archive(path, engine):
+    """Check the real format, including compressed or encrypted dumps."""
+    from app.services.backup_artifacts import require_readable_archive, require_readable_dump
     try:
-        with tarfile.open(path, 'r:*') as tar:
-            members = tar.getmembers()
-        return True, len(members), None
+        if engine == 'database':
+            require_readable_dump(path)
+        else:
+            require_readable_archive(path)
+        return True, None
     except Exception as exc:  # noqa: BLE001 — any read failure means unreadable
-        return False, 0, str(exc)
+        return False, str(exc)
 
 
 def _stored_sha256(run, meta):
@@ -210,14 +218,17 @@ def verify_run_tier1(run, meta):
                                   'ok': False, 'error': 'missing'})
         return probes
 
-    ok, member_count, err = _list_archive(primary)
+    ok, err = _list_archive(primary, meta.get('engine'))
     probes['listed'].append({
         'name': os.path.basename(primary), 'ok': ok,
-        'members': member_count, 'error': err,
+        'error': err,
     })
+    if ok and meta.get('engine') == 'wordpress_site' and 'database' in (meta.get('includes') or []):
+        ok, err = _list_archive(os.path.join(run.storage_path, 'database.sql'), 'database')
+        probes['listed'].append({'name': 'database.sql', 'ok': ok, 'error': err})
     if not ok:
         run.verify_level = 'none'
-        run.verify_error = f'Primary archive is not readable: {(err or "")[:200]}'
+        run.verify_error = f'Backup archive is not readable: {(err or "")[:200]}'
         return probes
 
     stored = _stored_sha256(run, meta)

@@ -124,12 +124,13 @@ def test_database_drill_create_restore_probe_drop_order(app, tmp_path, monkeypat
         db.session.add(run)
         db.session.commit()
 
-        scratch_name = f'skdrill_{run.id}'
         BackupDrillService.run_restore_drill(_FakeJob(
             {'policy_id': policy.id, 'run_id': run.id, 'trigger': 'scheduled'}))
 
         kinds = [c[0] for c in calls]
         assert kinds == ['create', 'restore', 'tables', 'drop']
+        scratch_name = calls[0][1]
+        assert scratch_name.startswith(f'skdrill_{run.id}_')
         # All operate on the scratch DB, never the live 'shop'.
         assert all(c[1] == scratch_name for c in calls)
         from app.models.restore_drill import RestoreDrill
@@ -164,12 +165,13 @@ def test_database_drill_drops_scratch_even_on_restore_failure(app, tmp_path, mon
         db.session.add(run)
         db.session.commit()
 
-        scratch_name = f'skdrill_{run.id}'
         with pytest.raises(Exception):
             BackupDrillService.run_restore_drill(_FakeJob(
                 {'policy_id': policy.id, 'run_id': run.id}))
 
         # Scratch DB was created then dropped despite the restore failing.
+        scratch_name = calls[0][1]
+        assert scratch_name.startswith(f'skdrill_{run.id}_')
         assert ('create', scratch_name) in calls
         assert ('drop', scratch_name) in calls
         from app.models.restore_drill import RestoreDrill
@@ -249,3 +251,117 @@ def test_single_flight_refusal(app, tmp_path):
         assert BackupDrillService.is_drilling() is True
         with pytest.raises(BackupDrillError):
             BackupDrillService.request_drill(policy)
+
+
+def test_registered_drill_from_api_to_badge(app, client, auth_headers, viewer_headers,
+                                            tmp_path, monkeypatch, registered_job_handlers):
+    from app.jobs import registry
+    from app.jobs.models import Job, ScheduledJob
+    from app.services.backup_service import BackupService
+
+    monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path / 'backups'))
+    registered_job_handlers()
+    for kind in ('backup.drill.sweep', 'backup.drill.orphan_sweep', 'backup.offsite.verify'):
+        assert registry.get(kind)
+        assert ScheduledJob.query.filter_by(kind=kind).one().enabled
+    url = '/api/v1/backups/policies/files/8207'
+    assert client.post(url + '/drill', headers=viewer_headers).status_code == 403
+    assert client.post(url + '/drill', headers=auth_headers).status_code == 409
+    assert client.put(url, headers=auth_headers, json={'drill_cadence': 'bad'}).status_code == 400
+    res = client.put(url, headers=auth_headers, json={'drill_cadence': 'weekly'})
+    assert res.get_json()['policy']['drill_cadence'] == 'weekly'
+    policy = BackupPolicyService.get_policy('files', 8207)
+    run = _make_files_run(policy, tmp_path)
+    res = client.post(url + '/drill', headers=auth_headers)
+    assert res.status_code == 202
+    job = db.session.get(Job, res.get_json()['job_id'])
+    assert job.kind == 'backup.drill.run'
+    assert registry.get(job.kind)(job)['status'] == 'success'
+    assert run.verify_level == 'drilled'
+    status = client.get(url, headers=auth_headers).get_json()
+    assert status['restore_proof']['badge'] == 'ok'
+    assert status['restore_proof']['recent_drills'][0]['run_id'] == run.id
+
+
+def test_app_drill_editor_only(app, client, scoping_rbac, tmp_path):
+    person = scoping_rbac
+    policy = BackupPolicyService.get_or_create_policy('application', person.app_id)
+    _make_files_run(policy, tmp_path)
+    url = f'/api/v1/apps/{person.app_id}/backups/drill'
+    for headers in (person.viewer, person.foreign):
+        assert client.post(url, headers=headers).status_code in (403, 404)
+    assert client.post(url, headers=person.owner).status_code == 202
+
+
+@pytest.mark.parametrize('corrupt', [True, False])
+def test_manual_drill_offsite_only(app, tmp_path, monkeypatch, corrupt):
+    from pathlib import Path
+    from app.services.backup_service import BackupService
+    from app.services.storage_provider_service import StorageProviderService
+
+    monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path / 'backups'))
+    policy = BackupPolicyService.get_or_create_policy('files', 8210)
+    run = _make_files_run(policy, tmp_path)
+    path = Path(run.get_metadata()['primary_archive'])
+    data = path.read_bytes()
+    path.unlink()
+    run.remote_key = 'test/remote-copy'
+    db.session.commit()
+    downloaded = []
+
+    def download(key, target):
+        assert key == run.remote_key
+        downloaded.append(Path(target))
+        downloaded[-1].write_bytes(b'bad' if corrupt else data)
+        return {'success': True}
+
+    monkeypatch.setattr(StorageProviderService, 'download_file', download)
+    job = _FakeJob({'policy_id': policy.id, 'run_id': run.id, 'trigger': 'manual'})
+    if corrupt:
+        with pytest.raises(BackupDrillError, match='offsite archive'):
+            BackupDrillService.run_restore_drill(job)
+        assert run.verify_level != 'drilled'
+    else:
+        result = BackupDrillService.run_restore_drill(job)
+        assert result['probes']['source'] == 'offsite'
+        assert result['probes']['file_count'] == 2
+        assert run.verify_level == 'drilled'
+    assert len(downloaded) == 1 and not downloaded[0].exists()
+    assert run.get_metadata()['primary_archive'] == str(path)
+
+
+@pytest.mark.parametrize('problem', ['missing_base', 'missing_increment', 'missing_row', 'sample'])
+def test_drill_does_not_prove_partial_restore(app, tmp_path, monkeypatch, problem):
+    from app.services.backup_service import BackupService
+    monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path / 'backups'))
+    policy = BackupPolicyService.get_or_create_policy('application', 8209)
+    base, middle, last = [_make_files_run(policy, tmp_path, name=n) for n in ('a', 'b', 'c')]
+    for parent, child in ((base, middle), (middle, last)):
+        child.kind = 'incremental'
+        child.set_metadata({**child.get_metadata(), 'incremental': True,
+                            'full_run_id': base.id, 'parent_run_id': parent.id})
+    if problem == 'missing_base':
+        os.remove(base.get_metadata()['primary_archive'])
+    elif problem == 'missing_increment':
+        os.remove(middle.get_metadata()['primary_archive'])
+    elif problem == 'missing_row':
+        db.session.delete(middle)
+    db.session.commit()
+
+    def replay(archives, path):
+        assert problem == 'sample'
+        assert len(archives) == 3
+        assert os.path.basename(os.path.dirname(path)).startswith('drill-')
+        os.makedirs(path)
+        with open(os.path.join(path, 'artifact'), 'wb') as out:
+            out.write(b'contents')
+        return {'success': True}
+
+    monkeypatch.setattr(BackupService, 'restore_incremental_chain', replay)
+    hash_file = bv.sha256_file
+    monkeypatch.setattr(bv, 'sha256_file', lambda path: (
+        None if os.path.basename(path) == 'artifact' else hash_file(path)))
+    with pytest.raises(BackupDrillError):
+        BackupDrillService.run_restore_drill(_FakeJob({'policy_id': policy.id, 'run_id': last.id}))
+    assert last.verify_level != 'drilled'
+    assert policy.last_drill_status == 'failed'

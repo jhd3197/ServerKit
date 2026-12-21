@@ -69,6 +69,41 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(len(row['io_by_device']), 2)
         self.assertEqual(row['memory_stat']['file'], 50)
 
+    def test_per_device_deltas_reject_resets_and_partial_series(self):
+        rows = [
+            {'error': None, 'io_by_device': {'8:0': {'rbytes': r, 'wbytes': w}}}
+            for r, w in [(10, 100), (13, 5), (20, 110)]
+        ]
+        rows[-1]['io_by_device']['8:1'] = {'rbytes': 4, 'wbytes': 7}
+        self.assertEqual(runtime.io_deltas(rows), {
+            '8:0': {'rbytes': 10, 'wbytes': None},
+            '8:1': {'rbytes': None, 'wbytes': None},
+        })
+        rows[1]['error'] = 'cgroup_replaced'
+        self.assertIsNone(runtime.io_deltas(rows))
+
+    def test_sampling_one_filesystem_retains_no_path(self):
+        self.assertGreater(runtime.filesystem_usage(self.path)['total'], 0)
+        self.assertIsNone(runtime.filesystem_usage(self.path / 'missing'))
+        with patch.object(runtime, 'host_memory', return_value={}):
+            samples, _ = runtime.collect([self.target], .015, .01, self.path)
+        self.assertNotIn(str(self.path), json.dumps(samples))
+        summary = runtime.filesystem_summary(samples)
+        self.assertEqual(summary['failed_samples'], 0)
+        self.assertIsNotNone(summary['used_delta'])
+        self.assertGreaterEqual(summary['minimum_free'], 0)
+        samples[0]['filesystem_bytes'] = None
+        summary = runtime.filesystem_summary(samples)
+        self.assertEqual(summary['failed_samples'], 1)
+        self.assertIsNone(summary['used_delta'])
+
+    def test_anonymous_target_report_has_no_identifying_fields(self):
+        original = {**self.target, 'limits': {'memory.max': '123'}, 'image_id': 'private'}
+        shown = runtime.report_targets([original], True)
+        self.assertEqual(shown, [{'kind': 'unit', 'name': 'unit-1', 'limits': {'memory.max': '123'}}])
+        self.assertEqual(runtime.summarize([], shown)[0]['name'], 'unit-1')
+        self.assertEqual(runtime.report_targets([original], False)[0], original)
+
     def test_reject_root_and_traversal(self):
         for group in ('/', '', '/../../etc', 'relative'):
             with self.subTest(group=group), self.assertRaises(ValueError):

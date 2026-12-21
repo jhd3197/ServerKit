@@ -2,7 +2,7 @@
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required
 
-from app.middleware.rbac import developer_required
+from app.middleware.rbac import admin_required
 from app.services.linked_panel_service import LinkedPanelService
 from app.api._request import json_object
 
@@ -17,7 +17,7 @@ def get_status():
 
 
 @linked_panel_bp.route('', methods=['POST'])
-@developer_required
+@admin_required
 def link():
     """Link this panel to a master ServerKit panel.
 
@@ -38,7 +38,7 @@ def link():
 
 
 @linked_panel_bp.route('', methods=['DELETE'])
-@developer_required
+@admin_required
 def unlink():
     """Stop the embedded agent and forget the master credentials."""
     return jsonify(LinkedPanelService.unlink())

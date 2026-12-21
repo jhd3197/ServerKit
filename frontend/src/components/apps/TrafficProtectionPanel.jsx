@@ -11,18 +11,32 @@ import usePolling from '@/hooks/usePolling';
 import { useConfirm } from '@/hooks/useConfirm';
 import { toastError } from '@/utils/errorMessage';
 import { downloadBlob } from '@/utils/downloadBlob';
+import { formatDateTime } from '@/utils/intl';
 
 const PROFILE_KIND = 'serverkit-traffic';
 const LIMIT_KEYS = ['rate', 'burst', 'concurrency'];
 
-function TrafficReadout({ metrics }) {
+function TrafficReadout({ metrics, modes }) {
     const { t } = useTranslation();
-    const summary = metrics?.summary;
+    const [selection, setSelection] = useState('current');
+    const windows = metrics?.policy_windows;
+    const choices = [
+        { value: 'current', label: t('app.traffic.currentPolicy', 'Current') },
+        ...(windows?.[1] ? [{ value: 'previous', label: t('app.traffic.previousPolicy', 'Previous') }] : []),
+        { value: 'all', label: t('app.traffic.allPolicies', 'All policies') },
+    ];
+    const selected = choices.some(({ value }) => value === selection) ? selection : 'current';
+    const interval = windows && selected !== 'all' ? windows[selected === 'previous' ? 1 : 0] : null;
+    const pending = windows?.length === 0 && selected === 'current';
+    const sample = interval || metrics;
+    const summary = sample?.summary;
     const groups = summary?.protection?.groups;
     const eligible = groups?.public;
     const excluded = groups?.excluded;
-    const complete = metrics?.coverage?.state === 'complete';
+    const complete = sample?.coverage?.state === 'complete';
     const values = [
+        [t('app.traffic.successTotal', 'All 2xx'), summary?.status_2xx],
+        [t('app.traffic.errorsTotal', 'All 5xx'), summary?.status_5xx],
         [t('app.traffic.eligible', 'Eligible requests'), eligible?.observed],
         [t('app.traffic.passed', 'Passed'), eligible?.passed],
         [t('app.traffic.wouldReject', 'Would reject'), eligible?.would_reject],
@@ -35,20 +49,29 @@ function TrafficReadout({ metrics }) {
     ];
     return (
         <div className="app-panel-body">
-            <p className="app-panel-hint">{t('app.traffic.window', 'Last hour across all policies on this service. Results refresh every minute.')}</p>
-            {!complete && (
+            {windows && <SegControl options={choices} value={selected} onChange={setSelection}
+                aria-label={t('app.traffic.comparison', 'Compare traffic policies')} />}
+            <p className="app-panel-hint">
+                {pending ? t('app.traffic.waiting', 'Waiting for a full minute after the policy change.') : interval
+                    ? t('app.traffic.interval', '{{mode}} · {{minutes}} min · {{from}} to {{until}} · {{revision}}', {
+                        mode: modes.find(({ value }) => value === interval.mode)?.label,
+                        minutes: interval.minutes, from: formatDateTime(interval.from), until: formatDateTime(interval.until),
+                        revision: interval.revision?.slice(0, 8),
+                    }) : t('app.traffic.window', 'Last hour across all policies on this service. Results refresh every minute.')}
+            </p>
+            {!pending && !complete && (
                 <p role="status" className="alert alert-warning">
                     {t('app.traffic.coverage', 'Coverage is incomplete or unknown. Missing samples can hide rejected requests and errors.')}
                 </p>
             )}
-            <dl className="traffic-policy__grid">
+            {!pending && <dl className="traffic-policy__grid">
                 {values.map(([label, value]) => (
                     <div key={label}>
                         <dt>{label}</dt>
-                        <dd>{value ?? '—'}</dd>
+                        <dd>{!complete && !value ? '—' : value ?? '—'}</dd>
                     </div>
                 ))}
-            </dl>
+            </dl>}
         </div>
     );
 }
@@ -139,6 +162,7 @@ export default function TrafficProtectionPanel({ app, onChanged }) {
         try {
             const { policy } = await api.applyTrafficProtection(app.id, preview);
             setSite({ ...site, policy });
+            setMetrics({ policy_windows: [] });
             setDraft(policy);
             toast.success(t('app.traffic.applied', 'Traffic policy saved and nginx reloaded.'));
             onChanged?.();
@@ -232,7 +256,8 @@ export default function TrafficProtectionPanel({ app, onChanged }) {
                     </form>
                 )}
             </div>
-            {site.available && <div className="app-panel"><TrafficReadout metrics={metrics} /></div>}
+            {site.available && <div className="app-panel"><TrafficReadout
+                key={`${app.id}-${site.policy.mode}`} metrics={metrics} modes={modes} /></div>}
         </section>
     );
 }

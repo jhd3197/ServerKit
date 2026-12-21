@@ -72,17 +72,27 @@ Escolha um template ou use seu próprio código. Veja as duas formas de implanta
 ## 📊 Em Números
 
 <!-- BEGIN GENERATED MEASUREMENTS -->
-Inventário do código **2026-12-16** · Compilação da interface **2026-12-16** · [Definições e comandos de reprodução](METRICS.md)
+<p align="center">
+  <img src="images/readme/catalog.pt.svg" width="400" alt="Templates de apps incluídos 121 · Rotas declaradas 1.247 · Blueprints 109" />
+  <img src="images/readme/build.pt.svg" width="400" alt="JS e CSS compilados · gzip 3,87 MB · Via index.html 0,74 MB · Demais arquivos 3,13 MB" />
+</p>
+
+Inventário do código **2026-12-21** · Compilação da interface **2026-12-21** · [Definições e comandos de reprodução](METRICS.md)
+
+<details>
+<summary>Detalhes das medições</summary>
 
 | | |
 |---|---|
-| **1.245** declarações de rotas do núcleo | em **109** declarações de blueprints em `backend/app/api`; inventário do código, sem extensões |
+| **1.247** declarações de rotas do núcleo | em **109** declarações de blueprints em `backend/app/api`; inventário do código, sem extensões |
 | **121** templates de apps incluídos | arquivos YAML de apps no diretório raiz; templates de extensões de banco são contados separadamente |
-| **6.522** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |
+| **6.584** casos de teste de backend coletados | coleta de um checkout limpo; não significa que todos executaram ou passaram |
 | **3,87 MB** de JS/CSS no total, comprimido com gzip | inclui módulos sob demanda, idiomas e adaptadores de dependências; exclui fontes e imagens |
 | **$0** de licença | Licença MIT, sem assinaturas ou taxas por usuário |
 
 Os valores gzip somam arquivos comprimidos separadamente no nível 9; não são tempos de carregamento medidos. A RAM e o tamanho da imagem dependem da compilação, plataforma e carga de trabalho.
+
+</details>
 <!-- END GENERATED MEASUREMENTS -->
 
 ---

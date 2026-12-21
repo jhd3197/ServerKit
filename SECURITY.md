@@ -7,14 +7,22 @@ release line and the `main` branch.
 
 | Version | Supported |
 |---------|-----------|
-| 1.11.x  | ✅ |
-| < 1.11  | ❌ (please upgrade) |
+| [Latest stable panel release](https://github.com/jhd3197/ServerKit/releases/latest) | Yes |
+| Earlier releases | Upgrade to the latest stable release |
 
-The **agent** ships from its own repository, `jhd3197/serverkit-agent`, and is
-versioned independently (`vX.Y.Z` — it used `agent-vX.Y.Z` while it lived in this
-monorepo); always run a recent
-agent build, as several Windows service and credential-handling fixes landed in
-the 1.6.x line.
+The [agent](https://github.com/jhd3197/serverkit-agent/releases/latest) has its
+own version and release schedule. Use the latest published installer for your
+platform. Multiple builds reported 1.3.0. For those installations, keep the
+installer checksum and upgrade to a release with a published source commit.
+
+### Before upgrading linked panels
+
+Administrators can link panels using HTTPS. Configure each peer with a trusted
+certificate and an origin without a path. For peers on a private network, add
+the exact origins to the connecting panel's environment before upgrading.
+For example, set `SERVERKIT_PRIVATE_PANEL_URLS=https://hub.example.com,https://ops.example.com:8443`.
+Restart the panel after changing the setting and confirm each connection.
+Public HTTPS peers need no entry. Existing HTTP links require an HTTPS endpoint.
 
 ## Reporting a Vulnerability
 

@@ -6,12 +6,12 @@ This document outlines the development roadmap for ServerKit. Features are organ
 
 ---
 
-## Current development line · v1.11.x
+## Current development line · v1.12.x
 
 The [VERSION file](VERSION) identifies the version in this checkout. See the
 [release history](https://github.com/jhd3197/ServerKit/releases) for published
-builds and the [December audit](docs/audits/2026-12-16-serverkit-and-templates.md)
-for the catalog recovery, traffic measurement and protection work.
+builds and the [21 December audit](docs/audits/2026-12-21-serverkit-review.md)
+for the recovery, upgrade, catalog and onboarding priorities.
 
 ### Completed work
 

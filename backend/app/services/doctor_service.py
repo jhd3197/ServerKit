@@ -653,6 +653,13 @@ class DoctorService:
             return None
         repair_ref = {'kind': 'backup_verify', 'policy_id': policy.id,
                       'run_id': run.id}
+        offsite = (run.get_metadata() or {}).get('offsite') or {}
+        if offsite.get('status') in ('upload_failed', 'verification_failed'):
+            return _check(key, title, 'fail',
+                          'Local backup saved, but its offsite copy could not be verified. '
+                          'Check remote storage and the retry job.',
+                          repairable=bool(run.remote_key),
+                          repair_ref=repair_ref if run.remote_key else None)
         level = run.effective_verify_level()
         err = (run.verify_error or '').strip()
         if err and (level == 'none' or err.lower().startswith('checksum mismatch')):

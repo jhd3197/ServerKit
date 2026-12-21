@@ -23,12 +23,6 @@ export function useRecipeCatalog() {
         },
     );
 
-    const serversQuery = useServerQuery(
-        ['recipes', 'target-servers'],
-        () => api.getServers(),
-        { staleTime: 15_000 },
-    );
-
     const startRun = useServerMutation(
         (body) => api.startRecipeRun(body),
     );
@@ -36,8 +30,7 @@ export function useRecipeCatalog() {
     return {
         recipes: registryQuery.data?.recipes ?? [],
         source: registryQuery.data?.source ?? null,
-        isLoading: registryQuery.isLoading || serversQuery.isLoading,
-        servers: serversQuery.data?.servers ?? [],
+        isLoading: registryQuery.isLoading,
         startRun,
     };
 }

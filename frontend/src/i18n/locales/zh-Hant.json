@@ -4728,7 +4728,6 @@
             "loadFailed": "無法載入配方目錄",
             "memory": "記憶體",
             "noHandoffs": "無需任何操作——此配方可無人值守執行。",
-            "noServers": "沒有執行中的伺服器。請先啟動一台。",
             "noneMatch": "沒有符合的配方",
             "noneMatchHint": "請嘗試不同的搜尋或分類。",
             "preflight": "執行前檢查",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "為您推薦",
             "settingUp": "正在設定…",
             "sidebar": "側邊欄",
-            "someExtensionsCouldnTBeInstalled": "某些擴充功能無法安裝。您可以從",
             "specs": "規格",
             "twoFactor": "雙重驗證",
             "useCases": "使用案例",
             "view": "檢視",
             "visibleOfTotalItems": "{{visible}} / {{total}} 個項目",
-            "weLlInstallWhatYouCheck": "系統會安裝勾選的功能。不需要的功能可取消勾選，稍後再從擴充功能新增。",
-            "youReAllSet": "你已經準備好了"
+            "weLlInstallWhatYouCheck": "系統會安裝勾選的功能。不需要的功能可取消勾選，稍後再從擴充功能新增。"
         },
         "sharedVariableGroups": {
             "allGroups": "所有組",

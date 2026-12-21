@@ -49,7 +49,7 @@ from app.middleware.rbac import (
 )
 from app.error_reporting import unexpected_response
 from app.exceptions import (
-    PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
+    ConflictError, PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
 )
 from app.api._access import require_app
 from app.api._request import json_object
@@ -2300,6 +2300,20 @@ def trigger_app_backup(app_id):
         job = BackupPolicyService.run_policy_now(policy, manual=True)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 409
+    return jsonify({'success': True, 'job_id': job.id}), 202
+
+
+@apps_bp.route('/<int:app_id>/backups/drill', methods=['POST'])
+@developer_required
+def drill_app_backup(app_id):
+    """Test the latest backup in scratch space on behalf of an app editor."""
+    require_app(app_id, write=True)
+    from app.services.backup_drill_service import BackupDrillError, BackupDrillService
+    policy = BackupPolicyService.get_policy('application', app_id)
+    try:
+        job = BackupDrillService.request_drill(policy)
+    except BackupDrillError as exc:
+        raise ConflictError(str(exc)) from exc
     return jsonify({'success': True, 'job_id': job.id}), 202
 
 

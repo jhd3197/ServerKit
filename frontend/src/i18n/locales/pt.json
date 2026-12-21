@@ -4728,7 +4728,6 @@
             "loadFailed": "Não foi possível carregar o catálogo de receitas",
             "memory": "Memória",
             "noHandoffs": "Nada — esta receita roda sem supervisão.",
-            "noServers": "Nenhum servidor em execução. Inicie um primeiro.",
             "noneMatch": "Nenhuma receita corresponde",
             "noneMatchHint": "Tente uma pesquisa ou categoria diferente.",
             "preflight": "Pré-verificação",
@@ -6240,14 +6239,12 @@
             "recommendedForYou": "Recomendado para você",
             "settingUp": "Configurando…",
             "sidebar": "Barra lateral",
-            "someExtensionsCouldnTBeInstalled": "Algumas extensões não puderam ser instaladas. Você pode tentar novamente a partir do",
             "specs": "Especificações",
             "twoFactor": "Dois fatores",
             "useCases": "Casos de uso",
             "view": "Ver",
             "visibleOfTotalItems": "{{visible}} de {{total}} itens",
-            "weLlInstallWhatYouCheck": "Instalaremos o que você verificar. Desmarque tudo o que você não precisa – você pode adicioná-lo mais tarde em Extensões.",
-            "youReAllSet": "Você está pronto"
+            "weLlInstallWhatYouCheck": "Instalaremos o que você verificar. Desmarque tudo o que você não precisa – você pode adicioná-lo mais tarde em Extensões."
         },
         "sharedVariableGroups": {
             "allGroups": "Todos os grupos",

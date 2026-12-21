@@ -8,14 +8,14 @@ of passing tests, and compressed asset bytes are not a page-load benchmark.
 ## Recorded snapshot
 
 - The [source inventory](measurements/repository.json) was measured on December
-  16, 2026 with Python 3.11.7 on Windows. It records the base revision and
+  21, 2026 with Python 3.11.7 on Windows. It records the base revision and
   a hash of tracked working files, including uncommitted edits. Newly created
   files are outside the route and template counts until Git tracks them.
 - The [production build inventory](measurements/frontend-build.json) was
-  measured on December 16, 2026 on Windows using Node 22.17.0. The local
-  checkout includes the traffic policy editor. After `npm run build`, the
-  44 code assets linked by the HTML totaled 741,192 bytes gzipped. Across
-  all 167 built code assets the total was 3,868,368 bytes gzipped. The JSON
+  measured on December 21, 2026 on Windows using Node 22.17.0. After
+  `npm run build`, the 44 code assets linked by the HTML totaled 742,601 bytes
+  gzipped. Across all 170 built code assets the total was 3,874,741 bytes
+  gzipped. The JSON
   records the content hash and the contribution of each file.
 - Runtime memory and container image bytes are **unmeasured in this snapshot**.
   The previous ~180 MB RAM and 501 MB image figures had no reproducible
@@ -61,6 +61,11 @@ requests in the same minute as the container CPU sample.
 
 ## Refresh the source and build measurements
 
+The same command updates the tables and both localized SVGs in each README.
+The cyan bar shows the share of compressed JS and CSS referenced directly by
+`index.html`. The remainder includes lazy chunks and other build output.
+The bar uses the byte counts before rounding.
+
 Use the backend Python environment with its dependencies installed. From the
 repository root:
 
@@ -68,7 +73,7 @@ repository root:
 python scripts/measure-repository.py --collect-tests --output docs/measurements/repository.json
 cd frontend
 npm run build
-npm run measure:build -- --output ../docs/measurements/frontend-build.json
+node scripts/measure-build.mjs --output ../docs/measurements/frontend-build.json
 cd ..
 python scripts/update-readme-measurements.py --write
 python scripts/update-readme-measurements.py
@@ -161,6 +166,34 @@ dashboard open and a fixed set of apps. On a disposable test server, separately
 observe a deployment and backup while also measuring application response times.
 Use the same hardware, limits, versions, data and workload before/after a fix.
 This sampler measures resource usage, not application latency or throughput.
+
+### Repeat a small-host observation
+
+On a disposable Linux VPS, let startup jobs finish. Record CPU count, RAM,
+database engine, enabled extensions, service count and browser cache state.
+Use a different output name for each run. Start with the browser closed, then
+repeat the same observation with just the dashboard open, then with one
+service detail page open. Keep each page in the foreground for the whole run.
+
+```bash
+python3 scripts/measure-runtime.py --unit serverkit.service --unit nginx.service \
+  --filesystem /opt/serverkit --anonymous-targets \
+  --revision "$RUNNING_SERVERKIT_REVISION" --scenario dashboard-open-warm \
+  --duration 600 --interval 5 --output dashboard-open-warm-01.json
+```
+
+`--filesystem` reads the filesystem containing the supplied path without
+walking the directory. The summary reports minimum free space, peak sampled
+space used and net change in used bytes. These figures include every user
+of the filesystem. Use each cgroup's `io_delta_bytes_by_device` to compare
+read and write activity separately. Missing counters, device changes or
+counter resets produce null deltas where the interval cannot be trusted.
+
+Repeat each case three times. Compare median and p95 memory and CPU, disk
+headroom and per-device I/O under matching conditions. Keep failed runs in
+the report with their reason. `--anonymous-targets` substitutes numbered
+labels and drops cgroup paths and image identifiers. The revision, scenario
+and notes remain verbatim, so avoid identifying details in those fields.
 
 ### Automatic observations in full distro installs
 
