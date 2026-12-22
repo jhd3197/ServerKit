@@ -4,9 +4,14 @@ Mounted at /api/v1/imports (see app/__init__.py blueprint registration).
 All routes are admin-only: an import writes files, creates apps and touches
 the database engine.
 """
-from flask import Blueprint, jsonify, request
+import json
 
+from flask import Blueprint, jsonify, request
+from sqlalchemy import update
+
+from app import db
 from app.middleware.rbac import admin_required, get_current_user
+from app.models.site_import import SiteImport
 from app.services.site_import_service import SiteImportError, SiteImportService
 from app.api._request import json_object
 
@@ -86,10 +91,37 @@ def analyze_import(import_id):
     imp = SiteImportService.get(import_id)
     if not imp:
         return jsonify({'error': 'Import not found'}), 404
-    if imp.status in ('analyzing', 'running'):
-        return jsonify({'error': f'Import is currently {imp.status}'}), 409
+    if imp.status in ('analyzing', 'running', 'completed') or imp.get_result():
+        return jsonify({'error': 'Start a new import to analyse another backup.'}), 409
     job = SiteImportService.enqueue_analyze(imp)
     return jsonify({'job_id': job.id}), 202
+
+
+def _options(imp, data):
+    provided = data.get('options', {})
+    if not isinstance(provided, dict):
+        raise SiteImportError('Import options must be an object.')
+    merged = {**imp.get_options(), **provided}
+    if imp.get_result() and merged != imp.get_options():
+        raise SiteImportError('Retry with the original import options.')
+    return merged
+
+
+@site_imports_bp.route('/<int:import_id>/plan', methods=['POST'])
+@admin_required
+def plan_import(import_id):
+    """Review the exact file, database and scheduled job selection without writes."""
+    imp = SiteImportService.get(import_id)
+    if not imp:
+        return jsonify({'error': 'Import not found'}), 404
+    if imp.status not in ('analyzed', 'failed'):
+        return jsonify({'error': 'Analyse the backup before planning the import.'}), 409
+    try:
+        options = _options(imp, json_object(optional=True))
+        plan = SiteImportService.selection(imp, options).plan
+    except SiteImportError as exc:
+        return jsonify({'error': str(exc)}), 400
+    return jsonify({'plan': plan})
 
 
 @site_imports_bp.route('/<int:import_id>/run', methods=['POST'])
@@ -103,14 +135,37 @@ def run_import(import_id):
                                  f"(status: {imp.status})"}), 409
     data = json_object(optional=True)
     from_step = data.get('from_step') or None
-    # Merge wizard-provided run options into the stored ones (body wins),
-    # e.g. {'skip_db': True, 'skip_crontab': True}.
-    body_options = data.get('options') or {}
-    if body_options:
-        from app import db
-        imp.set_options({**imp.get_options(), **body_options})
+    if imp.current_step == 'analyze' or from_step != imp.current_step:
+        return jsonify({'error': 'Run the analysis or retry only the failed step.'}), 409
+    try:
+        options = _options(imp, data)
+        selected = SiteImportService.selection(imp, options)
+    except SiteImportError as exc:
+        return jsonify({'error': str(exc)}), 400
+
+    # Claim before publishing. Two open reviews must not enqueue conflicting
+    # plans while waiting for a worker. The worker revalidates staged files.
+    result = imp.get_result() or {
+        'plan': selected.plan, 'warnings': selected.plan['warnings'],
+    }
+    claimed = db.session.execute(update(SiteImport).where(
+        SiteImport.id == import_id, SiteImport.status == imp.status,
+        SiteImport.current_step == imp.current_step, SiteImport.analysis == imp.analysis,
+    ).values(status='running', current_step='queued', options=json.dumps(options),
+             result=json.dumps(result), error=None))
+    if not claimed.rowcount:
+        db.session.rollback()
+        return jsonify({'error': 'Import changed. Refresh the import.'}), 409
+    try:
+        job = SiteImportService.enqueue_run(imp, from_step=from_step)
         db.session.commit()
-    job = SiteImportService.enqueue_run(imp, from_step=from_step)
+    except Exception:
+        db.session.rollback()
+        if imp.status == 'running' and imp.current_step == 'queued':
+            imp.status, imp.current_step = 'failed', from_step
+            imp.error = 'Failed to queue the import. Retry this step.'
+            db.session.commit()
+        raise
     return jsonify({'job_id': job.id}), 202
 
 

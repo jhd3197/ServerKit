@@ -21,11 +21,15 @@ import secrets
 import shutil
 import socket
 import tarfile
+import zipfile
 from urllib.parse import urlparse
 
 from app import db, paths
 from app.models.site_import import SiteImport, VALID_SOURCE_TYPES
 from app.services.site_importers import detect_format, get_importer
+from app.services.site_import_plan import (
+    SiteImportError, database_grants, select_site, sites_for,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -36,13 +40,8 @@ RUN_JOB_KIND = 'import.run'
 MAX_ARCHIVE_BYTES = 20 * 1024 ** 3
 _DOWNLOAD_CHUNK = 1024 * 1024
 
-_SAFE_DB_NAME_RE = re.compile(r'^[A-Za-z0-9_-]{1,64}$')
 _SAFE_DB_USER_RE = re.compile(r'^[A-Za-z0-9_.-]{1,32}$')
 _NATIVE_HASH_RE = re.compile(r'^\*[0-9A-Fa-f]{40}$')
-
-
-class SiteImportError(ValueError):
-    """Invalid input or a rejected operation (maps to HTTP 400)."""
 
 
 class SiteImportService:
@@ -132,7 +131,7 @@ class SiteImportService:
         ``source.upload_path``."""
         original = getattr(file_storage, 'filename', '') or ''
         suffix = '.tar.gz'
-        for known in ('.tar.gz', '.tgz', '.tar'):
+        for known in ('.tar.gz', '.tgz', '.tar', '.zip'):
             if original.lower().endswith(known):
                 suffix = known
                 break
@@ -222,7 +221,11 @@ class SiteImportService:
     @staticmethod
     def _safe_members(tar, warnings=None):
         """Yield tar members that are safe to extract; raises on traversal."""
-        for member in tar.getmembers():
+        expanded = 0
+        for member in tar:
+            expanded += member.size
+            if expanded > MAX_ARCHIVE_BYTES:
+                raise SiteImportError('Extracted archive exceeds the 20 GB size limit')
             name = member.name.replace('\\', '/')
             if name.startswith('/') or os.path.isabs(member.name):
                 raise SiteImportError(
@@ -244,7 +247,30 @@ class SiteImportService:
         os.makedirs(dest, exist_ok=True)
         with tarfile.open(archive_path, 'r:*') as tar:
             members = list(cls._safe_members(tar, warnings=warnings))
-            tar.extractall(dest, members=members)
+            tar.extractall(dest, members=members, filter='data')
+
+    @staticmethod
+    def _extract_zip(archive_path, dest):
+        """Unpack a single Plesk export into the same staging tree as tar."""
+        from pathlib import Path
+        base = Path(dest).resolve()
+        with zipfile.ZipFile(archive_path) as archive:
+            if sum(entry.file_size for entry in archive.infolist()) > MAX_ARCHIVE_BYTES:
+                raise SiteImportError('Extracted archive exceeds the 20 GB size limit')
+            for entry in archive.infolist():
+                name = entry.filename.replace('\\', '/')
+                path = (base / name).resolve()
+                if ('..' in name.split('/') or not path.is_relative_to(base)
+                        or name.startswith('/') or ':' in name):
+                    raise SiteImportError('Invalid path in the ZIP archive.')
+                if entry.flag_bits & 1:
+                    raise SiteImportError('Encrypted backups are not supported.')
+                if entry.is_dir():
+                    path.mkdir(parents=True, exist_ok=True)
+                    continue
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with archive.open(entry) as src, path.open('xb') as out:
+                    shutil.copyfileobj(src, out, _DOWNLOAD_CHUNK)
 
     @classmethod
     def _extract_nested_homedir(cls, extracted, analysis_warnings):
@@ -262,6 +288,9 @@ class SiteImportService:
     @classmethod
     def analyze(cls, imp):
         """Fetch + extract + analyse; sets status analyzed/failed."""
+        if imp.get_result().get('plan') or imp.status in ('running', 'completed'):
+            raise SiteImportError('This import already ran. Start a new import to reanalyse.')
+        imp.set_analysis({})
         if imp.source_type == 'ssh':
             return cls._analyze_ssh(imp)
         imp.status = 'analyzing'
@@ -275,15 +304,17 @@ class SiteImportService:
                 shutil.rmtree(extracted, ignore_errors=True)
             extraction_warnings = []
             cls._log(imp, 'Extracting archive ...')
-            cls._extract_tar(archive, extracted, warnings=extraction_warnings)
-            cls._extract_nested_homedir(extracted, extraction_warnings)
+            if zipfile.is_zipfile(archive):
+                cls._extract_zip(archive, extracted)
+            else:
+                cls._extract_tar(archive, extracted, warnings=extraction_warnings)
 
             if imp.source_type == 'auto':
                 fmt, importer = detect_format(extracted)
                 if not importer:
                     raise SiteImportError(
                         'Could not detect the backup format — supported '
-                        'formats: cpanel')
+                        'formats: cPanel, DirectAdmin, Hestia and Plesk.')
                 imp.source_type = fmt
                 cls._log(imp, f'Detected backup format: {fmt}.')
             else:
@@ -292,11 +323,14 @@ class SiteImportService:
                     raise SiteImportError(
                         f'No importer registered for {imp.source_type!r}')
                 if not importer.detect(extracted):
-                    cls._log(imp, f'Warning: archive does not look like a '
-                                  f'{imp.source_type} backup — analysing anyway.')
+                    raise SiteImportError(
+                        f'The archive does not match the selected {imp.source_type} format.')
 
             cls._log(imp, f'Analysing {imp.source_type} backup ...')
+            if imp.source_type == 'cpanel':
+                cls._extract_nested_homedir(extracted, extraction_warnings)
             analysis = importer.analyze(extracted)
+            analysis['sites'] = sites_for(analysis)
             analysis.setdefault('warnings', []).extend(extraction_warnings)
             imp.set_analysis(analysis)
             imp.status = 'analyzed'
@@ -343,6 +377,7 @@ class SiteImportService:
             pull = importer.pull(source, staging)
 
             analysis = GenericSshImporter.analyze_source(source, pull)
+            analysis['sites'] = sites_for(analysis)
             imp.set_analysis(analysis)
 
             # Scrub the DB password from the durable record now the pull is done.
@@ -366,6 +401,25 @@ class SiteImportService:
             db.session.commit()
             raise
 
+    @classmethod
+    def selection(cls, imp, options):
+        selected = select_site(imp.get_analysis(), options, cls.extracted_dir(imp))
+        result = imp.get_result()
+        if result.get('plan') and selected.plan != result['plan']:
+            raise SiteImportError('Retry with the original site and database selection.')
+        if selected.plan['databases']:
+            from app.models.managed_database import ManagedDatabase
+            existing = ManagedDatabase.query.filter(
+                ManagedDatabase.engine == 'mysql',
+                ManagedDatabase.host_kind == 'host',
+                ManagedDatabase.name.in_(selected.plan['databases']),
+            ).all()
+            for record in existing:
+                if (record.name not in result.get('created_databases', [])
+                        or record.owner_application_id != result.get('app_id')):
+                    raise SiteImportError(f'Database {record.name} already exists on this host.')
+        return selected
+
     # ── run ──
     @classmethod
     def run(cls, imp, from_step=None):
@@ -379,21 +433,32 @@ class SiteImportService:
             raise SiteImportError(
                 f'No importer registered for {imp.source_type!r}')
         options = imp.get_options()
+        selected = cls.selection(imp, options)
         steps = importer.plan(analysis, options)
         step_keys = [s['key'] for s in steps]
         if from_step and from_step not in step_keys:
             raise SiteImportError(
                 f'Unknown step {from_step!r}; plan steps: {step_keys}')
 
+        if imp.status in ('completed', 'running') and imp.current_step != 'queued':
+            raise SiteImportError('This import has already started.')
+        if imp.status != 'running' and from_step != (imp.current_step or None):
+            raise SiteImportError('Only the failed step can be retried.')
+        result = imp.get_result()
+        if 'plan' not in result:
+            result.update(plan=selected.plan, warnings=list(selected.plan['warnings']))
+        imp.set_result(result)
         imp.status = 'running'
+        imp.current_step = None
         imp.error = None
         db.session.commit()
 
         ctx = {
-            'analysis': analysis,
+            'analysis': selected.analysis,
+            'selection': selected,
             'options': options,
             'extracted': cls.extracted_dir(imp),
-            'result': imp.get_result() or {'warnings': []},
+            'result': result,
         }
         ctx['result'].setdefault('warnings', [])
 
@@ -437,23 +502,18 @@ class SiteImportService:
             imp.set_result(ctx['result'])
             db.session.commit()
 
+        ctx['result']['deployment_required'] = True
         imp.status = 'completed'
         imp.current_step = None
         imp.set_result(ctx['result'])
-        cls._log(imp, 'Import completed.')
+        cls._log(imp, 'Import completed. Deploy and verify the site before changing DNS.')
         db.session.commit()
         return imp
 
     # ── steps ──
     @classmethod
     def _step_create_app(cls, imp, ctx):
-        """Create the Application row + on-disk root for the imported site.
-
-        There is no standalone programmatic app-provisioning service (the
-        panel's create paths live inside the apps API), so we create the
-        Application row directly — same fields as POST /api/v1/apps — and
-        flag that the operator finishes container provisioning (deploy) from
-        the panel."""
+        """Stage a stopped application. The operator publishes it separately."""
         from app.models import Application, User
 
         analysis = ctx['analysis']
@@ -466,14 +526,17 @@ class SiteImportService:
         # Unfiltered on purpose: a tombstoned app keeps reserving its name and
         # its APPS_DIR/<name> directory until purge, so reusing the name here
         # would collide with the files a restore expects to find.
-        if Application.query.filter_by(name=name).first():
-            name = f'{name}-{imp.id}'
+        if (Application.query.filter_by(name=name).first()
+                or os.path.exists(os.path.join(paths.APPS_DIR, name))):
+            name = f'{name[:87]}-{imp.id}'
+        if (Application.query.filter_by(name=name).first()
+                or os.path.exists(os.path.join(paths.APPS_DIR, name))):
+            raise SiteImportError('The target application name is already in use.')
 
-        app_type = options.get('app_type') or ('php' if analysis.get('php_version')
-                                               else 'php')
+        app_type = options.get('app_type') or 'php'
         root_path = os.path.join(paths.APPS_DIR, name, 'current')
         try:
-            os.makedirs(root_path, exist_ok=True)
+            os.makedirs(root_path, exist_ok=False)
         except OSError as exc:
             raise SiteImportError(f'Could not create app directory: {exc}')
 
@@ -499,8 +562,8 @@ class SiteImportService:
         ctx['result']['app_id'] = application.id
         ctx['result']['app_name'] = name
         ctx['result']['warnings'].append(
-            'Application row created; complete container provisioning '
-            '(deploy) from the Services page.')
+            'Check PHP-FPM and database settings, then attach a temporary domain '
+            'in the service settings to test the site before switching DNS.')
         cls._log(imp, f"Created application '{name}' (id={application.id}, "
                       f'type={app_type}).')
 
@@ -522,46 +585,17 @@ class SiteImportService:
     @classmethod
     def _step_copy_files(cls, imp, ctx):
         application = cls._get_app(imp, ctx)
-        analysis = ctx['analysis']
-        # SSH imports stage the docroot directly (no homedir layout to walk).
-        staged = analysis.get('staged_docroot')
-        if staged:
-            src = os.path.join(ctx['extracted'], staged)
-            if not os.path.isdir(src):
-                raise SiteImportError(
-                    f'Staged docroot not found: {src}')
-            shutil.copytree(src, application.root_path, dirs_exist_ok=True)
-            copied = sum(len(files) for _b, _d, files
-                         in os.walk(application.root_path))
-            cls._log(imp, f'Copied staged site files ({copied} file(s) now in '
-                          'docroot).')
-            return
-        if not analysis.get('homedir_present'):
-            ctx['result']['warnings'].append(
-                'Backup has no homedir — no site files copied.')
-            cls._log(imp, 'Warning: no homedir in backup; nothing to copy.')
-            return
-        root = os.path.join(ctx['extracted'],
-                            analysis.get('source_root') or '.')
-        homedir = os.path.join(root, 'homedir')
-        primary = (analysis.get('domains') or [{}])[0]
-        docroot = primary.get('docroot') or ''
-        # docroots are absolute inside the old server ('/home/user/public_html');
-        # keep only the path under the home directory.
-        rel = re.sub(r'^/home[^/]*/[^/]+/?', '', docroot).strip('/')
-        src = os.path.join(homedir, rel) if rel else homedir
-        if not os.path.isdir(src):
-            fallback = os.path.join(homedir, 'public_html')
-            if os.path.isdir(fallback):
-                src = fallback
-            else:
-                src = homedir
-        if not os.path.isdir(src):
-            raise SiteImportError(f'Docroot source not found in backup: {src}')
-        shutil.copytree(src, application.root_path, dirs_exist_ok=True)
-        copied = sum(len(files) for _b, _d, files in os.walk(application.root_path))
-        cls._log(imp, f'Copied site files from {os.path.relpath(src, ctx["extracted"])} '
-                      f'({copied} file(s) now in docroot).')
+        # The worker supplies its preflighted selection. A standalone file
+        # copy can also run before the database dump has been staged.
+        choice = ctx.get('selection') or select_site(
+            ctx['analysis'], {**ctx['options'], 'skip_db': True}, ctx['extracted'])
+        shutil.copytree(choice.source, application.root_path, dirs_exist_ok=True,
+                        ignore=choice.ignore)
+        copied = sum(len(files) for _, _, files in os.walk(application.root_path))
+        if not copied:
+            raise SiteImportError('No files copied for the selected site.')
+        ctx['result']['files_copied'] = copied
+        cls._log(imp, f"Copied {copied} files for {choice.plan['domain']}.")
 
     @classmethod
     def _step_create_databases(cls, imp, ctx):
@@ -572,33 +606,24 @@ class SiteImportService:
         imported = ctx['result'].setdefault('databases', [])
         for entry in ctx['analysis'].get('databases', []):
             name = entry.get('name') or ''
-            if not _SAFE_DB_NAME_RE.match(name):
-                ctx['result']['warnings'].append(
-                    f'Skipped database with unsafe name {name!r}')
-                cls._log(imp, f'Warning: skipped database with unsafe name {name!r}.')
+            if name in imported:
                 continue
-            if entry.get('engine') != 'mysql':
-                ctx['result']['warnings'].append(
-                    f"Database {name}: engine {entry.get('engine')!r} not "
-                    'supported yet — skipped.')
-                continue
-            created = DatabaseService.mysql_create_database(name)
-            if not created.get('success'):
-                raise SiteImportError(
-                    f"Could not create database {name}: {created.get('error')}")
-            cls._log(imp, f'Created MySQL database {name}.')
-            dump = os.path.join(ctx['extracted'], entry.get('dump_path') or '')
-            if entry.get('dump_path') and os.path.isfile(dump):
-                restored = DatabaseService.mysql_restore(name, dump)
-                if not restored.get('success'):
+            created_dbs = ctx['result'].setdefault('created_databases', [])
+            if name not in created_dbs:
+                created = DatabaseService.mysql_create_database(name, exclusive=True)
+                if not created.get('success'):
                     raise SiteImportError(
-                        f"Import of dump for {name} failed: {restored.get('error')}")
-                cls._log(imp, f'Imported dump into {name} '
-                              f"({entry.get('size', 0)} bytes).")
-            else:
-                ctx['result']['warnings'].append(
-                    f'Dump file for database {name} not found — created empty.')
-                cls._log(imp, f'Warning: dump for {name} missing; created empty.')
+                        f"Could not create database {name}: {created.get('error')}")
+                created_dbs.append(name)
+                imp.set_result(ctx['result'])
+                db.session.commit()
+                cls._log(imp, f'Created MySQL database {name}.')
+            dump = os.path.join(ctx['extracted'], entry['dump_path'])
+            restored = DatabaseService.mysql_restore(name, dump)
+            if not restored.get('success'):
+                raise SiteImportError(
+                    f"Import of dump for {name} failed: {restored.get('error')}")
+            cls._log(imp, f'Imported dump into {name} ({entry.get("size", 0)} bytes).')
             try:
                 ManagedDatabaseService.record_provisioned(
                     'mysql', name, owner_application_id=application.id)
@@ -610,7 +635,7 @@ class SiteImportService:
     # SQL used to recreate a user with its original password hash.
     @staticmethod
     def _preserve_user_sql(username, hash_value, host='localhost'):
-        return (f"CREATE USER IF NOT EXISTS '{username}'@'{host}' "
+        return (f"CREATE USER '{username}'@'{host}' "
                 f"IDENTIFIED WITH mysql_native_password AS '{hash_value}'")
 
     @classmethod
@@ -622,6 +647,8 @@ class SiteImportService:
         created_users = ctx['result'].setdefault('db_users', [])
         for entry in ctx['analysis'].get('db_users', []):
             user = entry.get('user') or ''
+            if any(item['user'] == user for item in created_users):
+                continue
             if not _SAFE_DB_USER_RE.match(user):
                 ctx['result']['warnings'].append(
                     f'Skipped DB user with unsafe name {user!r}')
@@ -633,32 +660,31 @@ class SiteImportService:
             if preserved:
                 result = DatabaseService.mysql_execute(
                     cls._preserve_user_sql(user, hash_value))
-                if not result.get('success'):
+                if result.get('success'):
+                    cls._log(imp, f'Recreated DB user {user} with its original '
+                                  'password hash (mysql_native_password).')
+                elif ('1524' in str(result.get('error'))
+                      and 'mysql_native_password' in str(result.get('error'))):
+                    # MySQL 8.4 can disable the source authentication plugin.
+                    preserved = False
+                else:
                     raise SiteImportError(
                         f"Could not create DB user {user}: {result.get('error')}")
-                cls._log(imp, f'Recreated DB user {user} with its original '
-                              'password hash (mysql_native_password).')
-            else:
+            if not preserved:
                 password = DatabaseService.generate_password()
-                result = DatabaseService.mysql_create_user(user, password)
+                result = DatabaseService.mysql_create_user(user, password, exclusive=True)
                 if not result.get('success'):
                     raise SiteImportError(
                         f"Could not create DB user {user}: {result.get('error')}")
                 ctx['result']['warnings'].append(
                     f'DB user {user}: original password hash could not be '
-                    'preserved — a new password was generated; update the '
-                    "site's DB credentials.")
+                    'preserved. A new password was generated. Reset it in Databases '
+                    'and update the site configuration before deployment.')
                 cls._log(imp, f'Created DB user {user} with a NEW password '
                               '(hash format not portable).')
             # Re-grant on the imported databases the user had grants on.
-            granted = set()
-            for grant in entry.get('grants', []):
-                for name in imported_dbs:
-                    if name in granted:
-                        continue
-                    if re.search(r'ON\s+[`\'"]?' + re.escape(name), grant,
-                                 re.IGNORECASE):
-                        granted.add(name)
+            granted = database_grants(entry, imported_dbs)
+            granted.update(imported_dbs.intersection(entry.get('linked_databases', [])))
             if not granted and imported_dbs and not entry.get('grants'):
                 granted = set(imported_dbs)  # no grant info — grant on all imported
             for name in sorted(granted):
@@ -748,13 +774,12 @@ class SiteImportService:
             result = DatabaseService.mysql_execute(
                 'SELECT COUNT(*) FROM information_schema.tables '
                 f"WHERE table_schema='{name}'")
-            if result.get('success'):
-                cls._log(imp, f'Validate: database {name} reachable '
-                              f"(tables: {(result.get('output') or '').strip() or '?'}).")
+            rows = (result.get('output') or '').splitlines()
+            count = rows[-1].strip() if rows else ''
+            if result.get('success') and count.isdigit() and int(count) > 0:
+                cls._log(imp, f'Validate: database {name} reachable (tables: {count}).')
             else:
-                ctx['result']['warnings'].append(
-                    f'Could not verify database {name}: '
-                    f"{result.get('error')} (best-effort check)")
+                problems.append(f'No tables verified in database {name}')
         if problems:
             raise SiteImportError('; '.join(problems))
         ctx['result']['validated'] = True
@@ -800,7 +825,15 @@ class SiteImportService:
         imp = SiteImport.query.get(payload.get('import_id'))
         if not imp:
             raise ValueError(f"site import {payload.get('import_id')!r} not found")
-        cls.run(imp, from_step=payload.get('from_step'))
+        try:
+            cls.run(imp, from_step=payload.get('from_step'))
+        except SiteImportError as exc:
+            if imp.status == 'running' and imp.current_step == 'queued':
+                imp.status = 'failed'
+                imp.current_step = payload.get('from_step')
+                imp.error = str(exc)
+                db.session.commit()
+            raise
         return {'import_id': imp.id, 'status': imp.status}
 
     @classmethod

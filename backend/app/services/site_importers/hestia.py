@@ -380,6 +380,7 @@ class HestiaImporter(BaseSiteImporter):
             name = record.get('DBUSER')
             if not name:
                 continue
+            report.setdefault('database_users', {}).setdefault(name, []).append(record['DB'])
             entry = users.setdefault(name, {
                 'user': name, 'hash': None,
                 'hash_format': 'unknown', 'grants': [],
