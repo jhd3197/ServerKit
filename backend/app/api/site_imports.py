@@ -10,6 +10,7 @@ from flask import Blueprint, jsonify, request
 from sqlalchemy import update
 
 from app import db
+from app.exceptions import ConflictError, NotFoundError, ValidationError
 from app.middleware.rbac import admin_required, get_current_user
 from app.models.site_import import SiteImport
 from app.services.site_import_service import SiteImportError, SiteImportService
@@ -90,9 +91,9 @@ def get_import(import_id):
 def analyze_import(import_id):
     imp = SiteImportService.get(import_id)
     if not imp:
-        return jsonify({'error': 'Import not found'}), 404
+        raise NotFoundError('Import not found')
     if imp.status in ('analyzing', 'running', 'completed') or imp.get_result():
-        return jsonify({'error': 'Start a new import to analyse another backup.'}), 409
+        raise ConflictError('Start a new import to analyse another backup.')
     job = SiteImportService.enqueue_analyze(imp)
     return jsonify({'job_id': job.id}), 202
 
@@ -113,14 +114,14 @@ def plan_import(import_id):
     """Review the exact file, database and scheduled job selection without writes."""
     imp = SiteImportService.get(import_id)
     if not imp:
-        return jsonify({'error': 'Import not found'}), 404
+        raise NotFoundError('Import not found')
     if imp.status not in ('analyzed', 'failed'):
-        return jsonify({'error': 'Analyse the backup before planning the import.'}), 409
+        raise ConflictError('Analyse the backup before planning the import.')
     try:
         options = _options(imp, json_object(optional=True))
         plan = SiteImportService.selection(imp, options).plan
     except SiteImportError as exc:
-        return jsonify({'error': str(exc)}), 400
+        raise ValidationError(str(exc)) from exc
     return jsonify({'plan': plan})
 
 
@@ -129,19 +130,18 @@ def plan_import(import_id):
 def run_import(import_id):
     imp = SiteImportService.get(import_id)
     if not imp:
-        return jsonify({'error': 'Import not found'}), 404
+        raise NotFoundError('Import not found')
     if imp.status not in ('analyzed', 'failed'):
-        return jsonify({'error': "Import must be analysed before it can run "
-                                 f"(status: {imp.status})"}), 409
+        raise ConflictError(f'Import must be analysed before it can run (status: {imp.status})')
     data = json_object(optional=True)
     from_step = data.get('from_step') or None
     if imp.current_step == 'analyze' or from_step != imp.current_step:
-        return jsonify({'error': 'Run the analysis or retry only the failed step.'}), 409
+        raise ConflictError('Run the analysis or retry only the failed step.')
     try:
         options = _options(imp, data)
         selected = SiteImportService.selection(imp, options)
     except SiteImportError as exc:
-        return jsonify({'error': str(exc)}), 400
+        raise ValidationError(str(exc)) from exc
 
     # Claim before publishing. Two open reviews must not enqueue conflicting
     # plans while waiting for a worker. The worker revalidates staged files.
@@ -155,7 +155,7 @@ def run_import(import_id):
              result=json.dumps(result), error=None))
     if not claimed.rowcount:
         db.session.rollback()
-        return jsonify({'error': 'Import changed. Refresh the import.'}), 409
+        raise ConflictError('Import changed. Refresh the import.')
     try:
         job = SiteImportService.enqueue_run(imp, from_step=from_step)
         db.session.commit()

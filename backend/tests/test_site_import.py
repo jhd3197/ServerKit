@@ -688,7 +688,13 @@ def test_queued_worker_uses_exact_review_and_rejects_changed_retry(
     base = f'/api/v1/imports/{imp.id}'
     options = {'domain': 'shop.example.com', 'databases': ['alice_wp_shop']}
     assert api_client.post(base + '/plan', headers=viewer_headers, json={}).status_code == 403
-    assert api_client.post(base + '/run', headers=auth_headers, json={}).status_code == 400
+    for action in ('/plan', '/run'):
+        invalid = api_client.post(base + action, headers=auth_headers, json={})
+        assert invalid.status_code == 400
+        problem = invalid.get_json()
+        assert problem['code'] == 'validation_error'
+        assert 'Select one site' in problem['error']
+        assert problem['request_id'] == invalid.headers['X-Request-ID']
     preview = api_client.post(base + '/plan', headers=auth_headers, json={'options': options})
     assert preview.status_code == 200
     response = api_client.post(base + '/run', headers=auth_headers, json={'options': options})
@@ -845,6 +851,7 @@ def test_api_upload_create_get_list_delete(api_client, auth_headers,
     resp = api_client.post(base + '/run', headers=auth_headers,
                            json={'from_step': 'create_databases'})
     assert resp.status_code == 409
+    assert resp.get_json()['code'] == 'conflict'
     options = {'skip_db': True, 'app_name': 'renamed-site'}
     resp = api_client.post(base + '/plan', headers=auth_headers, json={'options': options})
     assert resp.status_code == 200
@@ -870,6 +877,9 @@ def test_api_upload_create_get_list_delete(api_client, auth_headers,
     assert SiteImport.query.get(import_id) is None
     resp = api_client.get(f'/api/v1/imports/{import_id}', headers=auth_headers)
     assert resp.status_code == 404
+    missing = api_client.post(base + '/plan', headers=auth_headers, json={})
+    assert missing.status_code == 404
+    assert missing.get_json()['code'] == 'not_found'
 
 
 def test_api_create_validation_errors(api_client, auth_headers):
