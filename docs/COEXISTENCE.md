@@ -65,27 +65,55 @@ parse-light extraction of a few config directives (`server_name`, `root`,
 
 Full agent contract: [`AGENT_SURVEY_SPEC.md`](AGENT_SURVEY_SPEC.md).
 
-## 2. Migrate — the guided path off the other panel
+## 2. Migrate a site from another panel
 
-When you're ready to move a site onto ServerKit:
+Start in **Services → Import a site**. Use an administrator account on a host
+with the PHP-FPM version the site needs and a local MySQL server for database
+restores. Keep the original site available while testing the copy.
 
-1. **Survey** the box (Observe mode) so you can see every site, its document
-   root, and its databases.
-2. **Import** each site. From the Survey tab, "Migrate this site" pre-fills the
-   import wizard with the domain and document root. Imports cover **files +
-   MySQL databases + database users (password hashes preserved) + crontabs** —
-   from a control-panel backup archive, or a live pull over SSH for panel-less
-   boxes. **Mail accounts and DNS zones are not migrated** (they stay on the
-   source until moved separately).
-3. **Verify on ServerKit** using a staging domain / basic-auth before touching
-   public DNS; WordPress sites get the URL-swap tool for post-move URL fixes.
-4. **DNS cutover, reversible per domain.** Before changing any record, ServerKit
-   snapshots the domain's existing records (name / type / content / TTL). Lower
-   the TTL a step ahead, switch the record, verify propagation, and **revert
-   from the snapshot** in one click if anything looks wrong.
-5. **Decommission.** Once every surveyed site is migrated, ServerKit shows a
-   checklist: what to stop on the old box, what to keep until TTLs expire, and
-   when it's safe to wipe.
+| Source | Choose | Scope |
+| --- | --- | --- |
+| cPanel | Full Account Backup or cpmove tar archive | One document root, selected MySQL dumps and matching database users |
+| Plesk | Full, unencrypted Linux subscription export in a single TAR, TGZ or ZIP | One document root and selected MySQL dumps. Set up database users separately. |
+| DirectAdmin or Hestia | Account backup | One site and its selected MySQL dumps |
+| WordPress | **WordPress → Import SQL dump** in extension 1.1.0 | A fresh managed stack. Upload SQL, gzipped SQL or a Plesk database ZIP containing one SQL file, plus a separate site or wp-content ZIP. |
+
+### Review the backup
+
+1. Upload the archive and read the analysis. For Plesk, keep the XML metadata
+   together with the matching website and database archives. Nested TAR, TGZ
+   and Zstandard archives are supported. Export a complete subscription if the
+   backup is incremental, split or encrypted.
+2. Choose one site. Hostnames sharing a folder appear together. A separate
+   site nested under that folder is excluded. Check the paths and PHP versions.
+   To move another site, start a separate import.
+3. Match the site's database names against its original configuration, or
+   skip database import. Review exclusions before running. Choose new host
+   database and user names at the source if they conflict with existing names.
+   The importer will not overwrite an existing target database.
+4. Review scheduled tasks. They start unchecked. For a multi-site account,
+   recreate the relevant jobs separately after checking their paths. Mailboxes,
+   DNS zones and host settings remain at the previous provider.
+5. Run the import. A failed step can retry with the original selection.
+   Review partially restored databases before retrying. The wizard reports
+   file and table checks. It leaves the PHP service stopped and DNS unchanged.
+
+### Test the copy and switch traffic
+
+1. Under **Services**, open the imported service. Check its PHP runtime and
+   update database settings. If MySQL could not use the old authentication
+   plugin, reset the generated password and update the site's configuration.
+2. Under **Settings → Domain**, attach a temporary hostname and restrict access
+   while testing. Check HTTPS, a deep link, a media file, a known database
+   record and an administrator sign-in. Check the canonical URL and rewrite
+   rules if the preview redirects to the original server.
+3. Before moving a live shop, pause writes or arrange a final data sync and
+   reconcile any orders or submissions received since the backup. The archive
+   is a point-in-time copy.
+4. Save the current DNS values, switch only the intended web records and
+   verify the destination. Leave mail records alone. If you switch DNS back,
+   reconcile writes made on the new server separately. Keep both copies
+   until the old records expire and a restore has succeeded.
 
 ## Adopt in place — a site that already runs on this server
 

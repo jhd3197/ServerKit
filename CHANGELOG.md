@@ -20,6 +20,17 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ## [Unreleased]
 
+### Added
+
+- Import one site from a Plesk Linux subscription backup. Choose a document root and MySQL databases, review exclusions, and open the service's domain settings to verify the copy before switching traffic.
+
+### Fixed
+
+- Multi-site imports now require an explicit site and database selection. Same-folder aliases stay together. Separate nested sites, unrelated database users and account-wide scheduled jobs stay out of the copy.
+- The wizard shows staged files, checks restored tables and preserves the selected resources on retry. A completed import no longer promises a running service for every domain.
+
+## [1.12.2] - 2026-12-21
+
 ### Fixed
 
 - The updater now reads the full Docker container list. A match at the start of a long list could previously send an all-Docker installation down the host update path.
@@ -1146,7 +1157,8 @@ require their matching extensions. Review the installed extensions after updatin
 - Established the earliest published panel release covered by this backfill, with the Flask/React control panel, application and database management, Docker operations, backups and server monitoring.
 - Moved the agent into the separate serverkit-agent repository and introduced a dedicated panel release workflow.
 
-[Unreleased]: https://github.com/jhd3197/ServerKit/compare/v1.12.1...dev
+[Unreleased]: https://github.com/jhd3197/ServerKit/compare/v1.12.2...dev
+[1.12.2]: https://github.com/jhd3197/ServerKit/releases/tag/v1.12.2
 [1.12.1]: https://github.com/jhd3197/ServerKit/releases/tag/v1.12.1
 [1.12.0]: https://github.com/jhd3197/ServerKit/releases/tag/v1.12.0
 [1.11.4]: https://github.com/jhd3197/ServerKit/releases/tag/v1.11.4

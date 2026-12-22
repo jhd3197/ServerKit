@@ -232,9 +232,11 @@ See the [Installation Guide](docs/INSTALLATION.md) for step-by-step instructions
 
 ### 🚀 Apps & Deployment
 
+Moving from cPanel, Plesk, DirectAdmin or Hestia? [Import one site](docs/COEXISTENCE.md#2-migrate-a-site-from-another-panel), choose its databases and verify the copy before changing DNS.
+
 | | |
 |---|---|
-| **One-Click WordPress**<br>PHP-FPM 8.x sites published at real subdomains, with URL-swap previews, custom domains, and wildcard HTTPS. | **Any Stack**<br>Flask/Django on Gunicorn, Node.js on PM2, static sites — from Git, Docker, a manual path, or a zip upload. |
+| **One-Click WordPress**<br>Choose Apache or OpenLiteSpeed with PHP 8.3 for a new site in the WordPress extension. Nginx handles domains and HTTPS. | **Any Stack**<br>Flask/Django on Gunicorn, Node.js on PM2, static sites — from Git, Docker, a manual path, or a zip upload. |
 | **Docker & Compose**<br>Image-update detection with one-click apply, auto-sleep for idle containers, CPU-driven auto-scaling, live logs, and terminal access. | **Marketplace**<br>100+ one-click app templates on a declarative schema with auto-resolved secrets, hosts, and URLs — nothing hardcoded. |
 | **Build Packs**<br>Zero-Dockerfile deploys: inspects a repo and generates a Dockerfile + compose from a build plan. | **Automations**<br>Node-based visual automation for tasks, deployments, and CI/CD — cron, webhook, and event triggers, running in a managed container. Ships as an extension. |
 | **Previews & Snapshots**<br>Ephemeral PR preview environments, plus immutable, secret-masked config snapshots with diff and one-click restore. | **Projects & Environments**<br>Workspace → Project → Environment grouping, and a WordPress prod/staging/dev pipeline with code/DB promotion. |
