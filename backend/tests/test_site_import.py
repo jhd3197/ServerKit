@@ -681,6 +681,30 @@ def test_unverified_restore_fails_instead_of_reporting_success(
     assert not imp.get_result().get('validated')
 
 
+@pytest.mark.parametrize('committed', [False, True])
+def test_queue_failure_does_not_leave_import_running(app, tmp_path, monkeypatch, committed):
+    from app import db
+    imp = _two_sites(app, tmp_path)
+    options = {'domain': 'shop.example.com', 'skip_db': True}
+
+    def fail_publish(imp, from_step=None):
+        if committed:
+            db.session.commit()
+        raise RuntimeError('queue unavailable')
+
+    monkeypatch.setattr(SiteImportService, 'enqueue_run', staticmethod(fail_publish))
+    with pytest.raises(RuntimeError, match='queue unavailable'):
+        SiteImportService.queue_selection(imp, options)
+    db.session.refresh(imp)
+    assert imp.current_step is None
+    if committed:
+        assert imp.status == 'failed'
+        assert imp.get_result()['plan']['domain'] == 'shop.example.com'
+    else:
+        assert imp.status == 'analyzed'
+        assert not imp.get_result()
+
+
 def test_queued_worker_uses_exact_review_and_rejects_changed_retry(
         api_client, auth_headers, viewer_headers, app, tmp_path, fake_db, fake_cron,
         apps_dir, stub_enqueue):

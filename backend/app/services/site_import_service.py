@@ -14,6 +14,7 @@ Format knowledge lives in ``app.services.site_importers``; this module owns
 every side effect so all formats share the same step implementations.
 """
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -24,7 +25,10 @@ import tarfile
 import zipfile
 from urllib.parse import urlparse
 
+from sqlalchemy import update
+
 from app import db, paths
+from app.exceptions import ConflictError
 from app.models.site_import import SiteImport, VALID_SOURCE_TYPES
 from app.services.site_importers import detect_format, get_importer
 from app.services.site_import_plan import (
@@ -799,6 +803,38 @@ class SiteImportService:
                                   payload={'import_id': imp.id},
                                   max_attempts=1,
                                   owner_type='site_import', owner_id=imp.id)
+
+    @classmethod
+    def queue_selection(cls, imp, options, from_step=None):
+        """Claim the reviewed import before a second request can queue it."""
+        if imp.status not in ('analyzed', 'failed'):
+            raise ConflictError(f'Import must be analysed before it can run (status: {imp.status})')
+        if imp.current_step == 'analyze' or from_step != imp.current_step:
+            raise ConflictError('Run the analysis or retry only the failed step.')
+        selected = cls.selection(imp, options)
+        result = imp.get_result() or {
+            'plan': selected.plan, 'warnings': selected.plan['warnings'],
+        }
+        claimed = db.session.execute(update(SiteImport).where(
+            SiteImport.id == imp.id, SiteImport.status == imp.status,
+            SiteImport.current_step == imp.current_step, SiteImport.analysis == imp.analysis,
+        ).values(status='running', current_step='queued', options=json.dumps(options),
+                 result=json.dumps(result), error=None))
+        if not claimed.rowcount:
+            db.session.rollback()
+            raise ConflictError('Import changed. Refresh the import.')
+        try:
+            job = cls.enqueue_run(imp, from_step=from_step)
+            db.session.commit()
+            return job
+        except Exception:
+            db.session.rollback()
+            # JobService may already have committed the claim before publishing.
+            if imp.status == 'running' and imp.current_step == 'queued':
+                imp.status, imp.current_step = 'failed', from_step
+                imp.error = 'Failed to queue the import. Retry this step.'
+                db.session.commit()
+            raise
 
     @classmethod
     def enqueue_run(cls, imp, from_step=None):

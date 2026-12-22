@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 441
+    "persistence": 440
   },
   "owners": {
     "api/admin.py": {
@@ -133,10 +133,6 @@
     "api/shared_resources.py": {
       "owner": "ServerKit backend / shared resources domain",
       "rationale": "Legacy shared resources controllers still cross a persistence or host-operation boundary; move each call into an app.services use case before removing it."
-    },
-    "api/site_imports.py": {
-      "owner": "ServerKit backend / site imports domain",
-      "rationale": "Legacy site imports controllers still cross a persistence or host-operation boundary; move each call into an app.services use case before removing it."
     },
     "api/snapshots.py": {
       "owner": "ServerKit backend / snapshots domain",
@@ -587,7 +583,6 @@
     "api/shared_resources.py::_scope_workspace_id::persistence::Workspace.query.get(sid)::1",
     "api/shared_resources.py::delete_variable::persistence::SharedVariable.query.get(variable_id)::1",
     "api/shared_resources.py::update_variable::persistence::SharedVariable.query.get(variable_id)::1",
-    "api/site_imports.py::run_import::persistence::db.session.commit()::1",
     "api/snapshots.py::_get_snapshot_or_404::persistence::DeploymentSnapshot.query.filter_by(id=snap_id, application_id=app_id).first()::1",
     "api/snapshots.py::diff_snapshot::persistence::DeploymentSnapshot.query.filter(DeploymentSnapshot.application_id == app_id, DeploymentSnapshot.created_at < snap.created_at).order_by(DeploymentSnapshot.created_at.desc(), DeploymentSnapshot.id.desc()).first()::1",
     "api/snapshots.py::list_snapshots::persistence::DeploymentSnapshot.query.filter_by(application_id=app_id).order_by(DeploymentSnapshot.created_at.desc(), DeploymentSnapshot.id.desc()).limit(limit).all()::1",

@@ -4,15 +4,10 @@ Mounted at /api/v1/imports (see app/__init__.py blueprint registration).
 All routes are admin-only: an import writes files, creates apps and touches
 the database engine.
 """
-import json
-
 from flask import Blueprint, jsonify, request
-from sqlalchemy import update
 
-from app import db
 from app.exceptions import ConflictError, NotFoundError, ValidationError
 from app.middleware.rbac import admin_required, get_current_user
-from app.models.site_import import SiteImport
 from app.services.site_import_service import SiteImportError, SiteImportService
 from app.api._request import json_object
 
@@ -131,41 +126,12 @@ def run_import(import_id):
     imp = SiteImportService.get(import_id)
     if not imp:
         raise NotFoundError('Import not found')
-    if imp.status not in ('analyzed', 'failed'):
-        raise ConflictError(f'Import must be analysed before it can run (status: {imp.status})')
     data = json_object(optional=True)
     from_step = data.get('from_step') or None
-    if imp.current_step == 'analyze' or from_step != imp.current_step:
-        raise ConflictError('Run the analysis or retry only the failed step.')
     try:
-        options = _options(imp, data)
-        selected = SiteImportService.selection(imp, options)
+        job = SiteImportService.queue_selection(imp, _options(imp, data), from_step)
     except SiteImportError as exc:
         raise ValidationError(str(exc)) from exc
-
-    # Claim before publishing. Two open reviews must not enqueue conflicting
-    # plans while waiting for a worker. The worker revalidates staged files.
-    result = imp.get_result() or {
-        'plan': selected.plan, 'warnings': selected.plan['warnings'],
-    }
-    claimed = db.session.execute(update(SiteImport).where(
-        SiteImport.id == import_id, SiteImport.status == imp.status,
-        SiteImport.current_step == imp.current_step, SiteImport.analysis == imp.analysis,
-    ).values(status='running', current_step='queued', options=json.dumps(options),
-             result=json.dumps(result), error=None))
-    if not claimed.rowcount:
-        db.session.rollback()
-        raise ConflictError('Import changed. Refresh the import.')
-    try:
-        job = SiteImportService.enqueue_run(imp, from_step=from_step)
-        db.session.commit()
-    except Exception:
-        db.session.rollback()
-        if imp.status == 'running' and imp.current_step == 'queued':
-            imp.status, imp.current_step = 'failed', from_step
-            imp.error = 'Failed to queue the import. Retry this step.'
-            db.session.commit()
-        raise
     return jsonify({'job_id': job.id}), 202
 
 
