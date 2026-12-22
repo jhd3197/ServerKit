@@ -434,7 +434,7 @@ def _admin_user(app):
 def test_run_executes_all_steps(app, tmp_path, fake_db, fake_cron, apps_dir):
     from app.models import Application
     user = _admin_user(app)
-    imp = _make_import(app, tmp_path, user_id=user.id)
+    imp = _make_import(app, tmp_path, user_id=user.id, options={'skip_crontab': False})
     SiteImportService.analyze(imp)
     SiteImportService.run(imp)
 
@@ -500,6 +500,10 @@ def test_run_failure_marks_failed_and_retry_skips_earlier_steps(
     app_id = imp.get_result()['app_id']
 
     # Retry from the failed step: earlier steps are skipped, run completes.
+    imp.set_options({'skip_db': True})
+    with pytest.raises(SiteImportError, match='original site'):
+        SiteImportService.run(imp, from_step='create_databases')
+    imp.set_options({})
     fake_db.fail_restore = False
     SiteImportService.run(imp, from_step='create_databases')
     assert imp.status == 'completed'
@@ -507,6 +511,7 @@ def test_run_failure_marks_failed_and_retry_skips_earlier_steps(
     assert "Skipping step 'copy_files' (already completed)." in imp.log_text
     assert Application.query.count() == 1  # no duplicate app
     assert imp.get_result()['app_id'] == app_id
+    assert len(fake_db.named('mysql_create_database')) == 1
 
 
 def test_run_honors_skip_db_and_skip_crontab(app, tmp_path, fake_db,
@@ -547,7 +552,7 @@ def test_run_rejects_unknown_from_step(app, tmp_path, fake_db, fake_cron,
 
 def test_preserve_user_sql_shape():
     sql = SiteImportService._preserve_user_sql('alice_wp', NATIVE_HASH)
-    assert sql == ("CREATE USER IF NOT EXISTS 'alice_wp'@'localhost' "
+    assert sql == ("CREATE USER 'alice_wp'@'localhost' "
                    "IDENTIFIED WITH mysql_native_password AS "
                    f"'{NATIVE_HASH}'")
 
@@ -576,6 +581,161 @@ def test_non_native_hash_falls_back_to_new_password(app, tmp_path, fake_db,
 # --------------------------------------------------------------------------
 # jobs
 # --------------------------------------------------------------------------
+
+def _two_sites(app, tmp_path):
+    """An add-on domain nested in public_html plus a same-root alias."""
+    src = tmp_path / BACKUP_NAME
+    _build_backup_tree(src)
+    (src / 'userdata' / 'shop.example.com').write_text(
+        'documentroot: /home/alice/public_html/shop\nphpversion: ea-php83\n')
+    (src / 'userdata' / 'www.example.com').write_text(
+        'documentroot: /home/alice/public_html/\n')
+    shop = src / 'homedir' / 'public_html' / 'shop'
+    shop.mkdir()
+    (shop / 'shop.txt').write_text('orders')
+    (src / 'mysql' / 'alice_wp.sql').write_text(
+        'CREATE TABLE wp_posts (id INT); INSERT INTO wp_posts VALUES (41);')
+    (src / 'mysql' / 'alice_wp_shop.sql').write_text(
+        'CREATE TABLE orders (id INT); INSERT INTO orders VALUES (82);')
+    with (src / 'mysql.sql').open('a') as sql:
+        sql.write("GRANT ALL PRIVILEGES ON `alice_wp_shop`.* TO 'shopper'@'localhost';\n")
+    archive = tmp_path / 'two.tar.gz'
+    with tarfile.open(archive, 'w:gz') as tar:
+        tar.add(src, arcname=BACKUP_NAME)
+    imp = _make_import(app, tmp_path, source_type='auto',
+                       upload_path=_stage_upload(tmp_path, archive=archive))
+    SiteImportService.analyze(imp)
+    return imp
+
+
+@pytest.mark.parametrize('shop', [False, True])
+def test_select_one_site_includes_only_its_files_and_database(
+        app, tmp_path, fake_db, fake_cron, apps_dir, shop):
+    from pathlib import Path
+    from app.models import Application
+    from app.models.managed_database import ManagedDatabase
+
+    _admin_user(app)
+    imp = _two_sites(app, tmp_path)
+    assert len(imp.get_analysis()['sites']) == 2
+    assert NATIVE_HASH not in json.dumps(imp.to_dict())
+    assert imp.get_analysis()['sites'][0]['aliases'] == ['www.example.com']
+    domain = 'shop.example.com' if shop else 'example.com'
+    database = 'alice_wp_shop' if shop else 'alice_wp'
+    user = 'shopper' if shop else 'alice_wp'
+    options = {'domain': domain, 'databases': [database]}
+    plan = SiteImportService.selection(imp, options).plan
+    assert plan['domain'] == domain
+    assert plan['cron_count'] == 0
+    assert len(plan['skipped_databases']) == 1
+    assert plan['skipped_domains'] == (['example.com', 'www.example.com']
+                                       if shop else ['shop.example.com'])
+    imp.set_options(options)
+    SiteImportService.run(imp)
+    assert imp.status == 'completed', imp.error
+    assert imp.get_result()['plan'] == plan
+    assert imp.get_result()['deployment_required'] is True
+    item = Application.query.one()
+    assert item.status == 'stopped'
+    assert item.php_version == ('8.3' if shop else '8.1')
+    files = {file.name for file in Path(item.root_path).rglob('*')}
+    assert files == ({'shop.txt'} if shop else {'wp-config.php', 'index.php'})
+    assert ManagedDatabase.query.one().owner_application_id == item.id
+    assert [x[1][0] for x in fake_db.named('mysql_restore')] == [database]
+    assert fake_db.named('mysql_create_database')[0][2] == {'exclusive': True}
+    assert [x[1] for x in fake_db.named('mysql_grant_privileges')] == [(user, database)]
+    assert fake_cron == []
+
+
+def test_reject_ambiguous_and_missing_selections_before_writes(
+        app, tmp_path, fake_db, fake_cron, apps_dir):
+    from app.models import Application
+    imp = _two_sites(app, tmp_path)
+    for options in ({}, {'domain': 'example.com'}, {'domain': 'other', 'skip_db': True},
+                    {'domain': 'example.com', 'databases': ['unknown']},
+                    {'domain': 'example.com', 'databases': []}):
+        imp.set_options(options)
+        with pytest.raises(SiteImportError):
+            SiteImportService.run(imp)
+    analysis = imp.get_analysis()
+    analysis['domains'][0]['docroot'] = '/home/alice/missing'
+    imp.set_analysis(analysis)
+    imp.set_options({'domain': 'example.com', 'skip_db': True})
+    with pytest.raises(SiteImportError, match='missing'):
+        SiteImportService.run(imp)
+    assert Application.query.count() == 0
+    assert not fake_db.calls and not fake_cron
+
+
+def test_unverified_restore_fails_instead_of_reporting_success(
+        app, tmp_path, fake_db, fake_cron, apps_dir, monkeypatch):
+    from app.services.database_service import DatabaseService
+    imp = _make_import(app, tmp_path, user_id=_admin_user(app).id)
+    SiteImportService.analyze(imp)
+    monkeypatch.setattr(DatabaseService, 'mysql_execute', lambda *a, **k:
+                        {'success': True, 'output': 'COUNT(*)\n0\n'})
+    SiteImportService.run(imp)
+    assert imp.status == 'failed'
+    assert imp.current_step == 'validate'
+    assert 'No tables verified' in imp.error
+    assert not imp.get_result().get('validated')
+
+
+@pytest.mark.parametrize('committed', [False, True])
+def test_queue_failure_does_not_leave_import_running(app, tmp_path, monkeypatch, committed):
+    from app import db
+    imp = _two_sites(app, tmp_path)
+    options = {'domain': 'shop.example.com', 'skip_db': True}
+
+    def fail_publish(imp, from_step=None):
+        if committed:
+            db.session.commit()
+        raise RuntimeError('queue unavailable')
+
+    monkeypatch.setattr(SiteImportService, 'enqueue_run', staticmethod(fail_publish))
+    with pytest.raises(RuntimeError, match='queue unavailable'):
+        SiteImportService.queue_selection(imp, options)
+    db.session.refresh(imp)
+    assert imp.current_step is None
+    if committed:
+        assert imp.status == 'failed'
+        assert imp.get_result()['plan']['domain'] == 'shop.example.com'
+    else:
+        assert imp.status == 'analyzed'
+        assert not imp.get_result()
+
+
+def test_queued_worker_uses_exact_review_and_rejects_changed_retry(
+        api_client, auth_headers, viewer_headers, app, tmp_path, fake_db, fake_cron,
+        apps_dir, stub_enqueue):
+    imp = _two_sites(app, tmp_path)
+    base = f'/api/v1/imports/{imp.id}'
+    options = {'domain': 'shop.example.com', 'databases': ['alice_wp_shop']}
+    assert api_client.post(base + '/plan', headers=viewer_headers, json={}).status_code == 403
+    for action in ('/plan', '/run'):
+        invalid = api_client.post(base + action, headers=auth_headers, json={})
+        assert invalid.status_code == 400
+        problem = invalid.get_json()
+        assert problem['code'] == 'validation_error'
+        assert 'Select one site' in problem['error']
+        assert problem['request_id'] == invalid.headers['X-Request-ID']
+    preview = api_client.post(base + '/plan', headers=auth_headers, json={'options': options})
+    assert preview.status_code == 200
+    response = api_client.post(base + '/run', headers=auth_headers, json={'options': options})
+    assert response.status_code == 202
+    assert imp.get_result()['plan'] == preview.get_json()['plan']
+    fake_db.fail_restore = True
+    job = SimpleNamespace(get_payload=lambda: stub_enqueue[-1]['payload'])
+    assert SiteImportService._job_run(job)['status'] == 'failed'
+    retry = {'from_step': 'create_databases', 'options': {'domain': 'example.com'}}
+    assert api_client.post(base + '/run', headers=auth_headers, json=retry).status_code == 400
+    retry['options'] = options
+    assert api_client.post(base + '/run', headers=auth_headers, json=retry).status_code == 202
+    fake_db.fail_restore = False
+    assert SiteImportService._job_run(job)['status'] == 'completed'
+    assert len(fake_db.named('mysql_create_database')) == 1
+    assert imp.get_result()['plan'] == preview.get_json()['plan']
+
 
 def test_register_jobs_registers_both_kinds(app):
     from app.jobs import registry
@@ -708,28 +868,31 @@ def test_api_upload_create_get_list_delete(api_client, auth_headers,
     assert resp.status_code == 409
     assert 'error' in resp.get_json()
 
-    # Mark analyzed → run accepted, from_step forwarded
+    # A partial start or repeated submission cannot bypass the review.
     imp = SiteImport.query.get(import_id)
-    imp.status = 'analyzed'
-    from app import db
-    db.session.commit()
-    resp = api_client.post(f'/api/v1/imports/{import_id}/run',
-                           headers=auth_headers,
+    SiteImportService.analyze(imp)
+    base = f'/api/v1/imports/{import_id}'
+    resp = api_client.post(base + '/run', headers=auth_headers,
                            json={'from_step': 'create_databases'})
+    assert resp.status_code == 409
+    assert resp.get_json()['code'] == 'conflict'
+    options = {'skip_db': True, 'app_name': 'renamed-site'}
+    resp = api_client.post(base + '/plan', headers=auth_headers, json={'options': options})
+    assert resp.status_code == 200
+    assert resp.get_json()['plan']['skipped_databases'] == ['alice_wp']
+    assert imp.get_options()['app_name'] == 'my-imported-site'
+    resp = api_client.post(base + '/run', headers=auth_headers, json={'options': options})
     assert resp.status_code == 202
     assert resp.get_json() == {'job_id': 4242}
     assert stub_enqueue[-1]['kind'] == 'import.run'
-    assert stub_enqueue[-1]['payload'] == {'import_id': import_id,
-                                           'from_step': 'create_databases'}
-
-    # Body options merge into the stored options (body wins).
-    resp = api_client.post(f'/api/v1/imports/{import_id}/run',
-                           headers=auth_headers,
-                           json={'options': {'skip_db': True,
-                                             'app_name': 'renamed-site'}})
-    assert resp.status_code == 202
-    imp = SiteImport.query.get(import_id)
-    assert imp.get_options() == {'app_name': 'renamed-site', 'skip_db': True}
+    assert stub_enqueue[-1]['payload'] == {'import_id': import_id}
+    assert imp.get_options() == options
+    assert imp.current_step == 'queued'
+    assert api_client.post(base + '/run', headers=auth_headers, json={}).status_code == 409
+    assert api_client.delete(base, headers=auth_headers).status_code == 409
+    from app import db
+    imp.status = 'completed'
+    db.session.commit()
 
     # Delete cleans up
     resp = api_client.delete(f'/api/v1/imports/{import_id}',
@@ -738,6 +901,9 @@ def test_api_upload_create_get_list_delete(api_client, auth_headers,
     assert SiteImport.query.get(import_id) is None
     resp = api_client.get(f'/api/v1/imports/{import_id}', headers=auth_headers)
     assert resp.status_code == 404
+    missing = api_client.post(base + '/plan', headers=auth_headers, json={})
+    assert missing.status_code == 404
+    assert missing.get_json()['code'] == 'not_found'
 
 
 def test_api_create_validation_errors(api_client, auth_headers):

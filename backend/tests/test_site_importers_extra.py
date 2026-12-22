@@ -466,7 +466,10 @@ def test_directadmin_end_to_end_run(app, tmp_path, fake_db, fake_cron,
     user = _admin_user(app)
     imp = _make_import(tmp_path, 'directadmin', _build_da_tree, DA_WRAPPER,
                        user_id=user.id)
-    SiteImportService.analyze(imp)
+    report = SiteImportService.analyze(imp)
+    with pytest.raises(ValueError, match='Select one site'):
+        SiteImportService.run(imp)
+    imp.set_options({'domain': 'example.com', 'databases': [report['databases'][0]['name']]})
     SiteImportService.run(imp)
 
     assert imp.status == 'completed'
@@ -482,15 +485,13 @@ def test_directadmin_end_to_end_run(app, tmp_path, fake_db, fake_cron,
     assert [c[1][0] for c in fake_db.named('mysql_create_database')] == \
         ['alice_wp']
     assert fake_db.named('mysql_restore')[0][1][0] == 'alice_wp'
-    # Both users recreated with their preserved native hash.
+    # Only the user explicitly linked to this database is included.
     executed = ' ;; '.join(c[1][0] for c in fake_db.named('mysql_execute'))
     assert f"AS '{NATIVE_HASH}'" in executed
-    assert {u['user'] for u in result['db_users']} == {'alice', 'alice_wp'}
+    assert {u['user'] for u in result['db_users']} == {'alice_wp'}
     assert all(u['preserved_hash'] for u in result['db_users'])
 
-    assert fake_cron == [{'schedule': '*/5 * * * *',
-                          'command': '/usr/bin/php /home/alice/cron.php',
-                          'name': f'import-{imp.id}'}]
+    assert fake_cron == []  # No account-wide scheduled jobs for a single selected site.
     assert result['validated'] is True
 
 
@@ -499,7 +500,10 @@ def test_hestia_end_to_end_run(app, tmp_path, fake_db, fake_cron, apps_dir):
     user = _admin_user(app)
     imp = _make_import(tmp_path, 'hestia', _build_hestia_tree,
                        HESTIA_WRAPPER, user_id=user.id)
-    SiteImportService.analyze(imp)
+    report = SiteImportService.analyze(imp)
+    with pytest.raises(ValueError, match='Select one site'):
+        SiteImportService.run(imp)
+    imp.set_options({'domain': 'example.com', 'databases': [report['databases'][0]['name']]})
     SiteImportService.run(imp)
 
     assert imp.status == 'completed'
@@ -520,9 +524,7 @@ def test_hestia_end_to_end_run(app, tmp_path, fake_db, fake_cron, apps_dir):
     assert result['db_users'] == [{'user': 'alice_db',
                                    'preserved_hash': True}]
 
-    assert fake_cron == [{'schedule': '*/10 * * * *',
-                          'command': 'php /home/alice/cron.php',
-                          'name': f'import-{imp.id}'}]
+    assert fake_cron == []  # No account-wide scheduled jobs for a single selected site.
     assert result['validated'] is True
 
 

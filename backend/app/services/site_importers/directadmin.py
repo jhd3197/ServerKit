@@ -306,6 +306,8 @@ class DirectadminImporter(BaseSiteImporter):
                 match = _DB_USER_KEY_RE.match(key)
                 if match:
                     _record(value, pairs.get(f'passwd{match.group(1)}'))
+                    report.setdefault('database_users', {}).setdefault(
+                        value, []).append(database['name'])
 
         report['db_users'] = list(users.values())
         for entry in report['db_users']:

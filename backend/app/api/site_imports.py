@@ -6,6 +6,7 @@ the database engine.
 """
 from flask import Blueprint, jsonify, request
 
+from app.exceptions import ConflictError, NotFoundError, ValidationError
 from app.middleware.rbac import admin_required, get_current_user
 from app.services.site_import_service import SiteImportError, SiteImportService
 from app.api._request import json_object
@@ -85,11 +86,38 @@ def get_import(import_id):
 def analyze_import(import_id):
     imp = SiteImportService.get(import_id)
     if not imp:
-        return jsonify({'error': 'Import not found'}), 404
-    if imp.status in ('analyzing', 'running'):
-        return jsonify({'error': f'Import is currently {imp.status}'}), 409
+        raise NotFoundError('Import not found')
+    if imp.status in ('analyzing', 'running', 'completed') or imp.get_result():
+        raise ConflictError('Start a new import to analyse another backup.')
     job = SiteImportService.enqueue_analyze(imp)
     return jsonify({'job_id': job.id}), 202
+
+
+def _options(imp, data):
+    provided = data.get('options', {})
+    if not isinstance(provided, dict):
+        raise SiteImportError('Import options must be an object.')
+    merged = {**imp.get_options(), **provided}
+    if imp.get_result() and merged != imp.get_options():
+        raise SiteImportError('Retry with the original import options.')
+    return merged
+
+
+@site_imports_bp.route('/<int:import_id>/plan', methods=['POST'])
+@admin_required
+def plan_import(import_id):
+    """Review the exact file, database and scheduled job selection without writes."""
+    imp = SiteImportService.get(import_id)
+    if not imp:
+        raise NotFoundError('Import not found')
+    if imp.status not in ('analyzed', 'failed'):
+        raise ConflictError('Analyse the backup before planning the import.')
+    try:
+        options = _options(imp, json_object(optional=True))
+        plan = SiteImportService.selection(imp, options).plan
+    except SiteImportError as exc:
+        raise ValidationError(str(exc)) from exc
+    return jsonify({'plan': plan})
 
 
 @site_imports_bp.route('/<int:import_id>/run', methods=['POST'])
@@ -97,20 +125,13 @@ def analyze_import(import_id):
 def run_import(import_id):
     imp = SiteImportService.get(import_id)
     if not imp:
-        return jsonify({'error': 'Import not found'}), 404
-    if imp.status not in ('analyzed', 'failed'):
-        return jsonify({'error': "Import must be analysed before it can run "
-                                 f"(status: {imp.status})"}), 409
+        raise NotFoundError('Import not found')
     data = json_object(optional=True)
     from_step = data.get('from_step') or None
-    # Merge wizard-provided run options into the stored ones (body wins),
-    # e.g. {'skip_db': True, 'skip_crontab': True}.
-    body_options = data.get('options') or {}
-    if body_options:
-        from app import db
-        imp.set_options({**imp.get_options(), **body_options})
-        db.session.commit()
-    job = SiteImportService.enqueue_run(imp, from_step=from_step)
+    try:
+        job = SiteImportService.queue_selection(imp, _options(imp, data), from_step)
+    except SiteImportError as exc:
+        raise ValidationError(str(exc)) from exc
     return jsonify({'job_id': job.id}), 202
 
 

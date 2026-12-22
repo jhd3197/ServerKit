@@ -1,6 +1,6 @@
 """Registry of control-panel archive importers.
 
-Each supported source panel format (cPanel, DirectAdmin, Hestia)
+Each supported source panel format (cPanel, DirectAdmin, Hestia, Plesk)
 contributes a :class:`~.base.BaseSiteImporter` subclass and registers it here.
 The orchestrator (``SiteImportService``) resolves importers exclusively
 through :func:`get_importer` / :func:`detect_format`, so adding a format is:
@@ -48,11 +48,13 @@ def detect_format(extracted_dir):
 from .cpanel import CpanelImporter  # noqa: E402
 from .directadmin import DirectadminImporter  # noqa: E402
 from .hestia import HestiaImporter  # noqa: E402
+from .plesk import PleskImporter  # noqa: E402
 from .ssh import GenericSshImporter  # noqa: E402
 
 register_importer(CpanelImporter)
 register_importer(DirectadminImporter)
 register_importer(HestiaImporter)
+register_importer(PleskImporter)
 # Live SSH pull importer (never auto-detected — detect() is a no-op; reached
 # only when the operator picks the 'ssh' source type).
 register_importer(GenericSshImporter)

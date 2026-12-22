@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "updated": "2026-12-16",
+  "updated": "2026-12-22",
   "note": "Bundled fallback copy of the ServerKit extension registry index. The live index is fetched from SERVERKIT_REGISTRY_URL when configured; this file is used offline and in tests. It is a MIRROR of serverkit-extensions/index.json on main \u2014 do not hand-edit entries here, or it drifts from the artifacts it pins and installs fail checksum verification on exactly the panels that are already offline. Regenerate by copying that file's extensions array; tests/test_registry_bundled_index.py checks the two agree. Schema v3 adds optional per-entry `signature` + `publisher_key_id` (ed25519 minisign-style detached signature over the release zip, verified against the panel's pinned publisher keys at install \u2014 plan 55 D3). v1/v2 indexes without those fields remain valid; their entries are treated as unsigned.",
   "extensions": [
     {
@@ -299,7 +299,7 @@
       "slug": "serverkit-wordpress",
       "display_name": "WordPress",
       "description": "The full WordPress suite: one-click site provisioning, a curated plugin library, environments and promote pipelines, update runs, security hardening, vulnerability scanning, analytics and reports. Offered during onboarding; uninstall it to slim the panel.",
-      "version": "1.0.7",
+      "version": "1.1.0",
       "category": "integration",
       "author": "ServerKit",
       "first_party": true,
@@ -311,16 +311,16 @@
         "docker",
         "database"
       ],
-      "min_panel_version": "1.11.51",
+      "min_panel_version": "1.12.1",
       "max_panel_version": null,
-      "source": "https://github.com/jhd3197/serverkit-wordpress/releases/download/v1.0.7/serverkit-wordpress-1.0.7.zip",
-      "sha256": "8c0bab682dd1e729a81acf6de22f80c1cf86fd123c86b7dd131f2346c6c30180",
+      "source": "https://github.com/jhd3197/serverkit-wordpress/releases/download/v1.1.0/serverkit-wordpress-1.1.0.zip",
+      "sha256": "56e7aeb960601f6c04dc88d1dc5ae7326e9fa067f6d0b24142adf4b66d158692",
       "repo": "https://github.com/jhd3197/serverkit-wordpress",
       "homepage": "https://github.com/jhd3197/serverkit-wordpress",
       "featured": true,
       "feature_score": 80,
       "logo": "assets/serverkit-wordpress/logo.png",
-      "signature": "RUSisf2r8uF4y2PM4/2XKcTDiVbmDcw9H7P14uFQgSVhj92wlMtkT8p2JAo8kO6NDvMxtTZOq9wnFS9sdvoBI5AzTFZFKJ8jsgU=",
+      "signature": "RUSisf2r8uF4yxoyjpxy7lP0s6zvRSt28P7PNsCkAlBczwoO7Vr0qsv9VqAYJ17zRf1YqKXS3goBVVdCNYQqzAGxHZVB1qZk9AY=",
       "publisher_key_id": "serverkit-official"
     },
     {

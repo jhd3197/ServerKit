@@ -11,6 +11,7 @@
 
     h2 {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: $space-3;
         margin: 0 0 $space-4;
@@ -113,20 +114,27 @@
     // Step panel (shared card shell)
     // --------------------------------------------
     &__panel {
+        min-width: 0;
+        overflow-wrap: anywhere;
         background: $bg-card;
         border: 1px solid $border-subtle;
         border-radius: $radius-overlay;
         padding: $space-6;
+
+        @media (max-width: $breakpoint-sm) {
+            padding: $space-4;
+        }
     }
 
     &__actions {
         display: flex;
+        flex-wrap: wrap;
         justify-content: space-between;
         gap: $space-3;
         margin-top: $space-6;
 
         > :last-child {
-            margin-left: auto;
+            margin-inline-start: auto;
         }
     }
 
@@ -173,7 +181,7 @@
         background: $bg-elevated;
         border: 1px solid $border-default;
         border-radius: $radius-card;
-        text-align: left;
+        text-align: start;
         text-decoration: none;
         cursor: pointer;
         transition: border-color 0.15s ease, background 0.15s ease;
@@ -399,9 +407,16 @@
             margin: 0;
         }
 
-        ul {
+        ul,
+        ol {
             margin: $space-2 0 0;
-            padding-left: $space-5;
+            padding-inline-start: $space-5;
+        }
+
+        ol {
+            color: $text-secondary;
+            line-height: 1.6;
+            margin-bottom: $space-2;
         }
 
         &--warning {
@@ -473,20 +488,53 @@
                 color: $text-primary;
             }
 
-            &.is-skipped {
-                opacity: 0.55;
-
-                svg {
-                    color: $text-tertiary;
-                }
+            p {
+                color: $text-tertiary;
+                margin: $space-1 0 0;
             }
         }
+    }
+
+    &__intro {
+        margin: 0 0 $space-4;
+        color: $text-secondary;
+        font-size: $text-sm;
+        line-height: 1.5;
     }
 
     &__options {
         display: flex;
         flex-direction: column;
+        gap: $space-3;
+        margin-bottom: $space-5;
+        font-size: $text-sm;
+
+        p {
+            margin: 0;
+            font-size: $text-xs;
+            color: $text-secondary;
+        }
+    }
+
+    &__databases {
+        min-width: 0;
+        margin: 0;
+        padding: $space-3 $space-4;
+        border: 1px solid $border-default;
+        border-radius: $radius-control;
+        display: flex;
+        flex-direction: column;
         gap: $space-2;
+
+        legend {
+            padding-inline: $space-1;
+            font-weight: $font-weight-semibold;
+        }
+
+        .checkbox-label:last-of-type {
+            border-top: 1px solid $border-subtle;
+            padding-top: $space-2;
+        }
     }
 
     // --------------------------------------------
@@ -541,6 +589,7 @@
 
     &__history-item {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
         gap: $space-4;
         padding: $space-3 $space-4;
@@ -563,6 +612,6 @@
     &__history-actions {
         display: inline-flex;
         gap: $space-1;
-        margin-left: auto;
+        margin-inline-start: auto;
     }
 }

@@ -12,9 +12,8 @@ from datetime import datetime
 from app import db
 from app.models.json_column_mixin import JsonColumnMixin
 
-# Formats the importer registry may grow to support. 'cpanel' ships first;
-# the others plug into the same pipeline (see app/services/site_importers/).
-VALID_SOURCE_TYPES = ('auto', 'cpanel', 'directadmin', 'hestia', 'ssh',
+# Archive importers and live sources accepted by the migration pipeline.
+VALID_SOURCE_TYPES = ('auto', 'cpanel', 'directadmin', 'hestia', 'plesk', 'ssh',
                       'wordpress_ssh')
 
 VALID_STATUSES = (
@@ -85,13 +84,20 @@ class SiteImport(JsonColumnMixin, db.Model):
         return '\n'.join(lines[-max_lines:])
 
     def to_dict(self, log_lines=500):
+        analysis = self.get_analysis()
+        if analysis:
+            # The worker needs grant details. Review only needs user names and formats.
+            analysis['db_users'] = [
+                {key: row.get(key) for key in ('user', 'hash_format')}
+                for row in analysis.get('db_users', [])
+            ]
         return {
             'id': self.id,
             'source_type': self.source_type,
             'status': self.status,
             'source': self.get_source(),
             'options': self.get_options(),
-            'analysis': self.get_analysis() or None,
+            'analysis': analysis or None,
             'result': self.get_result() or None,
             'log_text': self.log_tail(log_lines),
             'current_step': self.current_step,

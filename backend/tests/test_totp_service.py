@@ -1,4 +1,5 @@
 """TOTPService / TwoFactorSetup behaviour (RFC 6238 via pyotp)."""
+import base64
 import time
 from urllib.parse import parse_qs, urlparse
 
@@ -89,10 +90,16 @@ def test_provisioning_uri(secret):
 
 
 def test_qr_code_is_png_data_uri(secret):
+    import png
+
     qr = TOTPService.generate_qr_code_base64(secret, 'me@example.com')
-    if qr is None:
-        pytest.skip('qrcode not installed')
     assert qr.startswith('data:image/png;base64,')
+    data = base64.b64decode(qr.split(',', 1)[1], validate=True)
+    width, height, rows, _ = png.Reader(bytes=data).asDirect()
+    assert width == height and width > 80
+    pixels = list(rows)
+    assert len(pixels) == height
+    assert {value for row in pixels for value in row} == {0, 1}
 
 
 def test_backup_codes_roundtrip():

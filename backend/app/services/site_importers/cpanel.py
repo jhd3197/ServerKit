@@ -180,6 +180,8 @@ class CpanelImporter(BaseSiteImporter):
                 'type': 'primary' if entry == main_domain else 'secondary',
             })
             php = meta.get('phpversion')
+            if php:
+                report.setdefault('domain_php_versions', {})[entry] = self._normalize_php(php)
             if php and (entry == main_domain or not report['php_version']):
                 report['php_version'] = self._normalize_php(php)
         # Primary first so downstream steps can just take domains[0].

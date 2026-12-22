@@ -161,7 +161,7 @@ Proving tests: `backend/tests/test_dns_caa.py`, `backend/tests/test_security_hea
 
 ## 7. Known follow-ups
 
-- Migration import (cPanel/CyberPanel) — not started; needs real archive samples.
+- [Site import](COEXISTENCE.md#2-migrate-a-site-from-another-panel) supports cPanel, Plesk Linux, DirectAdmin and Hestia backups. CyberPanel archive support remains open.
 - Backups: additional remote targets (WebDAV/Azure/Dropbox/SFTP), streaming
   encryption for very large archives, and restore drills.
 - Auto-sleep: traffic-based idle detection (feed `record_activity` from the nginx

@@ -32,7 +32,7 @@ export const PALETTE_PAGES = [
     { labelKey: 'app.palettePages.alertRules', label: 'Alert rules', path: '/monitoring/rules', navId: 'monitoring', keywords: 'thresholds limits notifications delivery' },
     { labelKey: 'common.labels.extensions', label: 'Extensions', path: '/extensions', navId: 'marketplace', keywords: 'extensions plugins marketplace' },
     { labelKey: 'app.palettePages.downloads', label: 'Downloads', path: '/downloads', navId: 'marketplace', keywords: 'agent installer' },
-    { labelKey: 'app.palettePages.importASite', label: 'Import a site', path: '/imports', keywords: 'import migrate cpanel directadmin hestia backup adoption move existing' },
+    { labelKey: 'app.palettePages.importASite', label: 'Import a site', path: '/imports', keywords: 'import migrate cpanel plesk directadmin hestia backup adoption move existing' },
     { labelKey: 'app.palettePages.projects', label: 'Projects', path: '/projects', navId: 'organization', keywords: 'organization group' },
     { labelKey: 'app.palettePages.sharedVariables', label: 'Shared variables', path: '/shared-variables', navId: 'organization', keywords: 'env secrets shared' },
     { labelKey: 'app.palettePages.workspaces', label: 'Workspaces', path: '/workspaces', navId: 'organization', keywords: 'organization team' },

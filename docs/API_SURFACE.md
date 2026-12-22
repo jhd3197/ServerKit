@@ -1003,6 +1003,7 @@ Regenerate (backend/):
 - `POST /imports/ssh/probe`
 - `POST /imports/upload`
 - `POST /imports/{import_id}/analyze`
+- `POST /imports/{import_id}/plan`
 - `POST /imports/{import_id}/run`
 - `POST /jobs/scheduled/{scheduled_id}/enabled`
 - `POST /jobs/scheduled/{scheduled_id}/run`

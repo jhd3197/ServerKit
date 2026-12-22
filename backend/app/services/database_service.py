@@ -170,7 +170,8 @@ class DatabaseService:
         return databases
 
     @staticmethod
-    def mysql_create_database(name, charset='utf8mb4', collation='utf8mb4_unicode_ci', root_password=None):
+    def mysql_create_database(name, charset='utf8mb4', collation='utf8mb4_unicode_ci',
+                              root_password=None, *, exclusive=False):
         """Create a MySQL database."""
         if not _validate_identifier(name):
             return {'success': False, 'error': 'Invalid identifier: only alphanumeric characters and underscores allowed'}
@@ -178,7 +179,8 @@ class DatabaseService:
             return {'success': False, 'error': 'Invalid charset identifier'}
         if not _validate_identifier(collation, max_length=128):
             return {'success': False, 'error': 'Invalid collation identifier'}
-        query = f"CREATE DATABASE IF NOT EXISTS `{name}` CHARACTER SET {charset} COLLATE {collation};"
+        clause = '' if exclusive else 'IF NOT EXISTS '
+        query = f"CREATE DATABASE {clause}`{name}` CHARACTER SET {charset} COLLATE {collation};"
         result = DatabaseService.mysql_execute(query, root_password=root_password)
         return result
 
@@ -212,7 +214,8 @@ class DatabaseService:
         return users
 
     @staticmethod
-    def mysql_create_user(username, password, host='localhost', root_password=None):
+    def mysql_create_user(username, password, host='localhost', root_password=None,
+                          *, exclusive=False):
         """Create a MySQL user."""
         if not _validate_identifier(username):
             return {'success': False, 'error': 'Invalid identifier: only alphanumeric characters and underscores allowed'}
@@ -229,10 +232,11 @@ class DatabaseService:
             # UNHEX converts it back to bytes, CAST converts to string, QUOTE wraps
             # it safely for use in a dynamic SQL statement.
             hex_pw = password.encode('utf-8').hex()
+            clause = '' if exclusive else 'IF NOT EXISTS '
             safe_stmt = (
                 f"SET @pw = UNHEX('{hex_pw}');\n"
                 f"SET @pw = CAST(@pw AS CHAR);\n"
-                f"SET @sql = CONCAT('CREATE USER IF NOT EXISTS ''{username}''@''{host}'' IDENTIFIED BY ', QUOTE(@pw));\n"
+                f"SET @sql = CONCAT('CREATE USER {clause}''{username}''@''{host}'' IDENTIFIED BY ', QUOTE(@pw));\n"
                 f"PREPARE stmt FROM @sql;\n"
                 f"EXECUTE stmt;\n"
                 f"DEALLOCATE PREPARE stmt;\n"

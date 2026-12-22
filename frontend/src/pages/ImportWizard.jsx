@@ -1,15 +1,17 @@
 import { formatBytes } from '@/utils/formatBytes';
 import { useState, useEffect, useCallback, useRef } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
     ArrowDownToLine, ArrowLeft, ArrowRight, CheckCircle2, ChevronRight, Clock,
     Database, Globe, Link2, Package, RotateCcw, Trash2, AlertTriangle,
     Upload, Users,
 } from 'lucide-react';
-import { SiCpanel, SiWordpress } from 'react-icons/si';
+import { SiCpanel, SiPlesk, SiWordpress } from 'react-icons/si';
 import InfoTip from '../components/InfoTip';
 import api from '../services/api';
 import HtaccessConverter from '../components/apps/HtaccessConverter';
+import ImportReview, { ImportPlan, ImportWarnings } from '../components/apps/ImportReview';
+import { importReview, importStep } from '@/utils/importReview';
 import { useToast } from '../contexts/useToast.js';
 import { useConfirm } from '../hooks/useConfirm';
 import { DataTable, Pill, statusKind } from '@/components/ds';
@@ -33,6 +35,11 @@ const SOURCE_TYPES = [
         descriptionKey: 'app.importWizard.aCpmoveBackupTarGzArchive', description: 'A cpmove / backup-*.tar.gz archive from cPanel\'s Full Account Backup.',
     },
     {
+        id: 'plesk', Logo: SiPlesk, format: '.tar / .tgz / .tar.gz / .zip',
+        name: 'Plesk',
+        descriptionKey: 'app.importWizard.pleskArchive', description: 'A complete backup of one Plesk Linux subscription, including website files and database dumps.',
+    },
+    {
         id: 'directadmin', format: 'backup .tar.gz',
         name: 'DirectAdmin',
         descriptionKey: 'app.importWizard.aUserBackupArchiveCreatedBy', description: 'A user backup archive created by DirectAdmin\'s Create/Restore Backups.',
@@ -43,8 +50,6 @@ const SOURCE_TYPES = [
         descriptionKey: 'app.importWizard.aVBackupUserArchiveFrom', description: 'A v-backup-user archive from HestiaCP (also fits VestaCP layouts).',
     },
 ];
-
-const STEPS = ['Source', 'Backup', 'Analyse', 'Review', 'Run'];
 
 // Import status -> Pill colour comes from the ONE shared vocabulary
 // (ds/status), shared by the run pane and the history list.
@@ -128,15 +133,7 @@ function AnalysisReport({ analysis }) {
                     </div>
                 </div>
             )}
-            {warnings.length > 0 && (
-                <div className="import-wizard__callout import-wizard__callout--warning">
-                    <AlertTriangle size={16} aria-hidden="true" />
-                    <div>
-                        <strong>{t('app.importWizard.warnings', 'Warnings:')}</strong>
-                        <ul>{warnings.map((w, i) => <li key={i}>{w}</li>)}</ul>
-                    </div>
-                </div>
-            )}
+            <ImportWarnings warnings={warnings} />
 
             <section className="import-wizard__report-section">
                 <h3><Globe size={15} aria-hidden="true" /> {t('app.importWizard.domains', 'Domains (')}{domains.length})</h3>
@@ -196,6 +193,17 @@ function ImportWizard() {
     const { t } = useTranslation();
     const toast = useToast();
     const { confirm } = useConfirm();
+    const location = useLocation();
+    const navigate = useNavigate();
+    const saved = location.state?.siteImport;
+    const [restoring, setRestoring] = useState(saved);
+    const steps = [
+        t('common.labels.source', 'Source'),
+        t('app.importWizard.backupStep', 'Backup'),
+        t('app.importWizard.analysis', 'Analysis'),
+        t('app.importWizard.reviewStep', 'Review'),
+        t('app.importWizard.runStep', 'Run'),
+    ];
 
     // Wizard position: 1 source · 2 backup · 3 analyse · 4 review · 5 run
     const [step, setStep] = useState(1);
@@ -214,9 +222,18 @@ function ImportWizard() {
     // The server-side import record, polled while analyzing/running
     const [imp, setImp] = useState(null);
 
-    // Step 4 — dry-run options
-    const [skipDb, setSkipDb] = useState(false);
-    const [skipCrontab, setSkipCrontab] = useState(false);
+    // Keep only the record ID and unsubmitted selections in this history
+    // entry. On reload, always fetch the current inventory and re-plan.
+    const [draft, setDraft] = useState(saved?.options);
+    const remember = (id, options) => {
+        // Router transitions may be deferred. Invalidate the previous plan
+        // and update controlled inputs in the same event as the selection.
+        setDraft(options);
+        navigate(location.pathname + location.search, {
+            replace: true,
+            state: { ...location.state, siteImport: id ? { id, options } : null },
+        });
+    };
 
     // Previous imports (history list)
     const [history, setHistory] = useState([]);
@@ -241,6 +258,22 @@ function ImportWizard() {
 
     useEffect(() => { loadHistory(); }, [loadHistory]);
 
+    useEffect(() => {
+        if (!restoring?.id) return;
+        let current = true;
+        api.getImport(restoring.id).then(({ import: record }) => {
+            if (!current) return;
+            setSourceType(record.source_type);
+            setImp(record);
+            setStep(importStep(record, Boolean(restoring.options)));
+        }).catch(error => {
+            if (current) toast.error(t('app.importWizard.failedToLoadImport', "Couldn't load the import. {{message}}", { message: errorReason(error) }));
+        }).finally(() => {
+            if (current) setRestoring(null);
+        });
+        return () => { current = false; };
+    }, [restoring, t, toast]);
+
     // Poll the active import every 2s while the backend is working on it.
     const status = imp?.status;
     // 'created' is only polled right after we fire analyze, so a slow status
@@ -248,7 +281,7 @@ function ImportWizard() {
     usePolling(async () => {
         try {
             const data = await api.getImport(imp.id);
-            if (data.import) setImp(data.import);
+            if (data.import) setImp(prev => prev?.id === imp.id && prev.status === status ? data.import : prev);
             setPollError(null);
         } catch (err) {
             // Keep polling (it may be transient), but say the status shown is
@@ -279,8 +312,8 @@ function ImportWizard() {
         setSourceUrl('');
         setUploadProgress(null);
         setImp(null);
-        setSkipDb(false);
-        setSkipCrontab(false);
+        setPollError(null);
+        remember(null);
     };
 
     const pickSource = (typeId) => {
@@ -304,6 +337,7 @@ function ImportWizard() {
             const created = await api.createImport(sourceType, source);
             const record = created.import;
             setImp(record);
+            remember(record.id);
             setStep(3);
             await api.analyzeImport(record.id);
             // Reflect the analyze kick-off immediately; the poller takes over.
@@ -316,11 +350,13 @@ function ImportWizard() {
         }
     };
 
-    const startRun = async (fromStep = null) => {
+    const startRun = async (options, fromStep = null) => {
         if (!imp?.id) return;
         setBusy(true);
         try {
-            await api.runImport(imp.id, fromStep, { skip_db: skipDb, skip_crontab: skipCrontab });
+            // A retry reuses the server's original selection, even after reload.
+            await api.runImport(imp.id, fromStep, options);
+            remember(imp.id);
             setImp((prev) => (prev ? { ...prev, status: 'running', error: null } : prev));
             setStep(5);
         } catch (error) {
@@ -331,20 +367,10 @@ function ImportWizard() {
     };
 
     // Re-open a previous import at the right step for its status.
-    const resumeImport = async (record) => {
-        try {
-            const data = await api.getImport(record.id);
-            const full = data.import || record;
-            setImp(full);
-            setSourceType(full.source_type);
-            if (full.status === 'running' || full.status === 'completed' || full.status === 'failed') {
-                setStep(5);
-            } else {
-                setStep(3);
-            }
-        } catch (error) {
-            toast.error(t('app.importWizard.failedToLoadImport', "Couldn't load the import. {{message}}", { message: errorReason(error) }));
-        }
+    const resumeImport = (record) => {
+        setPollError(null);
+        remember(record.id);
+        setRestoring({ id: record.id });
     };
 
     const removeImport = async (record) => {
@@ -387,24 +413,24 @@ function ImportWizard() {
     const analysis = imp?.analysis || null;
     const canContinueFromBackup = inputMode === 'upload' ? !!file : sourceUrl.trim() !== '';
 
-    // Dry-run figures for step 4, derived from the analysis + toggles.
-    const domainCount = analysis?.domains?.length || 0;
-    const dbCount = skipDb ? 0 : (analysis?.databases?.length || 0);
-    const cronCount = skipCrontab ? 0 : (analysis?.crontab?.length || 0);
-
     const stepperIndex = step - 1;
+    const sourceInfo = SOURCE_TYPES.find(source => source.id === sourceType);
+
+    if (restoring) {
+        return <PageLayout title={t('app.importWizard.importASite', 'Import a site')}><Spinner /></PageLayout>;
+    }
 
     return (
         <PageLayout
             icon={<ArrowDownToLine size={18} />}
             title={t('app.importWizard.importASite', 'Import a site')}
-            meta="Bring a site over from another control panel"
+            meta={t('app.importWizard.panelImport', 'Bring a site over from another control panel')}
             actions={(
                 <>
                     {/* Imported sites often carry .htaccess rules — offer the translator here. */}
                     <HtaccessConverter />
                     {step > 1 && (
-                        <Button variant="outline" size="sm" onClick={resetWizard}>
+                        <Button variant="outline" size="sm" onClick={resetWizard} disabled={busy}>
                             {t('app.importWizard.startOver', 'Start over')}
                         </Button>
                     )}
@@ -414,7 +440,7 @@ function ImportWizard() {
             <div className="import-wizard">
                 {/* Stepper */}
                 <ol className="import-wizard__stepper">
-                    {STEPS.map((label, i) => (
+                    {steps.map((label, i) => (
                         <li
                             key={label}
                             aria-current={i === stepperIndex ? 'step' : undefined}
@@ -464,7 +490,10 @@ function ImportWizard() {
                 {/* Step 2 — backup archive */}
                 {step === 2 && (
                     <div className="import-wizard__panel">
-                        <h2>{t('app.importWizard.provideTheBackupArchive', 'Provide the backup archive')}</h2>
+                        <h2>{sourceInfo?.name} · {t('app.importWizard.provideTheBackupArchive', 'Provide the backup archive')}</h2>
+                        {sourceType === 'plesk' && (
+                            <p className="import-wizard__intro">{t('app.importWizard.pleskArchive', 'A complete backup of one Plesk Linux subscription, including website files and database dumps.')}</p>
+                        )}
                         <div className="import-wizard__mode">
                             <Button variant="unstyled"
                                 type="button"
@@ -507,7 +536,7 @@ function ImportWizard() {
                                 ) : (
                                     <p>{t('app.importWizard.dragTheBackupArchiveHereOr', 'Drag the backup archive here, or click to browse')}</p>
                                 )}
-                                <span className="import-wizard__muted">.tar.gz / .tgz / .zip — the full panel backup, not a partial export</span>
+                                <span className="import-wizard__muted">{sourceInfo?.format}</span>
                                 {uploadProgress != null && (
                                     <div className="import-wizard__progress">
                                         {/* Inline width is the dynamic-progress pattern used by uploads elsewhere */}
@@ -583,60 +612,27 @@ function ImportWizard() {
                                     <RotateCcw size={14} /> {t('app.importWizard.reAnalyse', 'Re-analyse')}
                                 </Button>
                             )}
-                            <Button onClick={() => setStep(4)} disabled={status !== 'analyzed'}>
+                            <Button onClick={() => {
+                                remember(imp.id, importReview(analysis, draft ?? imp.options).options);
+                                setStep(4);
+                            }} disabled={busy || status !== 'analyzed' || !analysis}>
                                 {t('app.importWizard.reviewImport', 'Review import')} <ArrowRight size={14} />
                             </Button>
                         </div>
                     </div>
                 )}
 
-                {/* Step 4 — dry-run summary */}
-                {step === 4 && (
-                    <div className="import-wizard__panel">
-                        <h2>{t('app.importWizard.whatWillBeCreated', 'What will be created')}</h2>
-                        <ul className="import-wizard__plan">
-                            <li>
-                                <Globe size={15} aria-hidden="true" />
-                                <span>{t('app.importWizard.serviceContainers', { count: domainCount, defaultValue_one: '1 service container (one per domain, docroot copied in and served behind Nginx)', defaultValue_other: '{{count}} service containers (one per domain, docroot copied in and served behind Nginx)' })}</span>
-                            </li>
-                            <li className={skipDb ? 'is-skipped' : ''}>
-                                <Database size={15} aria-hidden="true" />
-                                <span>{t('app.importWizard.managedDatabases', { count: dbCount, defaultValue_one: "1 managed database restored from the archive's dumps", defaultValue_other: "{{count}} managed databases restored from the archive's dumps" })}{skipDb && ` ${t('app.importWizard.skipped', '(skipped)')}`}</span>
-                            </li>
-                            <li className={skipCrontab ? 'is-skipped' : ''}>
-                                <Clock size={15} aria-hidden="true" />
-                                <span><strong>{cronCount}</strong> {t('app.importWizard.cronEntr', 'cron entr')}{cronCount === 1 ? 'y' : 'ies'} {t('app.importWizard.recreatedAsScheduledJobs', 'recreated as scheduled jobs')}{skipCrontab && ' (skipped)'}</span>
-                            </li>
-                        </ul>
-                        {(analysis?.mail_accounts_count || 0) > 0 && (
-                            <div className="import-wizard__callout import-wizard__callout--warning">
-                                <AlertTriangle size={16} aria-hidden="true" />
-                                <div>
-                                    <p>{t('app.importWizard.mailAccountsSkipped', { count: analysis.mail_accounts_count, defaultValue_one: "1 mail account in the backup won't be imported. The mail extension handles mail.", defaultValue_other: "{{count}} mail accounts in the backup won't be imported. The mail extension handles mail." })}</p>
-                                </div>
-                            </div>
-                        )}
-
-                        <div className="import-wizard__options">
-                            <label className="checkbox-label">
-                                <input type="checkbox" checked={skipDb} onChange={(e) => setSkipDb(e.target.checked)} />
-                                {t('app.importWizard.skipDatabaseImport', 'Skip database import')}
-                            </label>
-                            <label className="checkbox-label">
-                                <input type="checkbox" checked={skipCrontab} onChange={(e) => setSkipCrontab(e.target.checked)} />
-                                {t('app.importWizard.skipCrontabEntries', 'Skip crontab entries')}
-                            </label>
-                        </div>
-
-                        <div className="import-wizard__actions">
-                            <Button variant="outline" onClick={() => setStep(3)} disabled={busy}>
-                                <ArrowLeft size={14} /> {t('app.importWizard.backToReport', 'Back to report')}
-                            </Button>
-                            <Button onClick={() => startRun()} disabled={busy}>
-                                {busy ? <><Spinner size="sm" /> {t('app.importWizard.starting', 'Starting…')}</> : <>{t('app.importWizard.runImport', 'Run import')} <ArrowRight size={14} /></>}
-                            </Button>
-                        </div>
-                    </div>
+                {/* Step 4 — review the selected site's server-side plan */}
+                {step === 4 && analysis && (
+                    <ImportReview
+                        key={imp.id}
+                        record={imp}
+                        draft={draft}
+                        onChange={options => remember(imp.id, options)}
+                        onBack={() => setStep(3)}
+                        onRun={startRun}
+                        busy={busy}
+                    />
                 )}
 
                 {/* Step 5 — run with live log */}
@@ -649,6 +645,8 @@ function ImportWizard() {
                             )}
                         </h2>
 
+                        <ImportPlan plan={imp.result?.plan} />
+                        <ImportWarnings warnings={imp.result?.warnings} />
                         {imp.status === 'failed' && (
                             <div className="import-wizard__callout import-wizard__callout--danger">
                                 <AlertTriangle size={16} aria-hidden="true" />
@@ -662,7 +660,22 @@ function ImportWizard() {
                             <div className="import-wizard__callout import-wizard__callout--success">
                                 <CheckCircle2 size={16} aria-hidden="true" />
                                 <div>
-                                    <p>{t('app.importWizard.importCompletedTheNewServicesAre', 'Import completed. The new services are on the')} <Link to="/services">{t('common.labels.services', 'Services')}</Link> page.</p>
+                                    <strong>
+                                        {imp.result?.files_copied ? t('app.importWizard.filesImported', 'Site files imported') : t('app.importDumpModal.importFinished', 'Import finished')}
+                                        {imp.result?.app_name && <> · {imp.result.app_name}</>}
+                                    </strong>
+                                    <ol>
+                                        <li>{t('app.importWizard.deploySite', 'Check the database settings and make sure the matching PHP-FPM version is running on this server.')}</li>
+                                        {imp.result?.app_id && (
+                                            <li>
+                                                <Link to={`/services/${imp.result.app_id}/settings/domain`}>{t('app.importWizard.testHost', 'Set up a temporary hostname')}</Link>
+                                                {' '}{t('app.importWizard.testHostVisibility', 'Attaching a hostname can make the site public. Use a test address you control.')}
+                                            </li>
+                                        )}
+                                        <li>{t('app.importWizard.previewSite', 'Preview the site on a temporary address. Check the homepage, links, uploads and sign-in.')}</li>
+                                        <li>{t('app.importWizard.cutover', 'Sync any new data before changing DNS. Keep the old site available until you verify the switch.')}</li>
+                                    </ol>
+                                    <Link to="/domains">{t('app.importWizard.reviewDns', 'Review domains and DNS')}</Link>
                                 </div>
                             </div>
                         )}
@@ -679,17 +692,21 @@ function ImportWizard() {
                         </pre>
 
                         <div className="import-wizard__actions">
-                            <Button variant="outline" onClick={resetWizard}>
+                            <Button variant="outline" onClick={resetWizard} disabled={busy}>
                                 <ArrowLeft size={14} /> {t('app.importWizard.newImport', 'New import')}
                             </Button>
                             {imp.status === 'failed' && (
-                                <Button onClick={() => startRun(imp.current_step)} disabled={busy}>
+                                <Button onClick={() => startRun(null, imp.current_step)} disabled={busy}>
                                     {busy ? <><Spinner size="sm" /> {t('app.importWizard.starting', 'Starting…')}</> : <><RotateCcw size={14} /> {t('app.importWizard.retryFromFailedStep', 'Retry from failed step')}</>}
                                 </Button>
                             )}
                             {imp.status === 'completed' && (
                                 <Button asChild>
-                                    <Link to="/services">{t('app.importWizard.goToServices', 'Go to services')}</Link>
+                                    {imp.result?.app_id ? (
+                                        <Link to={`/services/${imp.result.app_id}`}>{t('app.importWizard.openService', 'Open imported service')}</Link>
+                                    ) : (
+                                        <Link to="/services">{t('app.importWizard.goToServices', 'Go to services')}</Link>
+                                    )}
                                 </Button>
                             )}
                         </div>
@@ -722,10 +739,10 @@ function ImportWizard() {
                                         {rec.created_at ? formatDateTime(rec.created_at) : '—'}
                                     </span>
                                     <span className="import-wizard__history-actions">
-                                        <Button variant="ghost" size="sm" onClick={() => resumeImport(rec)}>
+                                        <Button variant="ghost" size="sm" onClick={() => resumeImport(rec)} disabled={busy}>
                                             {rec.status === 'running' || rec.status === 'analyzing' ? t('app.importWizard.resume', 'Resume') : t('app.importWizard.view', 'View')}
                                         </Button>
-                                        <Button variant="ghost" size="sm" onClick={() => removeImport(rec)} aria-label={t('app.importWizard.deleteImport3', 'Delete import')}>
+                                        <Button variant="ghost" size="sm" onClick={() => removeImport(rec)} disabled={busy || ['running', 'analyzing'].includes(rec.status)} aria-label={t('app.importWizard.deleteImport3', 'Delete import')}>
                                             <Trash2 size={14} />
                                         </Button>
                                     </span>

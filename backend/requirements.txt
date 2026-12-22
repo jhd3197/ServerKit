@@ -47,6 +47,9 @@ python-dotenv==1.2.4
 PyYAML==6.0.4
 tomli>=2.5.0; python_version < '3.11'
 
+# Plesk Linux backup contents (.tzst). Python 3.14 adds compression.zstd.
+backports.zstd==1.9.0; python_version < '3.14'
+
 # Rate limiting
 Flask-Limiter==4.1.1
 
@@ -61,7 +64,7 @@ cryptography==51.0.1
 
 # Two-Factor Authentication
 pyotp==2.12.4
-qrcode[pil]==8.2
+qrcode[png]==8.2
 
 # WebAuthn / Passkeys
 webauthn==3.0.1
