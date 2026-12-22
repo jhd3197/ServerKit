@@ -181,4 +181,4 @@ jobs:
         run: |
           docker pull mysql:8.4
           docker pull postgres:16-alpine
-          python -m pytest tests/test_database_backup_roundtrip_docker.py -v
+          python -m pytest tests/test_database_backup_roundtrip_docker.py tests/test_site_import_mysql_docker.py -v

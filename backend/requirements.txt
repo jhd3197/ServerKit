@@ -47,6 +47,9 @@ python-dotenv==1.2.4
 PyYAML==6.0.4
 tomli>=2.5.0; python_version < '3.11'
 
+# Plesk Linux backup contents (.tzst). Python 3.14 adds compression.zstd.
+backports.zstd==1.9.0; python_version < '3.14'
+
 # Rate limiting
 Flask-Limiter==4.1.1
 
