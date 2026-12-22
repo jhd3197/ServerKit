@@ -21,6 +21,10 @@ export async function analyzeImport(importId) {
     return this.request(`/imports/${importId}/analyze`, { method: 'POST' });
 }
 
+export async function planImport(importId, options) {
+    return this.request(`/imports/${importId}/plan`, { method: 'POST', body: { options } });
+}
+
 // SSH-source preflight: probe a reachable box before pulling it.
 // Returns {reachable, docroot_exists, entry_count, detected_stack, sample:[...]}
 // or 501 {error, code:'LINUX_ONLY'} off a Linux panel host (e.g. Windows dev).
