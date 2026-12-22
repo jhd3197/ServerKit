@@ -64,7 +64,7 @@ cryptography==51.0.1
 
 # Two-Factor Authentication
 pyotp==2.12.4
-qrcode[pil]==8.2
+qrcode[png]==8.2
 
 # WebAuthn / Passkeys
 webauthn==3.0.1

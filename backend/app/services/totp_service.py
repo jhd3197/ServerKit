@@ -15,6 +15,7 @@ from datetime import datetime
 # QR code generation
 try:
     import qrcode
+    from qrcode.image.pure import PyPNGImage
     HAS_QRCODE = True
 except ImportError:
     HAS_QRCODE = False
@@ -113,12 +114,12 @@ class TOTPService:
         qr.add_data(uri)
         qr.make(fit=True)
 
-        # Create image
-        img = qr.make_image(fill_color="black", back_color="white")
+        # Keep enrollment independent of any optional system Pillow install.
+        img = qr.make_image(image_factory=PyPNGImage)
 
         # Convert to base64
         buffer = BytesIO()
-        img.save(buffer, format='PNG')
+        img.save(buffer)
         buffer.seek(0)
         img_base64 = base64.b64encode(buffer.getvalue()).decode()
 
