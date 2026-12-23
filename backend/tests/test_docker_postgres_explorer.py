@@ -9,11 +9,11 @@ for every app database running on Postgres. Discovery also read a Postgres
 service's credentials only from the list form of `environment:`, so the map
 form (`POSTGRES_USER: app`) fell back to the `postgres` role and no database.
 
-These tests stub `subprocess.run` so nothing here needs Docker.
+These tests script subprocess through the shared `fake_subprocess` fixture,
+so nothing here needs Docker.
 """
 import pytest
 
-from app.services import database_service as ds
 from app.services.database_service import DatabaseService
 
 
@@ -24,52 +24,34 @@ def clear_pg_cache():
     DatabaseService._docker_pg_cache.clear()
 
 
-class _Result:
-    def __init__(self, returncode=0, stdout='', stderr=''):
-        self.returncode = returncode
-        self.stdout = stdout
-        self.stderr = stderr
+PSQL_PROBE = ['docker', 'exec', 'app-db-1', 'psql', '--version']
 
 
-def _fake_run(has_psql=True, stdout=''):
-    calls = []
-
-    def run(cmd, *args, **kwargs):
-        calls.append((cmd, kwargs.get('env') or {}))
-        if cmd[-1] == '--version':
-            if has_psql and cmd[3] == 'psql':
-                return _Result(0, 'psql (PostgreSQL) 18.1')
-            return _Result(127, stderr=f'exec: "{cmd[3]}": executable file not found in $PATH')
-        return _Result(0, stdout)
-
-    run.calls = calls
-    return run
-
-
-def test_postgres_container_is_detected(monkeypatch):
-    monkeypatch.setattr(ds.subprocess, 'run', _fake_run(has_psql=True))
+def test_postgres_container_is_detected(fake_subprocess):
+    fake_subprocess.script(PSQL_PROBE, stdout='psql (PostgreSQL) 18.1')
     assert DatabaseService.docker_is_postgres('app-db-1') is True
 
 
-def test_mysql_container_is_not_postgres(monkeypatch):
-    monkeypatch.setattr(ds.subprocess, 'run', _fake_run(has_psql=False))
+def test_mysql_container_is_not_postgres(fake_subprocess):
+    fake_subprocess.script(['docker', 'exec', 'mysql-8', 'psql'], returncode=127,
+                           stderr='exec: "psql": executable file not found in $PATH')
     assert DatabaseService.docker_is_postgres('mysql-8') is False
 
 
-def test_only_a_positive_probe_is_cached(monkeypatch):
+def test_only_a_positive_probe_is_cached(fake_subprocess):
     """A container probed while stopped must be re-probed once it runs."""
-    monkeypatch.setattr(ds.subprocess, 'run', _fake_run(has_psql=False))
-    DatabaseService.docker_is_postgres('app-db-1')
-    run = _fake_run(has_psql=True)
-    monkeypatch.setattr(ds.subprocess, 'run', run)
+    fake_subprocess.script(PSQL_PROBE, returncode=1, stderr='container is not running')
+    assert DatabaseService.docker_is_postgres('app-db-1') is False
+
+    fake_subprocess.script(PSQL_PROBE, stdout='psql (PostgreSQL) 18.1')
     assert DatabaseService.docker_is_postgres('app-db-1') is True
+    probes = len(fake_subprocess.calls)
     DatabaseService.docker_is_postgres('app-db-1')
-    assert len(run.calls) == 1
+    assert len(fake_subprocess.calls) == probes
 
 
-def test_tables_are_listed_with_psql_as_the_app_user(monkeypatch):
-    run = _fake_run(stdout='bookings\t12\nsites\t3\n')
-    monkeypatch.setattr(ds.subprocess, 'run', run)
+def test_tables_are_listed_with_psql_as_the_app_user(fake_subprocess):
+    fake_subprocess.script(['docker', 'exec'], stdout='bookings\t12\nsites\t3\n')
 
     result = DatabaseService.docker_pg_get_tables('app-db-1', 'app', user='app')
 
@@ -78,17 +60,16 @@ def test_tables_are_listed_with_psql_as_the_app_user(monkeypatch):
         'error': None,
         'tables': [{'name': 'bookings', 'rows': 12}, {'name': 'sites', 'rows': 3}],
     }
-    cmd = run.calls[-1][0]
+    cmd = fake_subprocess.argv_for(['docker', 'exec'])
     assert cmd[:4] == ['docker', 'exec', 'app-db-1', 'psql']
     assert cmd[cmd.index('-U') + 1] == 'app'
     assert cmd[cmd.index('-d') + 1] == 'app'
     assert 'mysql' not in cmd and 'mariadb' not in cmd
 
 
-def test_tables_report_a_failed_connection(monkeypatch):
-    def run(cmd, *args, **kwargs):
-        return _Result(2, stderr='psql: error: FATAL:  role "postgres" does not exist')
-    monkeypatch.setattr(ds.subprocess, 'run', run)
+def test_tables_report_a_failed_connection(fake_subprocess):
+    fake_subprocess.script(['docker', 'exec'], returncode=2,
+                           stderr='psql: error: FATAL:  role "postgres" does not exist')
 
     result = DatabaseService.docker_pg_get_tables('app-db-1', 'app')
 
@@ -96,8 +77,8 @@ def test_tables_report_a_failed_connection(monkeypatch):
     assert 'role "postgres" does not exist' in result['error']
 
 
-def test_query_returns_columns_and_rows(monkeypatch):
-    monkeypatch.setattr(ds.subprocess, 'run', _fake_run(stdout='id\tname\n1\t\n2\tPokhara\n'))
+def test_query_returns_columns_and_rows(fake_subprocess):
+    fake_subprocess.script(['docker', 'exec'], stdout='id\tname\n1\t\n2\tPokhara\n')
 
     result = DatabaseService.docker_pg_execute_query('app-db-1', 'app', 'SELECT id, name FROM sites', user='app')
 
@@ -106,39 +87,34 @@ def test_query_returns_columns_and_rows(monkeypatch):
     assert result['rows'] == [['1', None], ['2', 'Pokhara']]
 
 
-def test_readonly_query_runs_in_a_read_only_session(monkeypatch):
+def test_readonly_query_runs_in_a_read_only_session(fake_subprocess):
     """`SELECT 1; DELETE ...` passes the first-word check; the server must
     still refuse the write."""
-    run = _fake_run(stdout='?column?\n1\n')
-    monkeypatch.setattr(ds.subprocess, 'run', run)
+    fake_subprocess.script(['docker', 'exec'], stdout='?column?\n1\n')
 
     DatabaseService.docker_pg_execute_query('app-db-1', 'app', 'SELECT 1', password='pw')
 
-    cmd, env = run.calls[-1]
+    cmd = fake_subprocess.argv_for(['docker', 'exec'])
+    env = fake_subprocess.kwargs_for(['docker', 'exec'])['env']
     assert cmd[cmd.index('PGOPTIONS') - 1] == '-e'
     assert env['PGOPTIONS'] == '-c default_transaction_read_only=on'
     assert env['PGPASSWORD'] == 'pw'
     assert 'pw' not in cmd
 
 
-def test_write_query_is_refused_in_readonly_mode(monkeypatch):
-    run = _fake_run()
-    monkeypatch.setattr(ds.subprocess, 'run', run)
-
+def test_write_query_is_refused_in_readonly_mode(fake_subprocess):
     result = DatabaseService.docker_pg_execute_query('app-db-1', 'app', 'DELETE FROM sites')
 
     assert result['success'] is False
-    assert run.calls == []
+    assert fake_subprocess.calls == []
 
 
-def test_writable_query_has_no_read_only_session(monkeypatch):
-    run = _fake_run()
-    monkeypatch.setattr(ds.subprocess, 'run', run)
+def test_writable_query_has_no_read_only_session(fake_subprocess):
+    fake_subprocess.script(['docker', 'exec'], stdout='')
 
     DatabaseService.docker_pg_execute_query('app-db-1', 'app', 'DELETE FROM sites', readonly=False)
 
-    cmd, env = run.calls[-1]
-    assert 'PGOPTIONS' not in cmd
+    assert 'PGOPTIONS' not in fake_subprocess.argv_for(['docker', 'exec'])
 
 
 @pytest.mark.parametrize('environment', [
