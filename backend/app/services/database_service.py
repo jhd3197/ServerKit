@@ -789,8 +789,6 @@ class DatabaseService:
         Returns:
             dict with columns, rows, row_count, and execution info
         """
-        import time
-
         # Security check for readonly mode
         if readonly and not DatabaseService._is_readonly_query(query):
             return {
@@ -798,21 +796,28 @@ class DatabaseService:
                 'error': 'Only SELECT, SHOW, DESCRIBE, and EXPLAIN queries are allowed in readonly mode'
             }
 
+        # For PostgreSQL, we use psql with specific formatting
+        # -F sets field separator, -A for unaligned output
+        cmd = [
+            'sudo', '-u', 'postgres', 'psql',
+            '-d', database,
+            '-c', query,
+            '-F', '\t',  # Tab separator
+            '-A',  # Unaligned output
+            '--pset', 'footer=off'  # No row count footer
+        ]
+        return DatabaseService._run_pg_query(cmd, timeout, max_rows)
+
+    @staticmethod
+    def _run_pg_query(cmd, timeout, max_rows, env=None):
+        """Run a psql command that prints tab-separated rows under a header
+        line with no footer, and shape its output for the query console.
+        Shared by the host and Docker PostgreSQL paths."""
+        import time
+
         try:
             start_time = time.time()
-
-            # For PostgreSQL, we use psql with specific formatting
-            # -F sets field separator, -A for unaligned output
-            cmd = [
-                'sudo', '-u', 'postgres', 'psql',
-                '-d', database,
-                '-c', query,
-                '-F', '\t',  # Tab separator
-                '-A',  # Unaligned output
-                '--pset', 'footer=off'  # No row count footer
-            ]
-
-            result = run_checked(cmd, timeout=timeout)
+            result = run_checked(cmd, timeout=timeout, env=env)
 
             execution_time = time.time() - start_time
 
@@ -1402,6 +1407,104 @@ class DatabaseService:
         except Exception as e:
             return {'success': False, 'error': str(e)}
 
+    # Containers known to ship psql. Only a positive answer is remembered: a
+    # container that was stopped when probed may well be Postgres once started.
+    _docker_pg_cache = set()
+
+    @staticmethod
+    def docker_is_postgres(container_name):
+        """Whether a database container is PostgreSQL rather than MySQL/MariaDB.
+
+        The explorer's Docker routes used to assume MySQL, so a Postgres
+        container got ``mysql`` exec'd into it and failed with exit 127.
+        """
+        if container_name in DatabaseService._docker_pg_cache:
+            return True
+        probe = run_checked(['docker', 'exec', container_name, 'psql', '--version'], timeout=10)
+        if probe['success']:
+            DatabaseService._docker_pg_cache.add(container_name)
+        return probe['success']
+
+    @staticmethod
+    def docker_pg_get_tables(container_name, database, user='postgres', password=None):
+        """List tables in a Docker PostgreSQL database, in the same shape as
+        :meth:`docker_mysql_get_tables`. Row counts are exact, gathered in the
+        same single exec via ``query_to_xml`` instead of one exec per table."""
+        result = DatabaseService.docker_pg_execute(
+            container_name,
+            "SELECT tablename, (xpath('/row/n/text()', query_to_xml("
+            "format('SELECT count(*) AS n FROM public.%I', tablename), false, true, '')))[1]::text "
+            "FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;",
+            database=database,
+            user=user,
+            password=password,
+            machine_readable=True,
+        )
+        if not result['success']:
+            return {
+                'connected': False,
+                'tables': [],
+                'error': result.get('error') or 'Could not connect to the database container',
+            }
+
+        tables = []
+        for line in result['output'].strip().split('\n'):
+            name, _, rows = line.partition('\t')
+            if name:
+                tables.append({'name': name, 'rows': int(rows) if rows.isdigit() else 0})
+        return {'connected': True, 'tables': tables, 'error': None}
+
+    @staticmethod
+    def docker_pg_execute_query(container_name, database, query, user='postgres', password=None,
+                                readonly=True, timeout=30, max_rows=1000):
+        """Execute a query against a Docker PostgreSQL container and return
+        structured results, in the same shape as :meth:`pg_execute_query`."""
+        if readonly and not DatabaseService._is_readonly_query(query):
+            return {
+                'success': False,
+                'error': 'Only SELECT, SHOW, DESCRIBE, and EXPLAIN queries are allowed in readonly mode'
+            }
+
+        cmd = ['docker', 'exec']
+        if password:
+            cmd.extend(['-e', 'PGPASSWORD'])
+        # The first-word check above passes `SELECT 1; DELETE ...`; a read-only
+        # session makes the server refuse the write as well.
+        if readonly:
+            cmd.extend(['-e', 'PGOPTIONS'])
+        cmd.extend([container_name, 'psql', '-U', user, '-d', database,
+                    '-v', 'ON_ERROR_STOP=1',
+                    '-c', query, '-F', '\t', '-A', '--pset', 'footer=off'])
+        env = secret_env(PGPASSWORD=password,
+                         PGOPTIONS='-c default_transaction_read_only=on' if readonly else None)
+        return DatabaseService._run_pg_query(cmd, timeout, max_rows, env=env)
+
+    _COMPOSE_VAR = re.compile(r'^\$\{(\w+)(?:(:?[-?])(.*))?\}$', re.S)
+
+    @staticmethod
+    def _compose_env(environment, env_vars):
+        """A compose service's ``environment:`` as ``{key: value}``, from either
+        the list form (``- KEY=value``) or the map form (``KEY: value``), with
+        ``${VAR}``, ``${VAR:-default}`` and ``${VAR:?message}`` resolved from
+        the app's .env. A variable that resolves to nothing becomes None, never
+        the literal ``${...}`` text."""
+        if isinstance(environment, dict):
+            items = environment.items()
+        elif isinstance(environment, list):
+            items = (e.split('=', 1) for e in environment if isinstance(e, str) and '=' in e)
+        else:
+            return {}
+
+        resolved = {}
+        for key, value in items:
+            value = '' if value is None else str(value)
+            match = DatabaseService._COMPOSE_VAR.match(value)
+            if match:
+                name, op, default = match.groups()
+                value = env_vars.get(name) or (default if op in ('-', ':-') else None)
+            resolved[key] = value
+        return resolved
+
     @staticmethod
     def _resolve_app_container(app_path, service_name, fallback=None, env_vars=None):
         """Resolve the real running container name for a compose service.
@@ -1534,27 +1637,22 @@ class DatabaseService:
                     pg_password = None
                     pg_db = None
 
-                    if isinstance(environment, list):
-                        for env in environment:
-                            if isinstance(env, str) and '=' in env:
-                                key, value = env.split('=', 1)
-                                if value.startswith('${') and value.endswith('}'):
-                                    var_name = value[2:-1]
-                                    value = env_vars.get(var_name, value)
-
-                                if 'POSTGRES_PASSWORD' in key:
-                                    pg_password = value
-                                elif 'POSTGRES_USER' in key:
-                                    pg_user = value
-                                elif 'POSTGRES_DB' in key:
-                                    pg_db = value
+                    for key, value in DatabaseService._compose_env(environment, env_vars).items():
+                        if 'POSTGRES_PASSWORD' in key:
+                            pg_password = value
+                        elif 'POSTGRES_USER' in key:
+                            pg_user = value or pg_user
+                        elif 'POSTGRES_DB' in key:
+                            pg_db = value
 
                     db_info.append({
                         'type': 'postgresql',
                         'container': container_name,
                         'service': service_name,
                         'image': image,
-                        'database': pg_db,
+                        # The image names the database after the user when
+                        # POSTGRES_DB is unset.
+                        'database': pg_db or pg_user,
                         'user': pg_user,
                         'password': pg_password
                     })

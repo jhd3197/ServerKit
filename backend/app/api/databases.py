@@ -699,11 +699,14 @@ def list_docker_container_databases(container):
 @databases_bp.route('/docker/<container>/<database>/tables', methods=['GET'])
 @admin_required
 def get_docker_database_tables(container, database):
-    """Get tables in a Docker MySQL database."""
-    user = request.args.get('user', 'root')
+    """Get tables in a Docker MySQL or PostgreSQL database."""
+    user = request.args.get('user')
     password = request.headers.get('X-DB-Password')
 
-    result = DatabaseService.docker_mysql_get_tables(container, database, user, password)
+    if DatabaseService.docker_is_postgres(container):
+        result = DatabaseService.docker_pg_get_tables(container, database, user or 'postgres', password)
+    else:
+        result = DatabaseService.docker_mysql_get_tables(container, database, user or 'root', password)
     return jsonify({
         'tables': result['tables'],
         'connected': result['connected'],
@@ -714,7 +717,7 @@ def get_docker_database_tables(container, database):
 @databases_bp.route('/docker/<container>/<database>/query', methods=['POST'])
 @admin_required
 def execute_docker_query(container, database):
-    """Execute a query on a Docker MySQL database.
+    """Execute a query on a Docker MySQL or PostgreSQL database.
 
     Request body:
         query: SQL query to execute
@@ -729,18 +732,21 @@ def execute_docker_query(container, database):
 
     query = data['query']
     readonly = data.get('readonly', True)
-    user = data.get('user', 'root')
+    # The explorer sends `user: null` when discovery found none.
+    user = data.get('user')
     password = request.headers.get('X-DB-Password') or data.get('password')
 
     # Only admins can disable readonly mode
     if not readonly:
         require_admin_user()
 
-    result = DatabaseService.docker_mysql_execute_query(
+    is_pg = DatabaseService.docker_is_postgres(container)
+    run = DatabaseService.docker_pg_execute_query if is_pg else DatabaseService.docker_mysql_execute_query
+    result = run(
         container_name=container,
         database=database,
         query=query,
-        user=user,
+        user=user or ('postgres' if is_pg else 'root'),
         password=password,
         readonly=readonly,
         timeout=30,
