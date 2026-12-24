@@ -1,0 +1,7 @@
+.cacao-badge { display: inline-flex; gap: var(--cacao-gap, .5em); align-items: center; }
+.cacao-dot { width: .5em; height: .5em; border-radius: 50%; background: var(--cacao-accent, currentColor); }
+.cacao-stat { display: grid; gap: var(--cacao-gap, .5em); }
+.cacao-value { font-size: 1.5em; font-variant-numeric: tabular-nums; }
+.cacao-label, .cacao-unit, .cacao-caption { color: var(--cacao-muted, inherit); }
+.cacao-track { overflow: hidden; height: .5em; border-radius: 1em; background: var(--cacao-track, color-mix(in srgb, currentColor 15%, transparent)); }
+.cacao-fill { display: block; height: 100%; background: var(--cacao-accent, currentColor); }

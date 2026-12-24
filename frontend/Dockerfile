@@ -7,6 +7,7 @@ FROM node:22-alpine AS builder
 WORKDIR /app
 
 COPY package*.json ./
+COPY vendor/cacao-ui/ ./vendor/cacao-ui/
 RUN npm ci
 
 COPY . .

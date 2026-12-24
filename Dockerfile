@@ -32,6 +32,7 @@ WORKDIR /app/frontend
 COPY frontend/package*.json ./
 
 # Install dependencies
+COPY frontend/vendor/cacao-ui/ ./vendor/cacao-ui/
 RUN npm ci
 
 # Copy frontend source
