@@ -257,6 +257,9 @@ jobs:
           draft: false
           prerelease: false
           overwrite_files: false
+          # Appends GitHub's notes: merged PRs by @author, plus New contributors.
+          # Those @mentions are what give the release its Contributors avatars.
+          generate_release_notes: true
           files: |
             release/*
           body: |
