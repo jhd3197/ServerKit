@@ -26,8 +26,24 @@ import os
 import yaml
 
 from app.services.service_connection_service import SHARED_NETWORK
+from app.utils.system import app_process_env
 
 logger = logging.getLogger(__name__)
+
+# These control the host CLI, its runtime, or its connection to Docker. App
+# values for these names belong in the container overlay only.
+_HOST_KEYS = frozenset({
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'PWD', 'OLDPWD', 'TMP', 'TEMP',
+    'TMPDIR', 'ENV', 'BASH_ENV', 'IFS', 'PATHEXT', 'SYSTEMROOT', 'USERPROFILE',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_DIR',
+    'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'GCONV_PATH',
+    'GLIBC_TUNABLES', 'GODEBUG', 'GOTRACEBACK', 'GOMAXPROCS', 'GOMEMLIMIT',
+    'NODE_OPTIONS', 'NODE_PATH', 'RUBYOPT', 'RUBYLIB', 'PERL5OPT', 'PERL5LIB',
+})
+_HOST_PREFIXES = (
+    'DOCKER_', 'COMPOSE_', 'BUILDKIT_', 'BUILDX_', 'CONTAINERD_', 'XDG_',
+    'LD_', 'DYLD_', 'PYTHON', 'SSH_', 'GIT_', 'BASH_FUNC_',
+)
 
 
 class ComposeEnvService:
@@ -263,36 +279,37 @@ class ComposeEnvService:
                 if not (isinstance(svc, dict) and svc.get('network_mode'))]
 
     @classmethod
-    def interpolation_env(cls, project_path):
-        """Process environment for a ``docker compose`` command run in a managed
-        app's project dir: this process's env plus the app's effective env.
-
-        The override above only reaches *containers*. Compose resolves
-        ``${VAR}`` in the compose file, and reads build ``secrets:`` with
-        ``environment:``, from its own process env and the project ``.env``, so a
-        variable set in the panel used to fail there with "required variable
-        ... is missing a value". As with a shell variable, a panel value wins
-        over the same key in ``.env``.
-
-        Returns None (inherit the env unchanged) for non-app dirs, apps with no
-        variables, or on any error. Values are decrypted secrets: pass the
-        result as a child's env, never log it.
-        """
+    def interpolation_values(cls, project_path):
+        """App-wide panel values for Compose interpolation. May contain secrets."""
         try:
             if not project_path:
-                return None
+                return {}
             app = cls._app_for_project(project_path)
             if app is None:
-                return None
+                return {}
             from app.services.env_service import EnvService
-            app_env = {k: str(v) for k, v in EnvService.get_effective_env(app.id).items()
-                       if k and v is not None}
-            if not app_env:
-                return None
-            return {**os.environ, **app_env}
-        except Exception as e:  # noqa: BLE001 - never block a compose command
-            logger.debug('compose interpolation env failed for %s: %s', project_path, e)
-            return None
+            # Compose resolves expressions file-wide. The empty service name
+            # selects only untargeted entries before shared/local precedence
+            # and reference resolution, keeping service-specific values private.
+            values = EnvService.get_effective_env_for_services(app.id, [''])['']
+            result = {}
+            for key, value in values.items():
+                if not isinstance(key, str) or not EnvService.KEY_PATTERN.fullmatch(key):
+                    continue
+                name = key.upper()
+                if name in _HOST_KEYS or name.startswith(_HOST_PREFIXES):
+                    continue
+                if value is not None and '\x00' not in str(value):
+                    result[key] = str(value)
+            return result
+        except Exception:  # Never log decrypted values or block a compose command.
+            logger.debug('Could not resolve Compose interpolation values for %s', project_path)
+            return {}
+
+    @classmethod
+    def interpolation_env(cls, project_path):
+        """Child env for ``${VAR}`` and build secrets. Panel values beat ``.env``."""
+        return app_process_env(cls.interpolation_values(project_path))
 
     @classmethod
     def refresh_for_project(cls, project_path, compose_file=None):

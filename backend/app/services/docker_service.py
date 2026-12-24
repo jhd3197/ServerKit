@@ -1066,9 +1066,7 @@ class DockerService:
 
     @staticmethod
     def _compose_env(project_path):
-        """The app's panel variables for compose's own ``${VAR}`` resolution,
-        or None to inherit this process's env. See
-        :meth:`ComposeEnvService.interpolation_env`."""
+        """Compose process environment with the app's interpolation values."""
         from app.services.compose_env_service import ComposeEnvService
         return ComposeEnvService.interpolation_env(project_path)
 
