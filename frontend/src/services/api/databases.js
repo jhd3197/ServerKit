@@ -199,17 +199,20 @@ export async function getDockerContainerDatabases(container, password = null) {
     return this.request(`/databases/docker/${container}/databases`, { headers });
 }
 
-export async function getDockerDatabaseTables(container, database, password = null, user = null) {
+export async function getDockerDatabaseTables(container, database, password = null, user = null, type = null) {
     const headers = password ? { 'X-DB-Password': password } : {};
-    const params = user ? `?user=${encodeURIComponent(user)}` : '';
-    return this.request(`/databases/docker/${container}/${database}/tables${params}`, { headers });
+    const params = new URLSearchParams();
+    if (user) params.set('user', user);
+    if (type) params.set('type', type);
+    const suffix = params.size ? `?${params}` : '';
+    return this.request(`/databases/docker/${container}/${encodeURIComponent(database)}/tables${suffix}`, { headers });
 }
 
-export async function executeDockerQuery(container, database, query, password = null, readonly = true, user = null) {
+export async function executeDockerQuery(container, database, query, password = null, readonly = true, user = null, type = null) {
     const headers = password ? { 'X-DB-Password': password } : {};
-    return this.request(`/databases/docker/${container}/${database}/query`, {
+    return this.request(`/databases/docker/${container}/${encodeURIComponent(database)}/query`, {
         method: 'POST',
-        body: { query, readonly, password, user },
+        body: { query, readonly, user, type },
         headers
     });
 }

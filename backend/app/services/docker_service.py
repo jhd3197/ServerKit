@@ -1062,7 +1062,13 @@ class DockerService:
         improvement and a deliberate behaviour change, not a side effect of
         this collapse.
         """
-        return run_checked(cmd, cwd=cwd, timeout=timeout)
+        return run_checked(cmd, cwd=cwd, timeout=timeout, env=cls._compose_env(cwd))
+
+    @staticmethod
+    def _compose_env(project_path):
+        """Compose process environment with the app's interpolation values."""
+        from app.services.compose_env_service import ComposeEnvService
+        return ComposeEnvService.interpolation_env(project_path)
 
     @classmethod
     def compose_list(cls):
@@ -1240,7 +1246,7 @@ class DockerService:
 
             def _run():
                 proc = subprocess.Popen(
-                    cmd, cwd=project_path,
+                    cmd, cwd=project_path, env=cls._compose_env(project_path),
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, bufsize=1,
                 )
@@ -1343,7 +1349,7 @@ class DockerService:
                 cmd.append(service)
 
             result = run_checked(cmd, cwd=project_path, timeout=None,
-                                 merge_stderr=True)
+                                 merge_stderr=True, env=cls._compose_env(project_path))
             return {'success': True, 'logs': result['output']}
         except Exception as e:
             return {'success': False, 'error': str(e)}
