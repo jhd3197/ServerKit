@@ -30,16 +30,5 @@
   ],
   "peerDependencies": {
     "react": "^18.2.0"
-  },
-  "devDependencies": {
-    "react": "18.3.1",
-    "react-dom": "18.3.1",
-    "@types/react": "^18.3.1",
-    "typescript": "^5.6.3",
-    "esbuild": "^0.25.0"
-  },
-  "scripts": {
-    "test": "node --test tests/display.test.mjs && tsc --noEmit --strict --lib es2020,dom index.d.ts icons.d.ts tokens.d.ts",
-    "workbench": "esbuild workbench/entry.js --bundle --outfile=workbench/dist/bundle.js"
   }
 }
