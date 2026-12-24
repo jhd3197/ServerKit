@@ -1,6 +1,9 @@
 <div align="center">
 
-<img width="100%" alt="ServerKit — 部署、管理和监控服务器" src="screenshots/poster.png" />
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="screenshots/serverkit-hero.png" />
+  <img width="100%" alt="ServerKit — 从 Git 部署应用，运行 Docker 容器并监控 CPU 使用率。" src="screenshots/serverkit-hero.webp" />
+</picture>
 
 # ServerKit
 

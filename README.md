@@ -1,6 +1,9 @@
 <div align="center">
 
-<img width="100%" alt="ServerKit — Deploy, manage, and monitor servers" src="docs/screenshots/poster.png" />
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/serverkit-hero.png" />
+  <img width="100%" alt="ServerKit — Deploy apps from Git, run Docker containers, and monitor CPU usage." src="docs/screenshots/serverkit-hero.webp" />
+</picture>
 
 # ServerKit
 
