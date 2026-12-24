@@ -17,13 +17,6 @@ import pytest
 from app.services.database_service import DatabaseService
 
 
-@pytest.fixture(autouse=True)
-def clear_pg_cache():
-    DatabaseService._docker_pg_cache.clear()
-    yield
-    DatabaseService._docker_pg_cache.clear()
-
-
 PSQL_PROBE = ['docker', 'exec', 'app-db-1', 'psql', '--version']
 
 
@@ -38,30 +31,30 @@ def test_mysql_container_is_not_postgres(fake_subprocess):
     assert DatabaseService.docker_is_postgres('mysql-8') is False
 
 
-def test_only_a_positive_probe_is_cached(fake_subprocess):
-    """A container probed while stopped must be re-probed once it runs."""
+def test_legacy_probe_handles_reused_names(fake_subprocess):
     fake_subprocess.script(PSQL_PROBE, returncode=1, stderr='container is not running')
     assert DatabaseService.docker_is_postgres('app-db-1') is False
 
     fake_subprocess.script(PSQL_PROBE, stdout='psql (PostgreSQL) 18.1')
     assert DatabaseService.docker_is_postgres('app-db-1') is True
-    probes = len(fake_subprocess.calls)
-    DatabaseService.docker_is_postgres('app-db-1')
-    assert len(fake_subprocess.calls) == probes
+    fake_subprocess.script(PSQL_PROBE, returncode=127)
+    assert DatabaseService.docker_is_postgres('app-db-1') is False
 
 
 def test_tables_are_listed_with_psql_as_the_app_user(fake_subprocess):
-    fake_subprocess.script(['docker', 'exec'], stdout='bookings\t12\nsites\t3\n')
+    fake_subprocess.script(['docker', 'exec'], stdout='relname,reltuples\nbookings,12\nsites,-1\n')
 
     result = DatabaseService.docker_pg_get_tables('app-db-1', 'app', user='app')
 
     assert result == {
         'connected': True,
         'error': None,
-        'tables': [{'name': 'bookings', 'rows': 12}, {'name': 'sites', 'rows': 3}],
+        'tables': [{'name': 'bookings', 'rows': 12}, {'name': 'sites', 'rows': None}],
     }
     cmd = fake_subprocess.argv_for(['docker', 'exec'])
-    assert cmd[:4] == ['docker', 'exec', 'app-db-1', 'psql']
+    assert cmd[cmd.index('psql') - 1] == 'app-db-1'
+    assert 'pg_catalog.pg_class' in cmd[cmd.index('-c') + 1]
+    assert '--csv' in cmd
     assert cmd[cmd.index('-U') + 1] == 'app'
     assert cmd[cmd.index('-d') + 1] == 'app'
     assert 'mysql' not in cmd and 'mariadb' not in cmd
@@ -78,13 +71,20 @@ def test_tables_report_a_failed_connection(fake_subprocess):
 
 
 def test_query_returns_columns_and_rows(fake_subprocess):
-    fake_subprocess.script(['docker', 'exec'], stdout='id\tname\n1\t\n2\tPokhara\n')
+    fake_subprocess.script(['docker', 'exec'], stdout='id,name\n1,"Lake,\tRoad\nEast"\n2,\n')
 
     result = DatabaseService.docker_pg_execute_query('app-db-1', 'app', 'SELECT id, name FROM sites', user='app')
 
     assert result['success'] is True
     assert result['columns'] == ['id', 'name']
-    assert result['rows'] == [['1', None], ['2', 'Pokhara']]
+    assert result['rows'] == [['1', 'Lake,\tRoad\nEast'], ['2', None]]
+
+
+def test_host_console_truncates_records_and_preserves_nulls(fake_subprocess):
+    fake_subprocess.script(['sudo'], stdout='name\n\n"two\nlines"\nlast\n')
+    result = DatabaseService.pg_execute_query('app', 'SELECT name FROM sites', max_rows=2)
+    assert result['rows'] == [[None], ['two\nlines']]
+    assert result['truncated'] and result['total_rows'] == 3
 
 
 def test_readonly_query_runs_in_a_read_only_session(fake_subprocess):
@@ -133,6 +133,12 @@ def test_compose_env_resolves_defaults_and_drops_unset_variables():
     assert env == {'A': 'fallback', 'B': None, 'C': None, 'D': '5'}
 
 
+def test_compose_pass_through_and_empty_values():
+    env = DatabaseService._compose_env(
+        ['A', 'B=${EMPTY-default}', 'C=${EMPTY:-default}'], {'A': 'value', 'EMPTY': ''})
+    assert env == {'A': 'value', 'B': '', 'C': 'default'}
+
+
 def test_discovery_reads_a_map_form_postgres_service(tmp_path, monkeypatch):
     (tmp_path / 'docker-compose.yml').write_text(
         'services:\n'
@@ -162,3 +168,23 @@ def test_discovery_names_the_database_after_the_user_when_unset(tmp_path, monkey
     [db] = DatabaseService.get_app_database_info('app', str(tmp_path))
 
     assert db['database'] == 'app'
+
+
+def test_discovery_uses_compose_precedence_and_the_database_overlay(app, tmp_path, monkeypatch):
+    from test_compose_env_overlay import _make_compose_app, _set_local
+
+    monkeypatch.setattr(DatabaseService, '_resolve_app_container', lambda *a, **k: 'app-db-1')
+    with app.app_context():
+        project = _make_compose_app(tmp_path)
+        (tmp_path / 'docker-compose.yml').write_text(
+            'services:\n  db:\n    image: postgres:16\n    environment:\n'
+            '      POSTGRES_USER: ${DB_USER}\n'
+            '      POSTGRES_DB: ${DB_NAME:-demo}\n'
+            '      POSTGRES_PASSWORD: ${DB_PASS:?required}\n', encoding='utf-8')
+        (tmp_path / '.env').write_text("DB_USER='file-user'\nDB_NAME='file-name'\n", encoding='utf-8')
+        _set_local(project.id, 'DB_USER', 'panel-user')
+        _set_local(project.id, 'DB_NAME', 'other-name', target_service='web')
+        _set_local(project.id, 'DB_PASS', 'panel-password', is_secret=True)
+        _set_local(project.id, 'POSTGRES_USER', 'db-user', target_service='db')
+        [db] = DatabaseService.get_app_database_info(project.name, project.root_path)
+    assert (db['user'], db['database'], db['password']) == ('db-user', 'file-name', 'panel-password')

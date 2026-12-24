@@ -1,3 +1,5 @@
+import csv
+import io
 import subprocess
 import os
 import re
@@ -796,70 +798,41 @@ class DatabaseService:
                 'error': 'Only SELECT, SHOW, DESCRIBE, and EXPLAIN queries are allowed in readonly mode'
             }
 
-        # For PostgreSQL, we use psql with specific formatting
-        # -F sets field separator, -A for unaligned output
-        cmd = [
-            'sudo', '-u', 'postgres', 'psql',
-            '-d', database,
-            '-c', query,
-            '-F', '\t',  # Tab separator
-            '-A',  # Unaligned output
-            '--pset', 'footer=off'  # No row count footer
-        ]
+        cmd = ['sudo', '-u', 'postgres', 'psql', '-d', database, '-c', query]
         return DatabaseService._run_pg_query(cmd, timeout, max_rows)
 
     @staticmethod
     def _run_pg_query(cmd, timeout, max_rows, env=None):
-        """Run a psql command that prints tab-separated rows under a header
-        line with no footer, and shape its output for the query console.
-        Shared by the host and Docker PostgreSQL paths."""
+        """Use psql's CSV framing so embedded tabs and newlines survive."""
         import time
 
         try:
             start_time = time.time()
-            result = run_checked(cmd, timeout=timeout, env=env)
+            result = run_checked(cmd + ['-X', '-q', '--csv', '-v', 'ON_ERROR_STOP=1'],
+                                 timeout=timeout, env=env)
 
             execution_time = time.time() - start_time
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
 
-            # Parse the output
-            lines = result['output'].strip().split('\n') if result['output'].strip() else []
-
-            if not lines:
-                return {
-                    'success': True,
-                    'columns': [],
-                    'rows': [],
-                    'row_count': 0,
-                    'execution_time': execution_time,
-                    'truncated': False
-                }
-
-            # First line is headers
-            columns = lines[0].split('\t') if lines else []
-            data_lines = lines[1:] if len(lines) > 1 else []
-
-            # Parse rows
+            records = csv.reader(io.StringIO(result['output'], newline=''))
+            columns = next(records, [])
             rows = []
-            for i, line in enumerate(data_lines):
-                if i >= max_rows:
-                    break
-                if line.strip():  # Skip empty lines
-                    values = line.split('\t')
-                    # Convert empty strings and special values
-                    values = [None if v == '' else v for v in values]
-                    rows.append(values)
+            total = 0
+            for total, values in enumerate(records, 1):
+                if max_rows is None or total <= max_rows:
+                    # A single NULL appears as a blank CSV record.
+                    rows.append([v or None for v in values] or [None])
 
             return {
                 'success': True,
                 'columns': columns,
                 'rows': rows,
                 'row_count': len(rows),
-                'total_rows': len(data_lines),
+                'total_rows': total,
                 'execution_time': round(execution_time, 4),
-                'truncated': len(data_lines) > max_rows
+                'truncated': total > len(rows)
             }
 
         except subprocess.TimeoutExpired:
@@ -1407,38 +1380,23 @@ class DatabaseService:
         except Exception as e:
             return {'success': False, 'error': str(e)}
 
-    # Containers known to ship psql. Only a positive answer is remembered: a
-    # container that was stopped when probed may well be Postgres once started.
-    _docker_pg_cache = set()
-
     @staticmethod
     def docker_is_postgres(container_name):
-        """Whether a database container is PostgreSQL rather than MySQL/MariaDB.
-
-        The explorer's Docker routes used to assume MySQL, so a Postgres
-        container got ``mysql`` exec'd into it and failed with exit 127.
-        """
-        if container_name in DatabaseService._docker_pg_cache:
-            return True
+        """Fallback for older clients. Container names can be reused on redeploy."""
         probe = run_checked(['docker', 'exec', container_name, 'psql', '--version'], timeout=10)
-        if probe['success']:
-            DatabaseService._docker_pg_cache.add(container_name)
         return probe['success']
 
     @staticmethod
     def docker_pg_get_tables(container_name, database, user='postgres', password=None):
-        """List tables in a Docker PostgreSQL database, in the same shape as
-        :meth:`docker_mysql_get_tables`. Row counts are exact, gathered in the
-        same single exec via ``query_to_xml`` instead of one exec per table."""
-        result = DatabaseService.docker_pg_execute(
-            container_name,
-            "SELECT tablename, (xpath('/row/n/text()', query_to_xml("
-            "format('SELECT count(*) AS n FROM public.%I', tablename), false, true, '')))[1]::text "
-            "FROM pg_tables WHERE schemaname = 'public' ORDER BY tablename;",
-            database=database,
+        """Use planner estimates so opening the tree never scans every table."""
+        result = DatabaseService.docker_pg_execute_query(
+            container_name, database,
+            "SELECT relname, reltuples::bigint FROM pg_catalog.pg_class "
+            "WHERE relnamespace = to_regnamespace('public') AND relkind IN ('r', 'p') "
+            "ORDER BY relname",
             user=user,
             password=password,
-            machine_readable=True,
+            max_rows=None,
         )
         if not result['success']:
             return {
@@ -1447,11 +1405,9 @@ class DatabaseService:
                 'error': result.get('error') or 'Could not connect to the database container',
             }
 
-        tables = []
-        for line in result['output'].strip().split('\n'):
-            name, _, rows = line.partition('\t')
-            if name:
-                tables.append({'name': name, 'rows': int(rows) if rows.isdigit() else 0})
+        # PostgreSQL reports -1 until it has statistics for a table.
+        tables = [{'name': name, 'rows': int(rows) if rows and rows.isdigit() else None}
+                  for name, rows in result['rows']]
         return {'connected': True, 'tables': tables, 'error': None}
 
     @staticmethod
@@ -1472,9 +1428,7 @@ class DatabaseService:
         # session makes the server refuse the write as well.
         if readonly:
             cmd.extend(['-e', 'PGOPTIONS'])
-        cmd.extend([container_name, 'psql', '-U', user, '-d', database,
-                    '-v', 'ON_ERROR_STOP=1',
-                    '-c', query, '-F', '\t', '-A', '--pset', 'footer=off'])
+        cmd.extend([container_name, 'psql', '-U', user, '-d', database, '-c', query])
         env = secret_env(PGPASSWORD=password,
                          PGOPTIONS='-c default_transaction_read_only=on' if readonly else None)
         return DatabaseService._run_pg_query(cmd, timeout, max_rows, env=env)
@@ -1486,27 +1440,33 @@ class DatabaseService:
         """A compose service's ``environment:`` as ``{key: value}``, from either
         the list form (``- KEY=value``) or the map form (``KEY: value``), with
         ``${VAR}``, ``${VAR:-default}`` and ``${VAR:?message}`` resolved from
-        the app's .env. A variable that resolves to nothing becomes None, never
+        the project's interpolation values. Missing variables become None, never
         the literal ``${...}`` text."""
         if isinstance(environment, dict):
             items = environment.items()
         elif isinstance(environment, list):
-            items = (e.split('=', 1) for e in environment if isinstance(e, str) and '=' in e)
+            items = (e.split('=', 1) if '=' in e else (e, None)
+                     for e in environment if isinstance(e, str))
         else:
             return {}
 
         resolved = {}
         for key, value in items:
-            value = '' if value is None else str(value)
+            if value is None:
+                resolved[key] = env_vars.get(key)
+                continue
+            value = str(value)
             match = DatabaseService._COMPOSE_VAR.match(value)
             if match:
                 name, op, default = match.groups()
-                value = env_vars.get(name) or (default if op in ('-', ':-') else None)
+                value = env_vars.get(name)
+                if value is None or (value == '' and op in (':-', ':?')):
+                    value = default if op in ('-', ':-') else None
             resolved[key] = value
         return resolved
 
     @staticmethod
-    def _resolve_app_container(app_path, service_name, fallback=None, env_vars=None):
+    def _resolve_app_container(app_path, service_name, fallback=None, env_vars=None, compose_file=None):
         """Resolve the real running container name for a compose service.
 
         docker-compose v2 names containers ``<project>-<service>-N`` and our
@@ -1522,7 +1482,7 @@ class DatabaseService:
         if app_path:
             try:
                 from app.services.docker_service import DockerService
-                for c in DockerService.compose_ps(app_path):
+                for c in DockerService.compose_ps(app_path, compose_file=compose_file):
                     svc = c.get('Service') or c.get('service')
                     if svc == service_name:
                         name = c.get('Name') or c.get('name') or c.get('ID') or c.get('id')
@@ -1539,29 +1499,28 @@ class DatabaseService:
     @staticmethod
     def get_app_database_info(app_name, app_path):
         """Get database info for a Docker app by reading its compose file."""
-        compose_path = os.path.join(app_path, 'docker-compose.yml') if app_path else None
-        env_path = os.path.join(app_path, '.env') if app_path else None
+        from dotenv import dotenv_values
+        from app.services.compose_env_service import ComposeEnvService
+        from app.services.env_service import EnvService
 
-        if not compose_path or not os.path.exists(compose_path):
+        if not app_path:
+            return None
+        app = ComposeEnvService._app_for_project(app_path)
+        base = ComposeEnvService.find_base_compose(app_path, getattr(app, 'compose_file', None))
+        if not base:
             return None
 
         try:
-            import yaml
-
-            with open(compose_path, 'r') as f:
-                compose = yaml.safe_load(f)
-
-            # Read .env file for passwords
-            env_vars = {}
-            if env_path and os.path.exists(env_path):
-                with open(env_path, 'r') as f:
-                    for line in f:
-                        if '=' in line and not line.strip().startswith('#'):
-                            key, value = line.strip().split('=', 1)
-                            env_vars[key] = value
-
+            services = ComposeEnvService._services(os.path.join(app_path, base))
+            # Do not expand references against the panel's own process environment.
+            env_vars = dotenv_values(os.path.join(app_path, '.env'), interpolate=False)
+            env_vars.update(ComposeEnvService.interpolation_values(app_path))
+            pg_services = [name for name, svc in services.items()
+                           if 'postgres' in svc.get('image', '').lower()]
+            overrides = {}
+            if app and pg_services:
+                overrides = EnvService.get_effective_env_for_services(app.id, pg_services)
             db_info = []
-            services = compose.get('services', {})
 
             for service_name, service_config in services.items():
                 image = service_config.get('image', '').lower()
@@ -1569,7 +1528,8 @@ class DatabaseService:
                 # Check for MySQL containers
                 if any(db in image for db in ['mysql', 'mariadb', 'percona']):
                     container_name = service_config.get('container_name', f'{app_name}_{service_name}')
-                    container_name = DatabaseService._resolve_app_container(app_path, service_name, container_name, env_vars)
+                    container_name = DatabaseService._resolve_app_container(
+                        app_path, service_name, container_name, env_vars, base)
                     environment = service_config.get('environment', [])
 
                     # Extract credentials from environment
@@ -1630,20 +1590,12 @@ class DatabaseService:
                 # Check for PostgreSQL containers
                 elif 'postgres' in image:
                     container_name = service_config.get('container_name', f'{app_name}_{service_name}')
-                    container_name = DatabaseService._resolve_app_container(app_path, service_name, container_name, env_vars)
-                    environment = service_config.get('environment', [])
-
-                    pg_user = 'postgres'
-                    pg_password = None
-                    pg_db = None
-
-                    for key, value in DatabaseService._compose_env(environment, env_vars).items():
-                        if 'POSTGRES_PASSWORD' in key:
-                            pg_password = value
-                        elif 'POSTGRES_USER' in key:
-                            pg_user = value or pg_user
-                        elif 'POSTGRES_DB' in key:
-                            pg_db = value
+                    container_name = DatabaseService._resolve_app_container(
+                        app_path, service_name, container_name, env_vars, base)
+                    pg_env = DatabaseService._compose_env(service_config.get('environment'), env_vars)
+                    # The service's container overlay wins after file-wide interpolation.
+                    pg_env.update(overrides.get(service_name, {}))
+                    pg_user = pg_env.get('POSTGRES_USER') or 'postgres'
 
                     db_info.append({
                         'type': 'postgresql',
@@ -1652,12 +1604,12 @@ class DatabaseService:
                         'image': image,
                         # The image names the database after the user when
                         # POSTGRES_DB is unset.
-                        'database': pg_db or pg_user,
+                        'database': pg_env.get('POSTGRES_DB') or pg_user,
                         'user': pg_user,
-                        'password': pg_password
+                        'password': pg_env.get('POSTGRES_PASSWORD')
                     })
 
             return db_info if db_info else None
 
-        except Exception as e:
+        except Exception:
             return None

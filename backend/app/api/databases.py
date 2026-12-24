@@ -15,7 +15,7 @@ from app.services.db_process_service import DbProcessService
 from app.services.managed_database_service import ManagedDatabaseService
 from app.middleware.rbac import admin_required, get_current_user, require_admin_user
 from app.services.resource_grant_service import ResourceGrantService
-from app.exceptions import field_required, not_found, permission_denied
+from app.exceptions import ValidationError, field_required, not_found, permission_denied
 from app.api._request import json_object
 
 logger = logging.getLogger(__name__)
@@ -614,6 +614,15 @@ def list_docker_databases():
     return jsonify({'containers': containers}), 200
 
 
+def _docker_database_entry(database, user):
+    """App members can discover databases. Only admins run the Docker console."""
+    entry = dict(database)
+    if not (user and user.is_admin):
+        entry.pop('password', None)
+        entry.pop('root_password', None)
+    return entry
+
+
 @databases_bp.route('/docker/databases', methods=['GET'])
 @jwt_required()
 def list_all_docker_databases():
@@ -648,7 +657,7 @@ def list_all_docker_databases():
         if not info:
             continue
         for db in info:
-            entry = dict(db)
+            entry = _docker_database_entry(db, user)
             entry['app_id'] = app.id
             entry['app_name'] = app.name
             out.append(entry)
@@ -682,7 +691,7 @@ def get_app_databases(app_id):
     if not db_info:
         return jsonify({'databases': [], 'message': 'No database containers found'}), 200
 
-    return jsonify({'databases': db_info}), 200
+    return jsonify({'databases': [_docker_database_entry(db, user) for db in db_info]}), 200
 
 
 @databases_bp.route('/docker/<container>/databases', methods=['GET'])
@@ -696,6 +705,16 @@ def list_docker_container_databases(container):
     return jsonify({'databases': databases}), 200
 
 
+def _docker_uses_postgres(container, source):
+    """Only older clients without the discovered database type need a probe."""
+    engine = source.get('type')
+    if engine is None:
+        return DatabaseService.docker_is_postgres(container)
+    if engine not in ('mysql', 'postgresql'):
+        raise ValidationError('type must be mysql or postgresql')
+    return engine == 'postgresql'
+
+
 @databases_bp.route('/docker/<container>/<database>/tables', methods=['GET'])
 @admin_required
 def get_docker_database_tables(container, database):
@@ -703,7 +722,7 @@ def get_docker_database_tables(container, database):
     user = request.args.get('user')
     password = request.headers.get('X-DB-Password')
 
-    if DatabaseService.docker_is_postgres(container):
+    if _docker_uses_postgres(container, request.args):
         result = DatabaseService.docker_pg_get_tables(container, database, user or 'postgres', password)
     else:
         result = DatabaseService.docker_mysql_get_tables(container, database, user or 'root', password)
@@ -740,7 +759,7 @@ def execute_docker_query(container, database):
     if not readonly:
         require_admin_user()
 
-    is_pg = DatabaseService.docker_is_postgres(container)
+    is_pg = _docker_uses_postgres(container, data)
     run = DatabaseService.docker_pg_execute_query if is_pg else DatabaseService.docker_mysql_execute_query
     result = run(
         container_name=container,
