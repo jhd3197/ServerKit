@@ -26,8 +26,10 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Fixed
 
+- Local Docker Compose deployments and bootstrap commands now use app-wide panel variables for `${VAR}` and build secrets. Panel values take precedence over `.env`. Variables targeted at one service stay in that service's container.
 - Multi-site imports now require an explicit site and database selection. Same-folder aliases stay together. Separate nested sites, unrelated database users and account-wide scheduled jobs stay out of the copy.
 - The wizard shows staged files, checks restored tables and preserves the selected resources on retry. A completed import no longer promises a running service for every domain.
+- The database explorer now lists tables and runs queries in PostgreSQL containers. It reads credentials from both Compose environment formats and the panel. Only admins receive database passwords.
 
 ## [1.12.2] - 2026-12-21
 

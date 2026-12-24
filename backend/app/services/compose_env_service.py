@@ -26,8 +26,24 @@ import os
 import yaml
 
 from app.services.service_connection_service import SHARED_NETWORK
+from app.utils.system import app_process_env
 
 logger = logging.getLogger(__name__)
+
+# These control the host CLI, its runtime, or its connection to Docker. App
+# values for these names belong in the container overlay only.
+_HOST_KEYS = frozenset({
+    'PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'PWD', 'OLDPWD', 'TMP', 'TEMP',
+    'TMPDIR', 'ENV', 'BASH_ENV', 'IFS', 'PATHEXT', 'SYSTEMROOT', 'USERPROFILE',
+    'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'SSL_CERT_DIR',
+    'SSL_CERT_FILE', 'REQUESTS_CA_BUNDLE', 'CURL_CA_BUNDLE', 'GCONV_PATH',
+    'GLIBC_TUNABLES', 'GODEBUG', 'GOTRACEBACK', 'GOMAXPROCS', 'GOMEMLIMIT',
+    'NODE_OPTIONS', 'NODE_PATH', 'RUBYOPT', 'RUBYLIB', 'PERL5OPT', 'PERL5LIB',
+})
+_HOST_PREFIXES = (
+    'DOCKER_', 'COMPOSE_', 'BUILDKIT_', 'BUILDX_', 'CONTAINERD_', 'XDG_',
+    'LD_', 'DYLD_', 'PYTHON', 'SSH_', 'GIT_', 'BASH_FUNC_',
+)
 
 
 class ComposeEnvService:
@@ -261,6 +277,39 @@ class ComposeEnvService:
             return []
         return [name for name, svc in services.items()
                 if not (isinstance(svc, dict) and svc.get('network_mode'))]
+
+    @classmethod
+    def interpolation_values(cls, project_path):
+        """App-wide panel values for Compose interpolation. May contain secrets."""
+        try:
+            if not project_path:
+                return {}
+            app = cls._app_for_project(project_path)
+            if app is None:
+                return {}
+            from app.services.env_service import EnvService
+            # Compose resolves expressions file-wide. The empty service name
+            # selects only untargeted entries before shared/local precedence
+            # and reference resolution, keeping service-specific values private.
+            values = EnvService.get_effective_env_for_services(app.id, [''])['']
+            result = {}
+            for key, value in values.items():
+                if not isinstance(key, str) or not EnvService.KEY_PATTERN.fullmatch(key):
+                    continue
+                name = key.upper()
+                if name in _HOST_KEYS or name.startswith(_HOST_PREFIXES):
+                    continue
+                if value is not None and '\x00' not in str(value):
+                    result[key] = str(value)
+            return result
+        except Exception:  # Never log decrypted values or block a compose command.
+            logger.debug('Could not resolve Compose interpolation values for %s', project_path)
+            return {}
+
+    @classmethod
+    def interpolation_env(cls, project_path):
+        """Child env for ``${VAR}`` and build secrets. Panel values beat ``.env``."""
+        return app_process_env(cls.interpolation_values(project_path))
 
     @classmethod
     def refresh_for_project(cls, project_path, compose_file=None):

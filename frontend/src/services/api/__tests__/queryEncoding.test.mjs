@@ -6,6 +6,7 @@ import { getSSHKeys } from '../security.js';
 import { compareServerMetrics, getFleetComparison, searchFleet, exportFleetCsv } from '../servers.js';
 import { suggestSubdomain } from '../files.js';
 import { getDeploymentJobLogs } from '../deploymentJobs.js';
+import { getDockerDatabaseTables, executeDockerQuery } from '../databases.js';
 
 const capture = { request: async (url, options) => ({ url: new URL(url, 'https://panel.test'), options }) };
 const special = 'a &admin=true+# café/東京?%';
@@ -24,6 +25,17 @@ test('user-entered query values cannot add parameters or URL fragments', async (
     }
     const { url } = await searchFleet.call(capture, special, special);
     assert.equal(url.searchParams.get('q'), special); // Existing encoding is not doubled.
+});
+
+test('Docker database requests carry the engine and keep passwords in headers', async () => {
+    const tables = await getDockerDatabaseTables.call(capture, 'db', 'shop#1', 'pw', special, 'postgresql');
+    assert.equal(tables.url.pathname, '/databases/docker/db/shop%231/tables');
+    assert.deepEqual(Object.fromEntries(tables.url.searchParams), { user: special, type: 'postgresql' });
+    assert.equal(tables.options.headers['X-DB-Password'], 'pw');
+    const query = await executeDockerQuery.call(capture, 'db', 'shop#1', 'SELECT 1', 'pw', true, null, 'postgresql');
+    assert.equal(query.url.pathname, '/databases/docker/db/shop%231/query');
+    assert.deepEqual(query.options.body, { query: 'SELECT 1', readonly: true, user: null, type: 'postgresql' });
+    assert.equal(query.options.headers['X-DB-Password'], 'pw');
 });
 
 test('numeric zero, false, optional omission and CSV array contracts stay intact', async () => {

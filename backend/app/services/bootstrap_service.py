@@ -36,13 +36,16 @@ class BootstrapService:
     @staticmethod
     def _docker_run(app, service: str, command: str,
                     timeout_seconds: Optional[int]) -> Dict[str, Any]:
-        from app.utils.system import run_checked
+        from app.services.docker_service import DockerService
         root = getattr(app, 'root_path', None)
         if not root:
             return {'success': False,
                     'error': 'This service has no deployed Compose project to run bootstrap in. Deploy it first.'}
-        cmd = ['docker', 'compose', 'run', '--rm', service] + shlex.split(command)
-        proc = run_checked(cmd, cwd=root, timeout=timeout_seconds or 300)
+        # The overlay carries the panel's variables into the one-off container;
+        # the env lets compose resolve ${VAR} in the compose file.
+        cmd = (DockerService._compose_cmd_with_overlay(root, getattr(app, 'compose_file', None))
+               + ['run', '--rm', service] + shlex.split(command))
+        proc = DockerService.run_compose(cmd, cwd=root, timeout=timeout_seconds or 300)
         if proc['returncode'] is None:
             # timed out, or docker is absent
             return {'success': False, 'error': proc['error']}
