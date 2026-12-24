@@ -23,9 +23,9 @@ PyJWT==2.15.1
 Flask-Cors==6.0.5
 
 # WebSocket support
-Flask-SocketIO==5.7.2
-python-socketio==5.19.0
-python-engineio==4.15.2
+Flask-SocketIO==5.7.3
+python-socketio==5.20.0
+python-engineio==4.15.3
 # WebSocket CLIENT for the ServerKit Cloud relay (see
 # app/services/connect_client.py). The server-side stack above cannot dial out.
 websockets==17.4
@@ -44,7 +44,7 @@ simple-websocket==1.1.0
 python-dotenv==1.2.4
 
 # YAML / TOML parsing (for Docker Compose and repository manifests)
-PyYAML==6.0.4
+PyYAML==6.0.5
 tomli>=2.5.0; python_version < '3.11'
 
 # Plesk Linux backup contents (.tzst). Python 3.14 adds compression.zstd.
@@ -63,20 +63,20 @@ bcrypt==5.1.0
 cryptography==51.0.1
 
 # Two-Factor Authentication
-pyotp==2.12.4
-qrcode[png]==8.2
+pyotp==2.12.5
+qrcode[png]==8.3.1
 
 # WebAuthn / Passkeys
-webauthn==3.0.1
+webauthn==3.1.0
 
 # HTTP Requests (for webhooks & notifications)
 requests==2.34.2
 
 # S3-compatible storage (AWS S3, Backblaze B2, MinIO, Wasabi)
-boto3==1.44.21
+boto3==1.45.5
 
 # SSO / OAuth
-Authlib==1.9.11
+Authlib==1.9.12
 python3-saml==1.16.0
 
 # Cross-platform local IANA timezone resolution (SystemService.get_server_time
@@ -85,7 +85,7 @@ python3-saml==1.16.0
 tzlocal>=5.4.5
 
 # OpenAPI documentation
-packaging==26.3
+packaging==26.4
 apispec==6.10.1
 marshmallow==4.4.0
 
