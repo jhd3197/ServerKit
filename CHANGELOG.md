@@ -26,6 +26,7 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ### Fixed
 
+- Variables set in the panel now also reach `${VAR}` in a Compose app's compose file and its build `secrets:`. A deploy no longer fails with "required variable ... is missing a value" when the key is set only in the panel. A panel value wins over the same key in `.env`. One-off bootstrap commands get the panel's variables too.
 - Multi-site imports now require an explicit site and database selection. Same-folder aliases stay together. Separate nested sites, unrelated database users and account-wide scheduled jobs stay out of the copy.
 - The wizard shows staged files, checks restored tables and preserves the selected resources on retry. A completed import no longer promises a running service for every domain.
 - The database explorer now lists tables and runs queries for PostgreSQL databases that run in a Docker Compose app, instead of failing with "command failed (exit 127)". It also reads the database user and name from a map-style `environment:` block.

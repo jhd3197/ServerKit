@@ -263,6 +263,38 @@ class ComposeEnvService:
                 if not (isinstance(svc, dict) and svc.get('network_mode'))]
 
     @classmethod
+    def interpolation_env(cls, project_path):
+        """Process environment for a ``docker compose`` command run in a managed
+        app's project dir: this process's env plus the app's effective env.
+
+        The override above only reaches *containers*. Compose resolves
+        ``${VAR}`` in the compose file, and reads build ``secrets:`` with
+        ``environment:``, from its own process env and the project ``.env``, so a
+        variable set in the panel used to fail there with "required variable
+        ... is missing a value". As with a shell variable, a panel value wins
+        over the same key in ``.env``.
+
+        Returns None (inherit the env unchanged) for non-app dirs, apps with no
+        variables, or on any error. Values are decrypted secrets: pass the
+        result as a child's env, never log it.
+        """
+        try:
+            if not project_path:
+                return None
+            app = cls._app_for_project(project_path)
+            if app is None:
+                return None
+            from app.services.env_service import EnvService
+            app_env = {k: str(v) for k, v in EnvService.get_effective_env(app.id).items()
+                       if k and v is not None}
+            if not app_env:
+                return None
+            return {**os.environ, **app_env}
+        except Exception as e:  # noqa: BLE001 - never block a compose command
+            logger.debug('compose interpolation env failed for %s: %s', project_path, e)
+            return None
+
+    @classmethod
     def refresh_for_project(cls, project_path, compose_file=None):
         """Regenerate (or remove) the env override for a project dir.
 
