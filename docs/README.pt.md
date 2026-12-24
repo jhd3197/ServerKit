@@ -1,6 +1,9 @@
 <div align="center">
 
-<img width="100%" alt="ServerKit — Implante, gerencie e monitore servidores" src="screenshots/poster.png" />
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="screenshots/serverkit-hero.png" />
+  <img width="100%" alt="ServerKit — Implante aplicações a partir do Git, execute contêineres Docker e monitore o uso da CPU." src="screenshots/serverkit-hero.webp" />
+</picture>
 
 # ServerKit
 
