@@ -1,5 +1,6 @@
 import os
 import json
+import re
 import logging
 import shutil
 import tarfile
@@ -22,6 +23,9 @@ from app.services.telemetry_service import TelemetryService, generate_correlatio
 from app.services import backup_schedule_service
 
 logger = logging.getLogger(__name__)
+
+# Docker's own rule for container names (IDs are hex, so they match too).
+_CONTAINER_NAME = re.compile(r'^[a-zA-Z0-9][a-zA-Z0-9_.-]*$')
 
 # Unified job kind for asynchronous scheduled backups (see register_jobs).
 BACKUP_JOB_KIND = 'backup.run'
@@ -183,23 +187,65 @@ class BackupService:
             )
             return {'success': False, 'error': str(e), 'correlation_id': correlation_id}
 
+    @staticmethod
+    def _db_tool_cmd(tool, container=None, secret_var=None, password=None, stdin=False):
+        """argv head for a database client tool, on the host or, when
+        ``container`` is set, inside that container via ``docker exec``.
+
+        In a container the dump uses the image's own client, socket and
+        version, so the database needs no published port and the host needs no
+        matching client. The password travels as a bare ``-e NAME`` that docker
+        copies from our env, never as a value on the command line.
+        """
+        if not container:
+            return [tool]
+        # A name starting with '-' would be read as a docker flag.
+        if not _CONTAINER_NAME.match(container):
+            raise ValueError(f'Invalid container name: {container!r}')
+        cmd = ['docker', 'exec']
+        if stdin:
+            cmd.append('-i')
+        if password and secret_var:
+            cmd.extend(['-e', secret_var])
+        return cmd + [container, tool]
+
+    @staticmethod
+    def _docker_mysql_tool(container, dump=False):
+        """``mariadb``/``mariadb-dump`` or ``mysql``/``mysqldump``: MariaDB 11
+        images ship only the ``mariadb*`` names."""
+        from app.services.database_service import DatabaseService
+        client = DatabaseService._docker_db_client(container)
+        if not dump:
+            return client
+        return 'mariadb-dump' if client == 'mariadb' else 'mysqldump'
+
     @classmethod
     def _backup_database_internal(cls, db_type: str, db_name: str,
                                   backup_dir: str, config: Dict) -> Dict:
-        """Internal database backup helper."""
+        """Internal database backup helper. ``config['container']`` dumps
+        inside that Docker container instead of from the host."""
         backup_file = os.path.join(backup_dir, f'{db_name}.sql.gz')
+        container = config.get('container')
 
         try:
+            if container and not is_command_available('docker'):
+                return {'success': False, 'error': 'docker not installed'}
+
             if db_type == 'mysql':
-                if not is_command_available('mysqldump'):
+                if container:
+                    tool = cls._docker_mysql_tool(container, dump=True)
+                elif not is_command_available('mysqldump'):
                     return {'success': False, 'error': 'mysqldump not installed'}
-                cmd = ['mysqldump']
+                else:
+                    tool = 'mysqldump'
+                cmd = cls._db_tool_cmd(tool, container, 'MYSQL_PWD', config.get('password'))
                 if config.get('user'):
                     cmd.extend(['-u', config['user']])
-                if config.get('host'):
-                    cmd.extend(['-h', config['host']])
-                if config.get('port'):
-                    cmd.extend(['-P', str(int(config['port']))])
+                if not container:
+                    if config.get('host'):
+                        cmd.extend(['-h', config['host']])
+                    if config.get('port'):
+                        cmd.extend(['-P', str(int(config['port']))])
                 cmd.append(db_name)
 
                 result = run_to_gzip(cmd, backup_file,
@@ -209,23 +255,21 @@ class BackupService:
                     return {'success': False, 'error': result['error']}
 
             elif db_type == 'postgresql':
-                if not is_command_available('pg_dump'):
+                if not container and not is_command_available('pg_dump'):
                     return {'success': False, 'error': 'pg_dump not installed'}
 
-                env = os.environ.copy()
-                if config.get('password'):
-                    env['PGPASSWORD'] = config['password']
-
-                cmd = ['pg_dump']
+                cmd = cls._db_tool_cmd('pg_dump', container, 'PGPASSWORD', config.get('password'))
                 if config.get('user'):
                     cmd.extend(['-U', config['user']])
-                if config.get('host'):
-                    cmd.extend(['-h', config['host']])
-                if config.get('port'):
-                    cmd.extend(['-p', str(int(config['port']))])
+                if not container:
+                    if config.get('host'):
+                        cmd.extend(['-h', config['host']])
+                    if config.get('port'):
+                        cmd.extend(['-p', str(int(config['port']))])
                 cmd.append(db_name)
 
-                result = run_to_gzip(cmd, backup_file, env=env)
+                result = run_to_gzip(cmd, backup_file,
+                                     env=secret_env(PGPASSWORD=config.get('password')))
 
                 if not result['success']:
                     return {'success': False, 'error': result['error']}
@@ -240,9 +284,12 @@ class BackupService:
                        user: str = None, password: str = None,
                        host: str = 'localhost',
                        correlation_id: str = None,
-                       port: int = None) -> Dict:
+                       port: int = None,
+                       container: str = None) -> Dict:
         """Backup a database. ``port`` is passed to the dump tool when set
-        (a database on a non-default port, e.g. a second Postgres)."""
+        (a database on a non-default port, e.g. a second Postgres).
+        ``container`` dumps inside that Docker container with ``docker exec``;
+        host and port are then unused."""
         cls.ensure_backup_dirs()
 
         correlation_id = correlation_id or generate_correlation_id()
@@ -269,6 +316,7 @@ class BackupService:
             'password': password,
             'host': host,
             'port': port,
+            'container': container,
         }
 
         result = cls._backup_database_internal(db_type, db_name,
@@ -287,6 +335,7 @@ class BackupService:
                 'database_name': db_name,
                 'database_host': host or 'localhost',
                 'database_port': port,
+                'database_container': container,
                 'size': os.path.getsize(backup_path),
                 'remote_status': 'local'
             }
@@ -470,9 +519,11 @@ class BackupService:
     @classmethod
     def restore_database(cls, backup_path: str, db_type: str, db_name: str,
                         user: str = None, password: str = None,
-                        host: str = 'localhost', port: int = None) -> Dict:
+                        host: str = 'localhost', port: int = None,
+                        container: str = None) -> Dict:
         """Restore a database from backup. ``port`` is passed to the client
-        when set."""
+        when set. ``container`` restores inside that Docker container with
+        ``docker exec -i``; host and port are then unused."""
         if not os.path.exists(backup_path):
             return {'success': False, 'error': 'Backup file not found'}
 
@@ -481,38 +532,43 @@ class BackupService:
             # Decrypt to a temp file first if the dump is encrypted
             backup_path, tmp_decrypted = cls._resolve_for_restore(backup_path)
 
+            if container and not is_command_available('docker'):
+                return {'success': False, 'error': 'docker not installed'}
+
             if db_type == 'mysql':
-                if not is_command_available('mysql'):
+                if container:
+                    tool = cls._docker_mysql_tool(container)
+                elif not is_command_available('mysql'):
                     return {'success': False, 'error': 'mysql client not installed'}
-                cmd = ['mysql']
+                else:
+                    tool = 'mysql'
+                cmd = cls._db_tool_cmd(tool, container, 'MYSQL_PWD', password, stdin=True)
                 if user:
                     cmd.extend(['-u', user])
-                if host:
-                    cmd.extend(['-h', host])
-                if port:
-                    cmd.extend(['-P', str(int(port))])
+                if not container:
+                    if host:
+                        cmd.extend(['-h', host])
+                    if port:
+                        cmd.extend(['-P', str(int(port))])
                 cmd.append(db_name)
 
                 result = run_from_gzip(cmd, backup_path, env=secret_env(MYSQL_PWD=password))
 
             elif db_type == 'postgresql':
-                if not is_command_available('psql'):
+                if not container and not is_command_available('psql'):
                     return {'success': False, 'error': 'psql client not installed'}
 
-                env = os.environ.copy()
-                if password:
-                    env['PGPASSWORD'] = password
-
-                cmd = ['psql']
+                cmd = cls._db_tool_cmd('psql', container, 'PGPASSWORD', password, stdin=True)
                 if user:
                     cmd.extend(['-U', user])
-                if host:
-                    cmd.extend(['-h', host])
-                if port:
-                    cmd.extend(['-p', str(int(port))])
+                if not container:
+                    if host:
+                        cmd.extend(['-h', host])
+                    if port:
+                        cmd.extend(['-p', str(int(port))])
                 cmd.extend(['-d', db_name])
 
-                result = run_from_gzip(cmd, backup_path, env=env)
+                result = run_from_gzip(cmd, backup_path, env=secret_env(PGPASSWORD=password))
 
             else:
                 return {'success': False, 'error': f'Unknown database type: {db_type}'}
@@ -552,7 +608,7 @@ class BackupService:
         return tmp_path, tmp_path
 
     _DATABASE_FIELDS = ('database_type', 'database_name', 'database_host', 'database_port',
-                        'remote_status', 'remote_key')
+                        'database_container', 'remote_status', 'remote_key')
 
     @classmethod
     def list_backups(cls, backup_type: str = None) -> List[Dict]:

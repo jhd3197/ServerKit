@@ -431,6 +431,7 @@ class BackupPolicyService:
                 db_type=cfg['db_type'], db_name=cfg['db_name'],
                 user=cfg.get('user'), password=cfg.get('password'),
                 host=cfg.get('host', 'localhost'), port=cfg.get('port'),
+                container=cfg.get('container'),
             )
             if not result.get('success'):
                 raise BackupPolicyError(result.get('error') or 'Database backup failed')
@@ -948,6 +949,7 @@ class BackupPolicyService:
             backup_path=backup_path, db_type=cfg['db_type'], db_name=cfg['db_name'],
             user=cfg.get('user'), password=cfg.get('password'),
             host=cfg.get('host', 'localhost'), port=cfg.get('port'),
+            container=cfg.get('container'),
         )
         if not result.get('success'):
             raise BackupPolicyError(result.get('error') or 'Database restore failed')
