@@ -249,6 +249,17 @@ jobs:
           sort -u checksums.txt -o checksums.txt
           cat checksums.txt
 
+      # Without previous_tag, GitHub can compare against an older release and
+      # repeat pull requests that already shipped. `gh release view` with no tag
+      # returns the latest stable release, so -dev prereleases are skipped.
+      - name: Find the previous stable release
+        id: previous
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
         with:
@@ -257,6 +268,10 @@ jobs:
           draft: false
           prerelease: false
           overwrite_files: false
+          # Appends GitHub's notes: merged PRs by @author, plus New contributors.
+          # Those @mentions are what give the release its Contributors avatars.
+          generate_release_notes: true
+          previous_tag: ${{ steps.previous.outputs.tag }}
           files: |
             release/*
           body: |
