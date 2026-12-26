@@ -351,11 +351,12 @@ const Backups = () => {
     const handleRestore = async () => {
         if (!selectedBackup || restoring) return;
         if (selectedBackup.type !== 'application' && (
-            !restoreTarget?.engine || !restoreTarget.name.trim() || !restoreTarget.host.trim()
+            !restoreTarget?.engine || !restoreTarget.name.trim()
+            || (!restoreTarget.container && !restoreTarget.host.trim())
         )) return;
         const destination = !restoreTarget ? ''
             : restoreTarget.container
-                ? `${restoreTarget.engine} · ${t('app.backups.containerDestination', 'container {{container}}', { container: restoreTarget.container })} / ${restoreTarget.name.trim()}`
+                ? `${restoreTarget.engine} · ${t('app.backups.containerDestination', 'container {{name}}', { name: restoreTarget.container })} / ${restoreTarget.name.trim()}`
                 : `${restoreTarget.engine} · ${restoreTarget.host.trim()}:${restoreTarget.port || (restoreTarget.engine === 'mysql' ? '3306' : '5432')} / ${restoreTarget.name.trim()}`;
         const restoreConfirmed = await confirm({ title: t('app.backups.restoreBackup', 'Restore backup'), message: [destination, t('app.backups.areYouSureYouWantTo3', 'Restore this backup? This may overwrite existing data.')].filter(Boolean).join(' — '), variant: 'warning' });
         if (!restoreConfirmed) return;

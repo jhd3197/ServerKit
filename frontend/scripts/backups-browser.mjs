@@ -166,7 +166,7 @@ async function checkDatabaseArchive(page) {
         await page.locator('#restore-database-target').waitFor({ state: 'hidden' });
         assert.deepEqual(calls.splice(0), [['POST', '/controlled-api/backups/restore/database', {
             backup_path: snapshot.path, db_type: engine, db_name: 'demo_scratch', host: 'scratch.invalid',
-            port: port + 1, user: 'demo_writer', password: 'dummy-target',
+            port: port + 1, user: 'demo_writer', password: 'dummy-target', container: null,
         }]]);
         console.log(`PASS ${label} create, reload, explicit destination, cancel and confirmed restore request`);
     }
@@ -187,9 +187,29 @@ async function checkDatabaseArchive(page) {
     await page.locator('#restore-database-target').waitFor({ state: 'hidden' });
     assert.deepEqual(calls, [['POST', '/controlled-api/backups/restore/database', {
         backup_path: legacy.path, db_type: 'postgresql', db_name: 'manual_scratch', host: 'scratch.invalid',
-        port: null, user: null, password: null,
+        port: null, user: null, password: null, container: null,
     }]]);
     console.log('PASS legacy backup requires an explicit target and ignores misleading filenames');
+
+    // A dump taken inside a Docker container goes back into that container,
+    // never to host:port, where a same-named host database could be overwritten.
+    calls.splice(0);
+    rows.push({ ...legacy, name: 'container-1.sql.gz', path: '/fixture/container-1.sql.gz', metadata_missing: false,
+        database_type: 'postgresql', database_name: 'shop', database_host: 'localhost', database_container: 'shop-db-1' });
+    await page.reload();
+    await page.getByRole('button', { name: 'Restore container-1.sql.gz', exact: true }).click();
+    assert.equal(await page.locator('#restore-db-container').inputValue(), 'shop-db-1');
+    assert.equal(await page.locator('#restore-db-host').count(), 0);
+    assert.equal(await page.locator('#restore-db-port').count(), 0);
+    await restore.click();
+    await warning.getByText('postgresql · container shop-db-1 / shop', { exact: false }).waitFor();
+    await warning.getByRole('button', { name: 'Confirm' }).click();
+    await page.locator('#restore-database-target').waitFor({ state: 'hidden' });
+    assert.deepEqual(calls, [['POST', '/controlled-api/backups/restore/database', {
+        backup_path: '/fixture/container-1.sql.gz', db_type: 'postgresql', db_name: 'shop', host: 'localhost',
+        port: null, user: null, password: null, container: 'shop-db-1',
+    }]]);
+    console.log('PASS container backup restores into its container, shown in the form and the confirmation');
 }
 
 let browser;
