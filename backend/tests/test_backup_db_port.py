@@ -67,5 +67,6 @@ def test_backup_database_hands_the_port_to_the_dump(tmp_path):
 
 def test_the_managed_descriptor_carries_the_port():
     from app.services.managed_database_service import ManagedDatabaseService
-    row = SimpleNamespace(engine='postgresql', name='shop', admin_username='u', admin_secret='pw', host='127.0.0.1', port=5433)
+    row = SimpleNamespace(engine='postgresql', name='shop', admin_username='u', admin_secret='pw', host='127.0.0.1', port=5433,
+                          host_kind='host', container_ref=None)
     assert ManagedDatabaseService.backup_descriptor(row)['port'] == 5433

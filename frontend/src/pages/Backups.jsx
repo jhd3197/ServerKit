@@ -351,11 +351,13 @@ const Backups = () => {
     const handleRestore = async () => {
         if (!selectedBackup || restoring) return;
         if (selectedBackup.type !== 'application' && (
-            !restoreTarget?.engine || !restoreTarget.name.trim() || !restoreTarget.host.trim()
+            !restoreTarget?.engine || !restoreTarget.name.trim()
+            || (!restoreTarget.container && !restoreTarget.host.trim())
         )) return;
-        const destination = restoreTarget
-            ? `${restoreTarget.engine} · ${restoreTarget.host.trim()}:${restoreTarget.port || (restoreTarget.engine === 'mysql' ? '3306' : '5432')} / ${restoreTarget.name.trim()}`
-            : '';
+        const destination = !restoreTarget ? ''
+            : restoreTarget.container
+                ? `${restoreTarget.engine} · ${t('app.backups.containerDestination', 'container {{name}}', { name: restoreTarget.container })} / ${restoreTarget.name.trim()}`
+                : `${restoreTarget.engine} · ${restoreTarget.host.trim()}:${restoreTarget.port || (restoreTarget.engine === 'mysql' ? '3306' : '5432')} / ${restoreTarget.name.trim()}`;
         const restoreConfirmed = await confirm({ title: t('app.backups.restoreBackup', 'Restore backup'), message: [destination, t('app.backups.areYouSureYouWantTo3', 'Restore this backup? This may overwrite existing data.')].filter(Boolean).join(' — '), variant: 'warning' });
         if (!restoreConfirmed) return;
 
@@ -371,7 +373,8 @@ const Backups = () => {
                     restoreTarget.user || null,
                     restoreTarget.password || null,
                     restoreTarget.host.trim(),
-                    restoreTarget.port ? Number(restoreTarget.port) : null
+                    restoreTarget.port ? Number(restoreTarget.port) : null,
+                    restoreTarget.container || null
                 );
             }
             closeRestore();
@@ -649,6 +652,8 @@ const Backups = () => {
                                     name: backup.database_name || '',
                                     host: backup.database_host || '',
                                     port: String(backup.database_port || ''),
+                                    // A container dump goes back into its container, never to host:port.
+                                    container: backup.database_container || '',
                                     user: '',
                                     password: '',
                                 } : null);
@@ -1391,6 +1396,12 @@ const Backups = () => {
                                             <Input id="restore-db-name" required value={restoreTarget.name} onChange={(e) => setRestoreTarget({ ...restoreTarget, name: e.target.value })} />
                                         </FormField>
                                     </FormRow>
+                                    {restoreTarget.container ? (
+                                        <FormField label={t('app.backups.container', 'Container')} htmlFor="restore-db-container"
+                                            hint={t('app.backups.containerRestoreHint', 'This backup came from a Docker container, so it is restored inside that container.')}>
+                                            <Input id="restore-db-container" readOnly value={restoreTarget.container} />
+                                        </FormField>
+                                    ) : (
                                     <FormRow>
                                         <FormField label={t('app.backups.host', 'Host')} htmlFor="restore-db-host" required>
                                             <Input id="restore-db-host" required value={restoreTarget.host} onChange={(e) => setRestoreTarget({ ...restoreTarget, host: e.target.value })} />
@@ -1401,6 +1412,7 @@ const Backups = () => {
                                                 value={restoreTarget.port} onChange={(e) => setRestoreTarget({ ...restoreTarget, port: e.target.value })} />
                                         </FormField>
                                     </FormRow>
+                                    )}
                                     <FormRow>
                                         <FormField label={t('common.labels.username', 'Username')} htmlFor="restore-db-user">
                                             <Input id="restore-db-user" autoComplete="off" value={restoreTarget.user} onChange={(e) => setRestoreTarget({ ...restoreTarget, user: e.target.value })} />
@@ -1418,7 +1430,7 @@ const Backups = () => {
                             </Button>
                             <Button variant="destructive" type={restoreTarget ? 'submit' : 'button'}
                                 form={restoreTarget ? 'restore-database-target' : undefined}
-                                disabled={restoring || Boolean(restoreTarget && (!restoreTarget.engine || !restoreTarget.name.trim() || !restoreTarget.host.trim()))}
+                                disabled={restoring || Boolean(restoreTarget && (!restoreTarget.engine || !restoreTarget.name.trim() || (!restoreTarget.container && !restoreTarget.host.trim())))}
                                 onClick={restoreTarget ? undefined : handleRestore}>
                                 {t('app.backups.restoreBackup', 'Restore backup')}
                             </Button>

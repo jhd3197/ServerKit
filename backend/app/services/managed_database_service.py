@@ -168,6 +168,9 @@ class ManagedDatabaseService:
             'password': managed.admin_secret or None,
             'host': managed.host,
             'port': managed.port,
+            # A database in a container is dumped with `docker exec`, so it
+            # needs no published port and no matching client on the host.
+            'container': managed.container_ref if managed.host_kind == 'docker' else None,
         }
 
     @classmethod
