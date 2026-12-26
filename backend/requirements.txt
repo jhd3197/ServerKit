@@ -38,7 +38,7 @@ psutil==7.2.2
 # with the gevent-websocket worker class; it double-answers the WS handshake
 # against async_mode='threading' (browser: "Invalid frame header").
 gunicorn==27.0.1
-simple-websocket==1.1.0
+simple-websocket==1.2.2
 
 # Environment variables
 python-dotenv==1.2.4
@@ -73,7 +73,7 @@ webauthn==3.1.0
 requests==2.34.2
 
 # S3-compatible storage (AWS S3, Backblaze B2, MinIO, Wasabi)
-boto3==1.45.5
+boto3==1.45.7
 
 # SSO / OAuth
 Authlib==1.9.12
