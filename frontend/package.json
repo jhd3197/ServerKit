@@ -90,7 +90,7 @@
         "espree": "^11.2.0",
         "globals": "^17.15.0",
         "playwright": "1.66.0",
-        "sass": "^1.109.0",
+        "sass": "^2.3.0",
         "vite": "^8.4.4"
     },
     "overrides": {
