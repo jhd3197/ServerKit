@@ -110,3 +110,65 @@ def test_database_backup_reload_restore_and_read(engine, tmp_path, monkeypatch):
         assert execute('demo_source', read).stdout.strip() == 'after-backup'
     finally:
         _docker('stop', '--time', '5', container)
+
+
+def _start_database(engine):
+    """A disposable database with no network at all: only `docker exec` can
+    reach it. Returns (container, user, password env var, execute)."""
+    mysql = engine == 'mysql'
+    user = 'root' if mysql else 'postgres'
+    password_var = 'MYSQL_PWD' if mysql else 'PGPASSWORD'
+    initial = 'MYSQL_ROOT_PASSWORD' if mysql else 'POSTGRES_PASSWORD'
+    env = {**os.environ, initial: PASSWORD, password_var: PASSWORD}
+    image = (['-e', 'MYSQL_DATABASE=demo_source', 'mysql:8.4'] if mysql else
+             ['-e', 'POSTGRES_DB=demo_source', 'postgres:16-alpine'])
+    container = _docker('run', '--rm', '-d', '--network', 'none', '--pull=never',
+                        '-e', initial, *image, env=env).stdout.strip()
+
+    def execute(database, sql, check=True):
+        client = (['mysql', '-N', '-B', '-u', user, database, '-e', sql] if mysql else
+                  ['psql', '-At', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', database, '-c', sql])
+        return _docker('exec', '-e', password_var, container, *client, env=env, check=check)
+
+    deadline = time.monotonic() + 90
+    while execute('demo_source', 'SELECT 1', check=False).returncode != 0:
+        if time.monotonic() >= deadline:
+            _docker('stop', '--time', '5', container, check=False)
+            pytest.fail(f'{engine} startup failed')
+        time.sleep(1)
+    return container, user, execute
+
+
+@pytest.mark.parametrize('engine', ['mysql', 'postgresql'])
+def test_container_database_backup_and_restore_through_docker_exec(engine, tmp_path, monkeypatch):
+    """`container=` dumps and restores inside the database's own container:
+    no published port, no client on the host, no transport stubbing here."""
+    container, user, execute = _start_database(engine)
+    try:
+        execute('demo_source', 'CREATE DATABASE demo_scratch')
+        execute('demo_source', 'CREATE TABLE sample (id INTEGER PRIMARY KEY, label VARCHAR(30))')
+        execute('demo_source', "INSERT INTO sample VALUES (17, 'before-backup')")
+
+        monkeypatch.setattr(backup_service.TelemetryService, 'emit', lambda **kwargs: None)
+        monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path))
+        monkeypatch.setattr(BackupService, '_auto_upload', lambda *_: None)
+        monkeypatch.setattr(BackupService, 'get_config', lambda: {'encrypt_backups': False})
+
+        result = BackupService.backup_database(
+            engine, 'demo_source', user=user, password=PASSWORD, container=container,
+        )
+        assert result['success'], result.get('error')
+        execute('demo_source', "UPDATE sample SET label = 'after-backup' WHERE id = 17")
+
+        [archive] = BackupService.list_backups('database')
+        assert archive['database_container'] == container
+        restored = BackupService.restore_database(
+            archive['path'], engine, 'demo_scratch', user=user, password=PASSWORD,
+            container=archive['database_container'],
+        )
+        assert restored['success'], restored.get('error')
+        read = 'SELECT label FROM sample WHERE id = 17'
+        assert execute('demo_scratch', read).stdout.strip() == 'before-backup'
+        assert execute('demo_source', read).stdout.strip() == 'after-backup'
+    finally:
+        _docker('stop', '--time', '5', container, check=False)

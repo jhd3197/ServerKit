@@ -419,6 +419,7 @@ def backup_database():
         password=data.get('password'),
         host=data.get('host', 'localhost'),
         port=data.get('port'),
+        container=data.get('container'),
     )
 
     return jsonify(result), 201 if result['success'] else 400
@@ -484,6 +485,7 @@ def restore_database():
         password=data.get('password'),
         host=data.get('host', 'localhost'),
         port=data.get('port'),
+        container=data.get('container'),
     )
 
     return jsonify(result), 200 if result['success'] else 400
