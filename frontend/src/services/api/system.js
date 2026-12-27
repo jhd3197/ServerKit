@@ -539,10 +539,12 @@ export async function restoreApplication(backupPath, restorePath = null) {
     });
 }
 
-export async function restoreDatabase(backupPath, dbType, dbName, user = null, password = null, host = 'localhost', port = null) {
+// `container` restores inside that Docker container (docker exec); host and
+// port are then unused.
+export async function restoreDatabase(backupPath, dbType, dbName, user = null, password = null, host = 'localhost', port = null, container = null) {
     return this.request('/backups/restore/database', {
         method: 'POST',
-        body: { backup_path: backupPath, db_type: dbType, db_name: dbName, user, password, host, port }
+        body: { backup_path: backupPath, db_type: dbType, db_name: dbName, user, password, host, port, container }
     });
 }
 
