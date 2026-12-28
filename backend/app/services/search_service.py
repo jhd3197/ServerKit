@@ -305,7 +305,8 @@ class SearchService:
                 raise StopIteration
             from app.services.managed_database_service import ManagedDatabaseService
             matched = 0
-            for mdb in ManagedDatabaseService.list(workspace_id=ws_id):
+            for mdb in ManagedDatabaseService.list(
+                    workspace_ids=WorkspaceService.list_scope(user, ws_id)):
                 if matched >= per_type_cap:
                     break
                 haystack = ' '.join(filter(None, [mdb.name, mdb.engine, mdb.host])).lower()

@@ -134,11 +134,21 @@ export default function useFileActions({
 
     const openRenameModal = (entry) => setDialog({ kind: 'rename', entry });
     const openPermissionsModal = (entry) => setDialog({ kind: 'permissions', entry });
-    const handleDownload = (entry) => {
-        if (!remoteGuard('download')) fileApi.download(entry);
+    const handleDownload = async (entry) => {
+        if (remoteGuard('download')) return;
+        try {
+            await fileApi.download(entry);
+        } catch (error) {
+            toast.error(
+                t('app.fileManager.failed2', "Couldn't do that. {{message}}", {
+                    message: errorReason(error),
+                }),
+            );
+        }
     };
-    const downloadSelected = (entries) => {
-        if (!remoteGuard('download')) entries.filter(entry => !entry.is_dir).forEach(fileApi.download);
+    const downloadSelected = async (entries) => {
+        // One at a time: each file is held in memory until it is saved.
+        for (const entry of entries.filter((item) => !item.is_dir)) await handleDownload(entry);
     };
 
     return {

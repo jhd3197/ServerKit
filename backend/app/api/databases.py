@@ -790,7 +790,9 @@ def _workspace_id():
 @jwt_required()
 def list_managed_databases():
     """List tracked databases (credentials masked)."""
-    rows = ManagedDatabaseService.list(workspace_id=_workspace_id())
+    from app.services.workspace_service import WorkspaceService
+    rows = ManagedDatabaseService.list(
+        WorkspaceService.list_scope(get_current_user(), _workspace_id()))
     return jsonify({'databases': [r.to_dict() for r in rows]}), 200
 
 
@@ -856,8 +858,12 @@ def adopt_managed_database():
 @jwt_required()
 def get_managed_database(managed_id):
     """Detail + a best-effort live-sync state (does the DB still exist?)."""
+    from app.services.workspace_service import WorkspaceService
     managed = ManagedDatabaseService.get(managed_id)
-    if not managed:
+    scope = WorkspaceService.list_scope(get_current_user())
+    # Same rows as the list: another workspace's database reads as missing.
+    if not managed or not (scope is None or managed.workspace_id is None
+                           or managed.workspace_id in scope):
         raise not_found('database')
     data = managed.to_dict()
     data['sync'] = ManagedDatabaseService.sync_state(managed)

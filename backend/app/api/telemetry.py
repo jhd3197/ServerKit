@@ -6,13 +6,17 @@ from flask_jwt_extended import jwt_required, get_jwt_identity
 from sqlalchemy import func
 
 from app.api._query import PageQuery
-from app import db
-from app.middleware.rbac import admin_required
+from app.middleware.rbac import admin_required, get_current_user
 from app.models.system_event import SystemEvent
 from app.services.telemetry_service import TelemetryService
 from app.api._request import json_object
 
 telemetry_bp = Blueprint('telemetry', __name__)
+
+
+def _visible():
+    """The events the caller may read. Every read route below starts here."""
+    return TelemetryService.visible_events(get_current_user())
 
 
 @telemetry_bp.route('/events', methods=['GET'])
@@ -43,6 +47,7 @@ def list_events():
         start_date=start_date,
         end_date=end_date,
         message_query=message_query,
+        base=_visible(),
     )
 
     return jsonify({
@@ -58,7 +63,7 @@ def list_events():
 @jwt_required()
 def get_event(event_id):
     """Get a single system event by ID."""
-    event = TelemetryService.get_event_by_id(event_id)
+    event = TelemetryService.get_event_by_id(event_id, base=_visible())
     if not event:
         return jsonify({'error': 'Event not found'}), 404
     return jsonify(event.to_dict(include_payload=True)), 200
@@ -69,7 +74,8 @@ def get_event(event_id):
 def get_events_by_correlation(correlation_id):
     """Get all events sharing a correlation ID."""
     limit = request.args.get('limit', 100, type=int)
-    events = TelemetryService.get_events_by_correlation(correlation_id, limit=limit)
+    events = TelemetryService.get_events_by_correlation(
+        correlation_id, limit=limit, base=_visible())
     return jsonify({
         'correlation_id': correlation_id,
         'events': [event.to_dict(include_payload=True) for event in events],
@@ -82,8 +88,8 @@ def get_stats():
     """Get telemetry aggregate stats."""
     hours = request.args.get('hours', 24, type=int)
     source = request.args.get('source') or None
-    stats = TelemetryService.get_stats(hours=hours, source=source)
-    stats['recent_event_types'] = TelemetryService.get_recent_event_types()
+    stats = TelemetryService.get_stats(hours=hours, source=source, base=_visible())
+    stats['recent_event_types'] = TelemetryService.get_recent_event_types(base=_visible())
     return jsonify(stats), 200
 
 
@@ -91,7 +97,7 @@ def get_stats():
 @jwt_required()
 def list_sources():
     """Return all distinct event sources."""
-    sources = (db.session.query(SystemEvent.source)
+    sources = (_visible().with_entities(SystemEvent.source)
                .distinct()
                .order_by(SystemEvent.source)
                .all())
@@ -103,7 +109,7 @@ def list_sources():
 def list_event_types():
     """Return all distinct event types, optionally filtered by source."""
     source = request.args.get('source') or None
-    query = db.session.query(SystemEvent.event_type).distinct()
+    query = _visible().with_entities(SystemEvent.event_type).distinct()
     if source:
         query = query.filter(SystemEvent.source == source)
     types = query.order_by(SystemEvent.event_type).all()

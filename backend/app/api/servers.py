@@ -113,6 +113,21 @@ def _get_operable_server(server_id):
     return server
 
 
+def _get_server_for_secret_read(server_id):
+    """The server, for a read that returns what its apps keep secret:
+    container env vars and logs, service logs, file contents.
+
+    Being able to see a server is not enough (GHSA-886x-9wmh-crj3). The caller
+    needs the same standing as for operating it, so a read-only account and a
+    workspace `viewer` are both refused. A developer passes: they already hold
+    a terminal and file write on the servers they operate."""
+    from app.services.workspace_service import WorkspaceService
+    server = _get_operable_server(server_id)
+    if not WorkspaceService.can_write_in_workspace(get_current_user(), server.workspace_id):
+        raise PermissionDeniedError('Read-only access does not include logs, files or container details')
+    return server
+
+
 def _get_operable_alert(alert_id):
     """The security alert, if the current user may act on it; 404 otherwise.
 
@@ -363,8 +378,8 @@ def list_servers():
     status = request.args.get('status')
     tag = request.args.get('tag')
 
-    # Workspace-aware scoping (#33). Servers are global today, so with no workspace
-    # context this stays unfiltered; with a workspace context it filters to it.
+    # Workspace-aware scoping (#33): the servers the caller may operate, narrowed
+    # to the active workspace when there is one.
     from app.models import User
     from app.services.workspace_service import WorkspaceService
     user = get_current_user()
@@ -372,7 +387,6 @@ def list_servers():
         user, request.headers.get('X-Workspace-Id') or request.args.get('workspace_id'))
     query = WorkspaceService.scope_query(Server.query, Server, user,
                                          workspace_id=ws_id, owner_attr=None)
-    query = WorkspaceService.filter_accessible_servers(query, user)
 
     if group_id:
         query = query.filter_by(group_id=group_id)
@@ -1067,7 +1081,10 @@ def get_servers_overview():
 @servers_bp.route('/<server_id>/commands', methods=['GET'])
 @jwt_required()
 def get_command_history(server_id):
-    """Get command history for a server"""
+    """Get command history for a server.
+
+    Parameters and results are for admins only: they hold whatever anyone sent
+    to or read from the server, file contents and passwords included."""
     _get_operable_server(server_id)
 
     limit = request.args.get('limit', 50, type=int)
@@ -1077,7 +1094,11 @@ def get_command_history(server_id):
         .limit(limit)\
         .all()
 
-    return jsonify([c.to_dict() for c in commands])
+    history = [c.to_dict() for c in commands]
+    if not get_current_user().is_admin:
+        for entry in history:
+            entry.update(command_data=None, result=None, error=None)
+    return jsonify(history)
 
 
 # ==================== Permission Profiles ====================

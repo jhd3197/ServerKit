@@ -162,7 +162,8 @@ def provider_disconnect(kind, connection_id):
 @connections_bp.route('/registries', methods=['GET'])
 @auth_required()
 def list_registries():
-    registries = ContainerRegistryService.list_registries(workspace_id=_workspace_id())
+    registries = ContainerRegistryService.list_registries(
+        WorkspaceService.list_scope(get_current_user(), _workspace_id()))
     return jsonify({'registries': [r.to_dict() for r in registries]})
 
 

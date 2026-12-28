@@ -33,10 +33,12 @@ class SecretVaultService:
     """Manage encrypted secret vaults."""
 
     @classmethod
-    def list_vaults(cls, workspace_id: int = None) -> List[Dict]:
+    def list_vaults(cls, workspace_ids: Optional[List[int]]) -> List[Dict]:
+        """Vaults in *workspace_ids*; None means every vault (see
+        WorkspaceService.list_scope)."""
         query = SecretVault.query
-        if workspace_id is not None:
-            query = query.filter(SecretVault.workspace_id == workspace_id)
+        if workspace_ids is not None:
+            query = query.filter(SecretVault.workspace_id.in_(workspace_ids))
         return [v.to_dict() for v in query.order_by(SecretVault.name).all()]
 
     @classmethod

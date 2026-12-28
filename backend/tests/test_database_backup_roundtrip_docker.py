@@ -126,8 +126,11 @@ def _start_database(engine):
                         '-e', initial, *image, env=env).stdout.strip()
 
     def execute(database, sql, check=True):
-        client = (['mysql', '-N', '-B', '-u', user, database, '-e', sql] if mysql else
-                  ['psql', '-At', '-v', 'ON_ERROR_STOP=1', '-U', user, '-d', database, '-c', sql])
+        # Over TCP: both images initialise with a temporary, socket-only server
+        # and then restart, so a socket probe can pass just before it goes away.
+        client = (['mysql', '-N', '-B', '-u', user, '-h', HOST, database, '-e', sql] if mysql else
+                  ['psql', '-At', '-v', 'ON_ERROR_STOP=1', '-U', user, '-h', HOST,
+                   '-d', database, '-c', sql])
         return _docker('exec', '-e', password_var, container, *client, env=env, check=check)
 
     deadline = time.monotonic() + 90

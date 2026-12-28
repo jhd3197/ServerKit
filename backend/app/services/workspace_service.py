@@ -53,6 +53,19 @@ class WorkspaceService:
         return [w.id for w in WorkspaceService.list_workspaces(user_id=user.id)]
 
     @staticmethod
+    def list_scope(user, workspace_id=None):
+        """Workspace ids a list route must filter by, or None for "no filter".
+
+        Only an admin with no active workspace gets None. Passing the raw
+        result of ``resolve_workspace_id`` to a service reads "no context" as
+        "everything", which showed every account all workspaces' rows
+        (GHSA-86r4-whpw-5qjq). ``workspace_id`` must already be resolved.
+        """
+        if workspace_id is None and user.is_admin:
+            return None
+        return WorkspaceService.visible_workspace_ids(user, workspace_id)
+
+    @staticmethod
     def resolve_workspace_id(user, requested):
         """Resolve an optionally-requested workspace context to a usable workspace
         id, or None for "no active context".
@@ -87,8 +100,10 @@ class WorkspaceService:
           rows explicitly shared with them via a per-resource grant (#33) when
           grant_resource_type is given (e.g. 'application'). A workspace context
           then narrows *within* that set.
-        - admin, or a global resource (owner_attr=None, e.g. servers) -> no owner
-          filter; today's behavior (admin sees all; servers are global).
+        - admin, or a resource with no owner (owner_attr=None) -> no owner filter.
+        - non-admin + servers -> only the ones can_access_server allows. Left to
+          the callers, search and the assistant forgot it and listed the name and
+          address of every workspace's servers.
         - workspace context active -> additionally filter to that workspace.
 
         It still only ever NARROWS the global/admin view; for non-admins it widens
@@ -104,6 +119,8 @@ class WorkspaceService:
                 query = query.filter(db.or_(own, model.id.in_(granted))) if granted else query.filter(own)
             else:
                 query = query.filter(own)
+        if model.__tablename__ == 'servers':
+            query = WorkspaceService.filter_accessible_servers(query, user)
         if workspace_id is not None:
             query = query.filter(model.workspace_id == workspace_id)
         return query
