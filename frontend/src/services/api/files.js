@@ -1,4 +1,5 @@
 // File manager, FTP, Git server, domains, DNS zones, status pages
+import { downloadBlob } from '../../utils/downloadBlob.js';
 
 // File Manager endpoints
 export async function browseFiles(path = '/home', showHidden = false) {
@@ -92,10 +93,11 @@ export async function getFileTypeBreakdown(path = '/home', maxDepth = 3) {
     return this.request(`/files/type-breakdown?${params}`);
 }
 
+// Fetched with the Authorization header, never by opening a URL that carries
+// the token: nginx and gunicorn log every URL, and whoever reads those logs
+// could sign in as the person who clicked (GHSA-f222-58mp-4qjr).
 export async function downloadFile(path) {
-    const token = this.getToken();
-    const url = `${this.baseUrl}/files/download?path=${encodeURIComponent(path)}`;
-    window.open(`${url}&token=${encodeURIComponent(token)}`, '_blank');
+    downloadBlob(await this.getFileBlob(path), path.split('/').pop());
 }
 
 export async function getFileBlob(path) {
