@@ -217,6 +217,14 @@ authorization decision — `@jwt_required()` alone is never sufficient
   caller with `get_current_user()`, never `get_jwt_identity()` (which raises for
   an API-key request).
 
+**Reads** need the same care: a sign-in says who is asking, not what they may
+see. Filter lists with `WorkspaceService.list_scope()` (never pass the raw
+result of `resolve_workspace_id()`, where `None` means "no context", to a
+service that reads `None` as "no filter"), and gate a single row by the resource
+it belongs to. `backend/tests/test_cross_workspace_read_sweep.py` calls every GET
+route as an outsider and fails if another workspace's data comes back; add a
+marked row there when you add a workspace-owned table.
+
 When in doubt: admin-only for panel-wide resources, `@developer_required` for
 operational actions, the file's own inline ownership helper for user data.
 

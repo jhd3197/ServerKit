@@ -6,7 +6,7 @@ recycle_bin_service, so adding a soft-deletable model needs no change here.
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required, get_jwt_identity
 
-from app.middleware.rbac import admin_required
+from app.middleware.rbac import admin_required, require_admin_user
 from app.exceptions import NotFoundError
 from app.services import recycle_bin_service
 from app.api._request import json_object
@@ -17,6 +17,8 @@ recycle_bin_bp = Blueprint('recycle_bin', __name__)
 @recycle_bin_bp.route('', methods=['GET'])
 @jwt_required()
 def list_deleted():
+    # Admin-only like restore and purge: the bin spans every workspace.
+    require_admin_user()
     """Everything currently in the bin, newest deletion first."""
     kind = request.args.get('kind', '').strip() or None
     if kind and kind not in recycle_bin_service.registered_kinds():

@@ -2,7 +2,7 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 from app.services.cache_service import CacheService
 from app.jobs.service import JobService
-from app.middleware.rbac import get_current_user
+from app.middleware.rbac import get_current_user, require_admin_user
 
 performance_bp = Blueprint('performance', __name__)
 
@@ -39,6 +39,8 @@ def list_jobs():
 @performance_bp.route('/jobs/<job_id>', methods=['GET'])
 @jwt_required()
 def get_job(job_id):
+    # Admin-only like its siblings: the payload is whatever the job was given.
+    require_admin_user()
     job = JobService.get(job_id)
     if not job:
         return jsonify({'error': 'Job not found'}), 404
