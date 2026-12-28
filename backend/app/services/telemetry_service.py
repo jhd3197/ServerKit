@@ -134,12 +134,33 @@ class TelemetryService:
     # ------------------------------------------------------------------
     # Query
     # ------------------------------------------------------------------
+    @staticmethod
+    def visible_events(user):
+        """The events *user* may read, as a query the methods below accept as
+        ``base``.
+
+        Admins read everything. Everyone else reads the events of their
+        workspaces and the ones they caused, never the audit trail, which is
+        admin-only on its own page (GHSA-86r4-whpw-5qjq). An event with no
+        workspace is admin-only as well: most emitters cannot name one, so
+        "belongs to nobody" says nothing about who may see it.
+        """
+        if user.is_admin:
+            return SystemEvent.query
+        from app.services.workspace_service import WorkspaceService
+        return SystemEvent.query.filter(
+            SystemEvent.source != SystemEvent.SOURCE_AUDIT,
+            db.or_(
+                SystemEvent.actor_user_id == user.id,
+                SystemEvent.workspace_id.in_(WorkspaceService.visible_workspace_ids(user)),
+            ))
+
     @classmethod
     def get_events(cls, page=1, per_page=50, source=None, event_type=None, severity=None,
                    resource_type=None, resource_id=None, correlation_id=None,
-                   start_date=None, end_date=None, message_query=None):
+                   start_date=None, end_date=None, message_query=None, base=None):
         """Query system events with filters and pagination."""
-        query = SystemEvent.query.order_by(SystemEvent.timestamp.desc())
+        query = (base or SystemEvent.query).order_by(SystemEvent.timestamp.desc())
 
         if source:
             query = query.filter(SystemEvent.source == source)
@@ -163,14 +184,14 @@ class TelemetryService:
         return query.paginate(page=page, per_page=per_page, error_out=False)
 
     @classmethod
-    def get_event_by_id(cls, event_id):
+    def get_event_by_id(cls, event_id, base=None):
         """Get a single event by ID."""
-        return db.session.get(SystemEvent, event_id)
+        return (base or SystemEvent.query).filter(SystemEvent.id == event_id).first()
 
     @classmethod
-    def get_events_by_correlation(cls, correlation_id, limit=100):
+    def get_events_by_correlation(cls, correlation_id, limit=100, base=None):
         """Get all events sharing a correlation ID, oldest first."""
-        return (SystemEvent.query
+        return ((base or SystemEvent.query)
                 .filter_by(correlation_id=correlation_id)
                 .order_by(SystemEvent.timestamp.asc())
                 .limit(limit)
@@ -180,10 +201,10 @@ class TelemetryService:
     # Stats
     # ------------------------------------------------------------------
     @classmethod
-    def get_stats(cls, hours=24, source=None):
+    def get_stats(cls, hours=24, source=None, base=None):
         """Return aggregate stats for the given time window."""
         cutoff = datetime.utcnow() - timedelta(hours=hours)
-        query = SystemEvent.query.filter(SystemEvent.timestamp >= cutoff)
+        query = (base or SystemEvent.query).filter(SystemEvent.timestamp >= cutoff)
         if source:
             query = query.filter(SystemEvent.source == source)
 
@@ -209,10 +230,10 @@ class TelemetryService:
         }
 
     @classmethod
-    def get_recent_event_types(cls, limit=20):
+    def get_recent_event_types(cls, limit=20, base=None):
         """Return the most common event types in the last 24 hours."""
         cutoff = datetime.utcnow() - timedelta(hours=24)
-        rows = (SystemEvent.query
+        rows = ((base or SystemEvent.query)
                 .filter(SystemEvent.timestamp >= cutoff)
                 .with_entities(SystemEvent.event_type, func.count(SystemEvent.id))
                 .group_by(SystemEvent.event_type)
