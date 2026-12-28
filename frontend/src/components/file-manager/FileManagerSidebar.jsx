@@ -15,8 +15,9 @@ import FolderTree from './FolderTree';
 
 import ServerPicker from '@/components/ServerPicker';
 import { serverTarget, targetServerId } from '@/utils/serverTarget';
+import { useAuth } from '@/contexts/useAuth';
 
-import { TREE_ROOTS } from './fileTypes';
+import { TREE_ROOTS, isAdminOnlyRoot } from './fileTypes';
 
 import { useTranslation } from 'react-i18next';
 
@@ -53,6 +54,8 @@ export default function FileManagerSidebar({
     treeLoading,
     toggleTreeExpand,
 }) {
+    const { isAdmin } = useAuth();
+    const treeRoots = isAdmin || isRemote ? TREE_ROOTS : TREE_ROOTS.filter((root) => !isAdminOnlyRoot(root));
     const getDiskColor = (percent) => {
         if (percent >= 90) return 'critical';
         if (percent >= 70) return 'warning';
@@ -214,7 +217,7 @@ export default function FileManagerSidebar({
                                 {!treeCollapsed && (
                                     <div className="sidebar-section-content tree-content">
                                         <FolderTree
-                                            roots={TREE_ROOTS}
+                                            roots={treeRoots}
                                             expanded={treeExpanded}
                                             treeCache={treeCache}
                                             treeLoading={treeLoading}

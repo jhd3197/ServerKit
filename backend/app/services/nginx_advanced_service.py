@@ -1,5 +1,6 @@
 import os
 import logging
+from app.exceptions import ValidationError
 from app.services.nginx_service import NginxService
 from app.utils.system import run_unprivileged
 
@@ -19,9 +20,19 @@ class NginxAdvancedService:
     SITES_AVAILABLE = NginxService.SITES_AVAILABLE
     SITES_ENABLED = NginxService.SITES_ENABLED
 
+    LOG_TYPES = ('access', 'error')
+
+    @staticmethod
+    def _is_plain_name(domain):
+        """Whether *domain* is a bare filename. Every method here joins it onto
+        a directory, so ../ must never get that far."""
+        return bool(domain) and os.path.basename(domain) == domain and domain not in ('.', '..')
+
     @staticmethod
     def get_proxy_rules(domain):
         """Get reverse proxy rules for a virtual host."""
+        if not NginxAdvancedService._is_plain_name(domain):
+            return {'error': 'Config not found'}
         conf_path = os.path.join(NginxAdvancedService.SITES_AVAILABLE, domain)
         if not os.path.isfile(conf_path):
             return {'error': 'Config not found'}
@@ -51,7 +62,7 @@ class NginxAdvancedService:
         # `domain` is joined onto SITES_AVAILABLE below — refuse anything that
         # is not a plain filename so ../ can't turn this into an arbitrary
         # file read (the API layer gates admins, but never trust one layer).
-        if not domain or os.path.basename(domain) != domain or domain in ('.', '..'):
+        if not NginxAdvancedService._is_plain_name(domain):
             return {'error': 'invalid domain'}
         conf_path = os.path.join(NginxAdvancedService.SITES_AVAILABLE, domain)
         old_config = ''
@@ -81,11 +92,14 @@ class NginxAdvancedService:
     @staticmethod
     def get_vhost_logs(domain, log_type='access', lines=100):
         """Get access or error log for a virtual host."""
+        # Both values end up in a path, and os.path.join drops the directory
+        # when the second part is absolute: type=/var/log/auth opened auth.log.
+        if log_type not in NginxAdvancedService.LOG_TYPES:
+            raise ValidationError('type must be one of: access, error')
+        if not NginxAdvancedService._is_plain_name(domain):
+            raise ValidationError('Invalid domain')
         log_dir = '/var/log/nginx'
-        if log_type == 'error':
-            log_file = os.path.join(log_dir, f'{domain}.error.log')
-        else:
-            log_file = os.path.join(log_dir, f'{domain}.access.log')
+        log_file = os.path.join(log_dir, f'{domain}.{log_type}.log')
 
         if not os.path.isfile(log_file):
             # Fallback to default logs

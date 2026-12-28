@@ -23,6 +23,8 @@ else:
     # Use Windows-specific logic or a placeholder
     grp = None 
 
+from flask import has_request_context
+
 from app import paths
 from app.exceptions import (
     ConflictError,
@@ -72,6 +74,13 @@ class FileService:
     # effect while it is also inside ALLOWED_ROOTS.
     READ_ONLY_ROOTS = ['/etc/nginx']
 
+    # Roots only an admin reaches, whatever files.* grants. Host logs hold
+    # sign-ins, every site's visitors and the URLs they opened, tokens
+    # included. app/api/logs.py serves them to admins only; without this the
+    # file manager was a second door to the same files for any account with
+    # files.read, the default viewer role among them (GHSA-f222-58mp-4qjr).
+    ADMIN_ONLY_ROOTS = ['/var/log']
+
     # Panel-internal directories that must NEVER be reachable through the file
     # manager, for any role. The backend .env (JWT_SECRET_KEY, encryption key,
     # DB creds), the SQLite instance dir and the generated deploy config all
@@ -105,13 +114,28 @@ class FileService:
     # Maximum file size for upload (100MB)
     MAX_UPLOAD_SIZE = 100 * 1024 * 1024
 
+    @staticmethod
+    def _caller_is_admin() -> bool:
+        """Whether the current request comes from an admin. Work outside a
+        request (jobs, CLI) is the panel itself."""
+        if not has_request_context():
+            return True
+        from app.middleware.rbac import get_current_user
+        user = get_current_user()
+        return bool(user and user.is_admin)
+
     @classmethod
     def is_path_allowed(cls, path: str) -> bool:
-        """Check if path is within allowed directories and not panel-internal."""
+        """Check if path is within allowed directories, not panel-internal, and
+        open to the caller."""
         try:
             real_path = os.path.realpath(path)
             if any(real_path == root or real_path.startswith(root + os.sep)
                    for root in cls.PROTECTED_ROOTS):
+                return False
+            if (any(real_path == root or real_path.startswith(root + os.sep)
+                    for root in cls.ADMIN_ONLY_ROOTS)
+                    and not cls._caller_is_admin()):
                 return False
             return any(real_path == root or real_path.startswith(root + os.sep)
                        for root in cls.ALLOWED_ROOTS)
