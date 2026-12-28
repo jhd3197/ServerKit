@@ -74,11 +74,13 @@ class ManagedDatabaseService:
         return cls._upsert(engine, name, host=host, origin='adopted', **kwargs)
 
     @classmethod
-    def list(cls, workspace_id=None):
+    def list(cls, workspace_ids=None):
+        """Tracked databases in *workspace_ids* plus the unassigned ones; None
+        means every database (see WorkspaceService.list_scope)."""
         q = ManagedDatabase.query_active()
-        if workspace_id is not None:
+        if workspace_ids is not None:
             q = q.filter(db.or_(
-                ManagedDatabase.workspace_id == workspace_id,
+                ManagedDatabase.workspace_id.in_(workspace_ids),
                 ManagedDatabase.workspace_id.is_(None),
             ))
         return q.order_by(ManagedDatabase.created_at.desc()).all()

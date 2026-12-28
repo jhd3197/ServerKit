@@ -5,7 +5,7 @@ import re
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import db
-from app.middleware.rbac import admin_required
+from app.middleware.rbac import admin_required, get_current_user
 from app.models import Domain, Application, User
 from app.services.nginx_service import NginxService
 from app.services.ssl_service import SSLService, get_acme_contact, remember_acme_contact
@@ -120,13 +120,9 @@ def get_domains():
     }), 200
 
 
-@domains_bp.route('/<int:domain_id>', methods=['GET'])
-@jwt_required()
-def get_domain(domain_id):
-    current_user_id = get_jwt_identity()
-    user = User.query.get(current_user_id)
+def _get_readable_domain(domain_id):
+    """The domain, if the current user may see the service it belongs to."""
     domain = Domain.query_active().filter_by(id=domain_id).first()
-
     if not domain:
         raise not_found('domain')
 
@@ -136,8 +132,15 @@ def get_domain(domain_id):
     app = Application.query_active().filter_by(id=domain.application_id).first()
     if not app:
         raise not_found('domain')
-    if not ResourceGrantService.can_access_app(user, app):
+    if not ResourceGrantService.can_access_app(get_current_user(), app):
         raise permission_denied()
+    return domain
+
+
+@domains_bp.route('/<int:domain_id>', methods=['GET'])
+@jwt_required()
+def get_domain(domain_id):
+    domain = _get_readable_domain(domain_id)
 
     return jsonify({'domain': domain.to_dict()}), 200
 
@@ -500,9 +503,7 @@ def verify_domain(domain_id):
     )
     from app.services.site_domain_service import SiteDomainService
 
-    domain = Domain.query_active().filter_by(id=domain_id).first()
-    if not domain:
-        raise not_found('domain')
+    domain = _get_readable_domain(domain_id)
 
     try:
         ips = _resolve_host_ips(domain.name)

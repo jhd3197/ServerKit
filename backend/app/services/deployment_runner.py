@@ -37,6 +37,14 @@ class DeploymentPlanRunner:
         # compatibility with the 98ad048 code.
         self.stream = RunLogStream.for_job(job)
 
+    def _event_owner(self) -> Dict[str, Any]:
+        """Who this job's events belong to, so people other than admins can
+        find their own deployments in the event stream."""
+        return {
+            'actor_user_id': self.job.requested_by,
+            'workspace_id': self.job.app.workspace_id if self.job.app else None,
+        }
+
     @property
     def is_remote(self) -> bool:
         return bool(self.job.target_server_id)
@@ -65,6 +73,7 @@ class DeploymentPlanRunner:
                 resource_type='deployment_job',
                 resource_id=self.job.id,
                 correlation_id=self.correlation_id,
+                **self._event_owner(),
                 payload={
                     'job_id': self.job.id,
                     'kind': self.job.kind,
@@ -89,6 +98,7 @@ class DeploymentPlanRunner:
                     resource_type='deployment_job',
                     resource_id=self.job.id,
                     correlation_id=self.correlation_id,
+                    **self._event_owner(),
                     payload={'job_id': self.job.id, 'step_index': index, 'step_name': name},
                     commit=False,
                 )
@@ -123,6 +133,7 @@ class DeploymentPlanRunner:
                 resource_type='deployment_job',
                 resource_id=self.job.id,
                 correlation_id=self.correlation_id,
+                **self._event_owner(),
                 payload={'job_id': self.job.id, 'kind': self.job.kind, 'total_steps': len(steps)},
                 commit=False,
             )
@@ -153,6 +164,7 @@ class DeploymentPlanRunner:
                     resource_type='deployment_job',
                     resource_id=self.job.id,
                     correlation_id=self.correlation_id,
+                    **self._event_owner(),
                     payload={
                         'job_id': self.job.id,
                         'kind': self.job.kind,

@@ -22,10 +22,12 @@ class WebhookGatewayService:
     """Receive, inspect, route, and replay inbound webhooks."""
 
     @classmethod
-    def list_endpoints(cls, workspace_id: int = None) -> List[Dict]:
+    def list_endpoints(cls, workspace_ids: Optional[List[int]]) -> List[Dict]:
+        """Endpoints in *workspace_ids*; None means every endpoint (see
+        WorkspaceService.list_scope)."""
         query = WebhookEndpoint.query
-        if workspace_id is not None:
-            query = query.filter(WebhookEndpoint.workspace_id == workspace_id)
+        if workspace_ids is not None:
+            query = query.filter(WebhookEndpoint.workspace_id.in_(workspace_ids))
         return [e.to_dict() for e in query.order_by(WebhookEndpoint.name).all()]
 
     @classmethod

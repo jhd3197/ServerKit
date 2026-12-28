@@ -204,3 +204,31 @@ def test_no_fleet_read_route_leaks_a_foreign_server(app, client, setup):
             if found:
                 leaks.append(f'GET {url} -> {resp.status_code} {found}')
     assert not leaks, '\n'.join(leaks)
+
+
+def test_search_and_the_assistant_list_only_operable_servers(app, client, db_session):
+    """Both scoped servers with scope_query(), which left them unfiltered, so
+    they named every workspace's servers and their addresses."""
+    from app.services.ai_tools_builtin import list_servers, tool_caller
+    from app.services.workspace_service import WorkspaceService
+    owner = make_user(db_session, 'sq_owner')
+    outsider = make_user(db_session, 'sq_outsider', 'viewer')
+    admin = make_user(db_session, 'sq_admin', 'admin')
+    ws = WorkspaceService.create_workspace({'name': 'SQ'}, owner.id)
+    make_server(db_session, name='sqbox-private', ip_address='203.0.113.7', workspace_id=ws.id)
+    make_server(db_session, name='sqbox-open')
+
+    def searched(user):
+        resp = client.get('/api/v1/search?q=sqbox', headers=headers_for(user))
+        return {row['label'] for row in resp.get_json()['results']}
+
+    def told(user):
+        token = tool_caller.set(user)
+        try:
+            return {row['name'] for row in list_servers()} & {'sqbox-private', 'sqbox-open'}
+        finally:
+            tool_caller.reset(token)
+
+    for sees in (searched, told):
+        assert sees(outsider) == {'sqbox-open'}
+        assert sees(owner) == sees(admin) == {'sqbox-private', 'sqbox-open'}

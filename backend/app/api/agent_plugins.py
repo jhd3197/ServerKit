@@ -153,6 +153,8 @@ def bulk_install_plugin(plugin_id):
 @agent_plugins_bp.route('/<int:plugin_id>/installations', methods=['GET'])
 @jwt_required()
 def get_plugin_installations(plugin_id):
+    # Install details include the plugin's private configuration.
+    require_admin_user()
     installs = AgentPluginService.get_plugin_installations(plugin_id)
     return jsonify({'installations': [i.to_dict() for i in installs]})
 
@@ -160,6 +162,8 @@ def get_plugin_installations(plugin_id):
 @agent_plugins_bp.route('/installs/<int:install_id>', methods=['GET'])
 @jwt_required()
 def get_install(install_id):
+    # Install details include the plugin's private configuration.
+    require_admin_user()
     install = AgentPluginService.get_install(install_id)
     if not install:
         return jsonify({'error': 'Installation not found'}), 404

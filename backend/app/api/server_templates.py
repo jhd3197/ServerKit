@@ -135,8 +135,11 @@ def bulk_assign(template_id):
 @server_templates_bp.route('/<int:template_id>/assignments', methods=['GET'])
 @jwt_required()
 def get_assignments(template_id):
+    from app.services.workspace_service import WorkspaceService
+    # Each row names a server and its drift, so only the caller's own servers.
+    allowed = {s.id for s in WorkspaceService.accessible_servers(get_current_user())}
     assignments = ServerTemplateService.get_template_assignments(template_id)
-    return jsonify({'assignments': [a.to_dict() for a in assignments]})
+    return jsonify({'assignments': [a.to_dict() for a in assignments if a.server_id in allowed]})
 
 
 @server_templates_bp.route('/assignments/<int:assignment_id>', methods=['DELETE'])
