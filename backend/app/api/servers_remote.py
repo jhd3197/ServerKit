@@ -13,7 +13,8 @@ from app.services.remote_command_dispatcher import dispatch_agent_command
 from app.exceptions import field_required
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from flask import jsonify, request
-from app.api.servers import _agent_failure_status, _get_operable_server, servers_bp
+from app.api.servers import (
+    _agent_failure_status, _get_operable_server, _get_server_for_secret_read, servers_bp)
 from app.api._request import json_object
 
 
@@ -448,7 +449,7 @@ def remote_services_daemon_reload(server_id):
 @servers_bp.route('/<server_id>/services/<unit>/logs', methods=['GET'])
 @jwt_required()
 def remote_services_logs(server_id, unit):
-    _get_operable_server(server_id)
+    _get_server_for_secret_read(server_id)
     user_id = get_jwt_identity()
     try:
         lines = int(request.args.get('lines', 200))
@@ -615,7 +616,7 @@ def remote_file_browse(server_id):
 @servers_bp.route('/<server_id>/files/read', methods=['GET'])
 @jwt_required()
 def remote_file_read(server_id):
-    _get_operable_server(server_id)
+    _get_server_for_secret_read(server_id)
     user_id = get_jwt_identity()
     path = request.args.get('path')
     if not path:

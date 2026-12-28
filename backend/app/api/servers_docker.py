@@ -6,7 +6,8 @@ from app.middleware.rbac import developer_required, get_current_user
 from app.exceptions import field_required
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from flask import jsonify, request
-from app.api.servers import _agent_failure_status, _get_operable_server, servers_bp
+from app.api.servers import (
+    _agent_failure_status, _get_operable_server, _get_server_for_secret_read, servers_bp)
 from app.api._request import json_object
 
 
@@ -40,8 +41,8 @@ def list_remote_containers(server_id):
 @servers_bp.route('/<server_id>/docker/containers/<container_id>', methods=['GET'])
 @jwt_required()
 def inspect_remote_container(server_id, container_id):
-    """Inspect a container on a remote server"""
-    _get_operable_server(server_id)
+    """Inspect a container on a remote server (the output includes its env vars)"""
+    _get_server_for_secret_read(server_id)
     user_id = get_jwt_identity()
 
     result = RemoteDockerService.inspect_container(server_id, container_id, user_id=user_id)
@@ -148,7 +149,7 @@ def get_remote_container_logs(server_id, container_id):
         since: Show logs since timestamp
         timestamps: Include timestamps (default true)
     """
-    _get_operable_server(server_id)
+    _get_server_for_secret_read(server_id)
     user_id = get_jwt_identity()
     tail = request.args.get('tail', '100')
     since = request.args.get('since')

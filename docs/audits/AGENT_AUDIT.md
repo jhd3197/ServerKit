@@ -426,8 +426,11 @@ docs.
 
 ## Appendix A — Authorization map (server routes)
 
-Reads are `@jwt_required()` (any active user incl. viewer); writes are
-`@developer_required`; fleet ops are `@admin_required`. **Unauthenticated by
+Reads are `@jwt_required()` (any active user incl. viewer), limited to the
+servers the caller may operate; container details, container and service logs
+and file contents also need write standing in the server's workspace
+(`_get_server_for_secret_read`). Writes are `@developer_required`; fleet ops are
+`@admin_required`. **Unauthenticated by
 design:** `/register` (token-gated, `5/min`), `/install.sh`, `/install.ps1`,
 `/agent/version`, `/agent/version/check`, `/agent/download/<os>/<arch>` (302 →
 GitHub), `/agent/checksums`. **Authz outliers:** `/<id>/agent/update` is
