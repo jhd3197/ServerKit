@@ -90,6 +90,24 @@ def test_outsider_still_resolves_inside_their_own_workspace(client, variables):
 # plaintext, and the result used to be masked only by the referring variable's
 # own flag. A plain variable holding `{{group.SOME_SECRET}}` read it back.
 
+def test_tags_are_read_like_the_resource_they_describe(client, variables):
+    """`/shared/tags` listed any resource's tags, and every resource carrying a
+    tag, to any account."""
+    from app.services.shared_resource_service import SharedResourceService
+    for app_id in (variables['app_a'], variables['app_b']):
+        SharedResourceService.add_tag('application', app_id, 'v893-prod')
+    on_a = {'resource_type': 'application', 'resource_id': variables['app_a']}
+    assert _resolved(client, variables['outsider'], 'tags', **on_a).status_code == 403
+    assert _resolved(client, variables['member'], 'tags', **on_a).status_code == 200
+
+    def tagged(who):
+        rows = _resolved(client, variables[who], 'tags', tag='v893-prod').get_json()['resources']
+        return sorted(int(row['resource_id']) for row in rows)
+    assert tagged('outsider') == [variables['app_b']]
+    assert tagged('member') == [variables['app_a']]
+    assert tagged('admin') == sorted([variables['app_a'], variables['app_b']])
+
+
 @pytest.fixture
 def references(app):
     from app import db

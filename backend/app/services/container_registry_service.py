@@ -27,13 +27,13 @@ class ContainerRegistryService:
 
     # ── CRUD ──
     @staticmethod
-    def list_registries(workspace_id=None):
-        """All registries visible in a workspace: the workspace's own plus every
-        global (``workspace_id IS NULL``) one. No workspace context => all."""
+    def list_registries(workspace_ids=None):
+        """Registries in *workspace_ids* plus every global (``workspace_id IS
+        NULL``) one; None means all of them (see WorkspaceService.list_scope)."""
         q = ContainerRegistry.query
-        if workspace_id is not None:
+        if workspace_ids is not None:
             q = q.filter(db.or_(
-                ContainerRegistry.workspace_id == workspace_id,
+                ContainerRegistry.workspace_id.in_(workspace_ids),
                 ContainerRegistry.workspace_id.is_(None),
             ))
         return q.order_by(ContainerRegistry.created_at.desc()).all()

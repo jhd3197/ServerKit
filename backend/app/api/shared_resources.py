@@ -169,11 +169,11 @@ def _check_resource_write(resource_type, resource_id):
 
 
 def _check_resource_read(resource_type, resource_id):
-    """Authorize reading the variables resolved FOR a target resource.
+    """Authorize reading the variables resolved FOR a target resource, or its tags.
 
     The read-side twin of ``_check_resource_write``, and it fails closed the
-    same way: the resolved set is the target's effective configuration, so the
-    caller must be able to read the target itself. Returns None when allowed,
+    same way: both describe the target, so the caller must be able to read the
+    target itself. Returns None when allowed,
     else a ``(response, status)`` tuple.
     """
     user = get_current_user()
@@ -250,11 +250,15 @@ def list_tags():
     resource_id = request.args.get('resource_id')
 
     if tag:
-        rows = SharedResourceService.list_resources_by_tag(tag, resource_type)
+        rows = [r for r in SharedResourceService.list_resources_by_tag(tag, resource_type)
+                if _check_resource_read(r.resource_type, r.resource_id) is None]
         return jsonify({'resources': [r.to_dict() for r in rows]})
 
     if not resource_type or resource_id in (None, ''):
         return _bad('resource_type and resource_id (or tag) are required')
+    denied = _check_resource_read(resource_type, resource_id)
+    if denied:
+        return denied
 
     rows = SharedResourceService.list_tags(resource_type, resource_id)
     return jsonify({'tags': [r.to_dict() for r in rows]})

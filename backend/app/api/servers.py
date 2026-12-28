@@ -378,8 +378,8 @@ def list_servers():
     status = request.args.get('status')
     tag = request.args.get('tag')
 
-    # Workspace-aware scoping (#33). Servers are global today, so with no workspace
-    # context this stays unfiltered; with a workspace context it filters to it.
+    # Workspace-aware scoping (#33): the servers the caller may operate, narrowed
+    # to the active workspace when there is one.
     from app.models import User
     from app.services.workspace_service import WorkspaceService
     user = get_current_user()
@@ -387,7 +387,6 @@ def list_servers():
         user, request.headers.get('X-Workspace-Id') or request.args.get('workspace_id'))
     query = WorkspaceService.scope_query(Server.query, Server, user,
                                          workspace_id=ws_id, owner_attr=None)
-    query = WorkspaceService.filter_accessible_servers(query, user)
 
     if group_id:
         query = query.filter_by(group_id=group_id)

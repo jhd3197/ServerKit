@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 440
+    "persistence": 436
   },
   "owners": {
     "api/admin.py": {
@@ -149,10 +149,6 @@
     "api/system.py": {
       "owner": "ServerKit backend / system domain",
       "rationale": "Legacy system controllers still cross a persistence or host-operation boundary; move each call into an app.services use case before removing it."
-    },
-    "api/telemetry.py": {
-      "owner": "ServerKit backend / telemetry domain",
-      "rationale": "Legacy telemetry controllers still cross a persistence or host-operation boundary; move each call into an app.services use case before removing it."
     },
     "api/templates.py": {
       "owner": "ServerKit backend / templates domain",
@@ -433,6 +429,8 @@
     "api/docker.py::cleanup_all_apps::persistence::db.session.delete(app)::1",
     "api/docker.py::create_docker_app::persistence::db.session.add(app)::1",
     "api/docker.py::create_docker_app::persistence::db.session.commit()::1",
+    "api/domains.py::_get_readable_domain::persistence::Application.query_active().filter_by(id=domain.application_id).first()::1",
+    "api/domains.py::_get_readable_domain::persistence::Domain.query_active().filter_by(id=domain_id).first()::1",
     "api/domains.py::create_domain::persistence::Application.query_active().filter_by(id=application_id).first()::1",
     "api/domains.py::create_domain::persistence::Domain.query_active().filter_by(application_id=application_id, is_primary=True).update({'is_primary': False}, synchronize_session=False)::1",
     "api/domains.py::create_domain::persistence::Domain.query_active().filter_by(name=name).first()::1",
@@ -453,9 +451,6 @@
     "api/domains.py::enable_ssl::persistence::Application.query_active().filter_by(id=domain.application_id).first()::1",
     "api/domains.py::enable_ssl::persistence::Domain.query_active().filter_by(id=domain_id).first()::1",
     "api/domains.py::enable_ssl::persistence::User.query.get(current_user_id)::1",
-    "api/domains.py::get_domain::persistence::Application.query_active().filter_by(id=domain.application_id).first()::1",
-    "api/domains.py::get_domain::persistence::Domain.query_active().filter_by(id=domain_id).first()::1",
-    "api/domains.py::get_domain::persistence::User.query.get(current_user_id)::1",
     "api/domains.py::get_domains::persistence::Application.query_active()::1",
     "api/domains.py::get_domains::persistence::Domain.query_active().filter(Domain.application_id.in_(app_ids)).all()::1",
     "api/domains.py::get_domains::persistence::User.query.get(current_user_id)::1",
@@ -475,7 +470,6 @@
     "api/domains.py::update_domain::persistence::Domain.query_active().filter_by(id=domain_id).first()::1",
     "api/domains.py::update_domain::persistence::User.query.get(current_user_id)::1",
     "api/domains.py::update_domain::persistence::db.session.commit()::1",
-    "api/domains.py::verify_domain::persistence::Domain.query_active().filter_by(id=domain_id).first()::1",
     "api/environments.py::create_environment::persistence::db.session.commit()::1",
     "api/files.py::upload_file::filesystem::os.makedirs(parent)::1",
     "api/git.py::_webhook_visible_to::persistence::Application.query.get(webhook.app_id)::1",
@@ -599,8 +593,6 @@
     "api/survey.py::set_management_mode::persistence::db.session.commit()::1",
     "api/system.py::get_host_snapshot_history::persistence::HostSnapshot.query.order_by(HostSnapshot.captured_at.desc(), HostSnapshot.id.desc()).limit(limit).all()::1",
     "api/system.py::get_system_notices::persistence::User.query.get(current_user_id)::1",
-    "api/telemetry.py::list_event_types::persistence::db.session.query(SystemEvent.event_type)::1",
-    "api/telemetry.py::list_sources::persistence::db.session.query(SystemEvent.source)::1",
     "api/templates.py::check_app_update::persistence::Application.query_active().filter_by(id=app_id).first()::1",
     "api/templates.py::check_app_update::persistence::User.query.get(current_user_id)::1",
     "api/templates.py::get_app_template_info::persistence::Application.query_active().filter_by(id=app_id).first()::1",

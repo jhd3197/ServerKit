@@ -4,6 +4,7 @@ from datetime import datetime
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required
 
+from app.exceptions import ValidationError
 from app.middleware.rbac import get_current_user, require_workspace_access, require_workspace_role
 from app.services.secret_vault_service import SecretService, SecretVaultService
 from app.services.webhook_gateway_service import WebhookGatewayService
@@ -32,6 +33,20 @@ def _resolve_ws():
     None rather than erroring."""
     user = get_current_user()
     return WorkspaceService.resolve_workspace_id(user, _resolve_ws_value())
+
+
+def _list_scope():
+    """Workspace filter for the list routes, matching what the single-item
+    gates below let the caller open."""
+    return WorkspaceService.list_scope(get_current_user(), _resolve_ws())
+
+
+def _owning_workspace(workspace_id):
+    """The workspace a new row goes into. Only an admin can open a row that is
+    in none, so anyone else would lose what they just created."""
+    if workspace_id is None and not get_current_user().is_admin:
+        raise ValidationError('Choose a workspace first')
+    return workspace_id
 
 
 def _json_or_form() -> dict:
@@ -101,7 +116,7 @@ def _delivery_gate(delivery_id, roles=None):
 @bp.route('/vaults', methods=['GET'])
 @jwt_required()
 def list_vaults():
-    return {'success': True, 'vaults': SecretVaultService.list_vaults(workspace_id=_resolve_ws())}
+    return {'success': True, 'vaults': SecretVaultService.list_vaults(_list_scope())}
 
 
 @bp.route('/vaults', methods=['POST'])
@@ -126,7 +141,7 @@ def create_vault():
             return {'error': 'Workspace access denied'}, 403
         workspace_id = explicit_ws
     else:
-        workspace_id = WorkspaceService.resolve_workspace_id(user, _resolve_ws_value())
+        workspace_id = _owning_workspace(_resolve_ws())
     vault = SecretVaultService.create_vault(name, description=data.get('description'),
                                             user_id=user.id, workspace_id=workspace_id)
     return {'success': True, 'vault': vault}, 201
@@ -267,7 +282,7 @@ def delete_secret(secret_id):
 @bp.route('/webhooks/endpoints', methods=['GET'])
 @jwt_required()
 def list_webhook_endpoints():
-    return {'success': True, 'endpoints': WebhookGatewayService.list_endpoints(workspace_id=_resolve_ws())}
+    return {'success': True, 'endpoints': WebhookGatewayService.list_endpoints(_list_scope())}
 
 
 @bp.route('/webhooks/endpoints', methods=['POST'])
@@ -284,7 +299,7 @@ def create_webhook_endpoint():
         filter_paths=data.get('filter_paths'),
         retry_count=data.get('retry_count', 3),
         user_id=_current_user_id(),
-        workspace_id=_resolve_ws(),
+        workspace_id=_owning_workspace(_resolve_ws()),
     )
     return {'success': True, 'endpoint': endpoint}, 201
 

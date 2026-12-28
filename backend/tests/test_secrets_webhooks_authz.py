@@ -67,6 +67,36 @@ def vault_rbac(app, scoping_rbac):
     )
 
 
+# ------------------------------- lists ----------------------------------- #
+
+@pytest.mark.parametrize('url, key', [('/api/v1/vaults', 'vaults'),
+                                      ('/api/v1/webhooks/endpoints', 'endpoints')])
+def test_lists_match_what_the_caller_can_open(client, vault_rbac, url, key):
+    """GHSA-86r4-whpw-5qjq: with no active workspace, or one the caller is not
+    in, the lists returned every workspace's rows."""
+    s = vault_rbac.s
+    for ws_header in ({}, {'X-Workspace-Id': str(s.ws_id)}, {'X-Workspace-Id': '999999'}):
+        for persona in ('ws_owner', 'member', 'viewer', 'admin'):
+            headers = getattr(vault_rbac, persona, None) or getattr(s, persona)
+            resp = client.get(url, headers={**headers, **ws_header})
+            assert [row['slug'] for row in resp.get_json()[key]] == [f'scope-{key[:-1]}'], persona
+        assert client.get(url, headers={**s.foreign, **ws_header}).get_json()[key] == []
+
+
+@pytest.mark.parametrize('url, key', [('/api/v1/vaults', 'vault'),
+                                      ('/api/v1/webhooks/endpoints', 'endpoint')])
+def test_creating_outside_a_workspace_is_for_admins(client, vault_rbac, url, key):
+    """Only an admin can open a row that is in no workspace, so a member who
+    created one got a 201 for something they could never see again."""
+    s = vault_rbac.s
+    resp = client.post(url, json={'name': 'nowhere'}, headers=s.member)
+    assert resp.status_code == 400 and 'workspace' in resp.get_json()['error']
+    in_ws = client.post(url, json={'name': 'somewhere'},
+                        headers={**s.member, 'X-Workspace-Id': str(s.ws_id)})
+    assert in_ws.status_code == 201 and in_ws.get_json()[key]['workspace_id'] == s.ws_id
+    assert client.post(url, json={'name': 'anywhere'}, headers=s.admin).status_code == 201
+
+
 # ------------------------------- reads ----------------------------------- #
 
 def test_vault_read_requires_membership(client, vault_rbac):
