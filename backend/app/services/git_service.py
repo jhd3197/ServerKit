@@ -12,6 +12,7 @@ from pathlib import Path
 
 from app import paths
 from app.utils.config_store import load_json_config, save_json_config
+from app.utils.secret_files import tighten
 from app.utils.system import run_checked
 from app.services import git_credentials
 from app.utils.git_security import (
@@ -42,6 +43,7 @@ class GitService:
     @classmethod
     def get_config(cls) -> Dict:
         """Get deployment configuration."""
+        tighten(cls.DEPLOY_CONFIG)
         return load_json_config(cls.DEPLOY_CONFIG, {
             'apps': {},  # app_id -> deployment config
             'webhook_secret': cls._generate_secret()
@@ -50,7 +52,10 @@ class GitService:
     @classmethod
     def save_config(cls, config: Dict) -> Dict:
         """Save deployment configuration."""
-        return save_json_config(cls.DEPLOY_CONFIG, config)
+        result = save_json_config(cls.DEPLOY_CONFIG, config)
+        # Webhook tokens and deploy scripts. The saver keeps the file's mode.
+        tighten(cls.DEPLOY_CONFIG)
+        return result
 
     @staticmethod
     def _generate_secret() -> str:

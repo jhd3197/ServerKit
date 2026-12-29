@@ -34,6 +34,7 @@ from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.db_sync_service import DatabaseSyncService
 from app.services import promotion_files
 from app.services.backup_artifacts import require_readable_dump
+from app.utils.secret_files import tighten
 from app.utils.slug import slugify
 
 
@@ -1598,6 +1599,8 @@ class EnvironmentPipelineService:
         )
 
         if os.path.exists(compose_path):
+            # Environments made before the .env was written private.
+            tighten(os.path.join(os.path.dirname(compose_path), '.env'))
             return compose_path
         return None
 
