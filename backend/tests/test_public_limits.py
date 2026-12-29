@@ -16,6 +16,7 @@ from simple_websocket import Client, ConnectionClosed
 from werkzeug.serving import BaseWSGIServer
 
 from app import db, limiter, socket_guard
+from app.agent_gateway import init_agent_gateway
 from app.api import error_logs, pairing, servers_agents
 from app.bootstrap.http import PUBLIC_BODY_LIMITS
 from app.middleware import api_analytics
@@ -25,6 +26,7 @@ from app.models.server import Server
 from app.services import agent_registry as registry_module
 from app.services import error_log_service, pairing_service
 from app.services.agent_registry import agent_registry
+from app.sockets import init_socketio
 from factories import headers_for, make_user
 from test_auth_decorator_boundaries import AUTHENTICATING_POLICIES
 from test_route_authz_static import (
@@ -62,6 +64,9 @@ def _no_rate_limit(monkeypatch):
 @pytest.fixture
 def panel(app, monkeypatch):
     """The real app behind a real server, with a short deadline."""
+    # Socket.IO follows the app created last, which another test file may have made.
+    monkeypatch.setattr(app, 'wsgi_app', app.wsgi_app)
+    init_agent_gateway(init_socketio(app))
     guard = socket_guard._guard
     monkeypatch.setattr(guard, 'GRACE_SECONDS', 1.5)
     monkeypatch.setattr(guard, 'total', 3)
