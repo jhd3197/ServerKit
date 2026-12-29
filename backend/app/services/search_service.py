@@ -22,6 +22,12 @@ from app.exceptions import ValidationError
 logger = logging.getLogger(__name__)
 
 PER_TYPE_CAP = 5
+
+# Results an admin can switch off for one person, with the area they belong to.
+_FEATURE_OF_TYPE = {
+    'cron': 'cron', 'database': 'databases', 'domain': 'domains', 'environment': 'applications',
+    'project': 'applications', 'server': 'servers', 'service': 'applications', 'site': 'applications',
+}
 DEFAULT_PAGE_SIZE = 20
 MAX_PAGE_SIZE = 100
 MAX_CURSOR_OFFSET = 10_000
@@ -119,6 +125,8 @@ class SearchService:
         required_capabilities = set(capabilities or [])
 
         def includes(entity_type):
+            if user.is_switched_off(_FEATURE_OF_TYPE.get(entity_type, '')):
+                return False
             return not requested_types or entity_type in requested_types
 
         like = f'%{term}%'

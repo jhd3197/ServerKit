@@ -107,6 +107,10 @@ def configure_application(app, db, migrate, jwt, limiter):
     from app.middleware.api_key_auth import register_api_key_auth
     register_api_key_auth(app)
 
+    # What an admin switched off for one person, checked before the route's own gate
+    from app.middleware.custom_permissions import register_custom_permissions
+    register_custom_permissions(app)
+
     # Register API analytics middleware
     from app.middleware.api_analytics import register_api_analytics
     register_api_analytics(app)

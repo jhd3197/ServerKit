@@ -104,6 +104,9 @@ def _app_visible(user, app_id):
     if not isinstance(app_id, (str, int)) or isinstance(app_id, bool):
         return False
     application = Application.query_active().populate_existing().filter_by(id=app_id).first()
+    if application and user.is_switched_off('applications'):
+        from app.middleware.custom_permissions import has_own_grant
+        return has_own_grant(user, application.id)
     return bool(application and app_access_tier(user, application))
 
 
@@ -111,7 +114,7 @@ def _server_visible(user, server_id):
     from app.models.server import Server
     from app.services.workspace_service import WorkspaceService
     server = Server.query.populate_existing().filter_by(id=server_id).first()
-    if not server:
+    if not server or user.is_switched_off('servers'):
         return False
     return WorkspaceService.can_access_server(user, server)
 
@@ -382,6 +385,8 @@ def _metrics_on_unsubscribe(sid, data):
 
 register_channel(
     'metrics',
+    auth=lambda sid, data: ('An admin switched off monitoring for your account'
+                            if _client_user(sid).is_switched_off('monitoring') else None),
     on_subscribe=_metrics_on_subscribe,
     on_unsubscribe=_metrics_on_unsubscribe,
 )
@@ -443,6 +448,8 @@ def _terminal_auth(sid, data):
     if not _client_is_privileged(sid):
         return 'Developer role required for terminal access'
     user = _client_user(sid)
+    if user.is_switched_off('terminal'):
+        return 'An admin switched off the terminal for your account'
     from app.services.terminal_service import TerminalService
     session_id = data.get('session_id')
     if not isinstance(session_id, str) or not session_id:

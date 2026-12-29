@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useAuth } from '../contexts/useAuth.js';
-import { SIDEBAR_ITEMS } from '../components/sidebarItems';
+import { SIDEBAR_ITEMS, canOpenNavItem } from '../components/sidebarItems';
 import { useWorkspace } from '../contexts/useWorkspace.js';
 import { useManagedProfile } from '../contexts/useManagedProfile';
 
@@ -37,9 +37,7 @@ export default function usePaletteAuthz() {
             if (managedHidden.has(navId)) return false;
             if (isAdmin) return true;
             if (ALWAYS_VISIBLE.has(navId)) return true;
-            // Per-user feature permissions: files.read=false 403s every files
-            // endpoint, so don't offer the File Manager in the palette either.
-            if (navId === 'files' && !hasPermission('files', 'read')) return false;
+            if (!canOpenNavItem(navId, hasPermission)) return false;
             if (!navMap) return true;
             const allowed = navMap[role];
             if (!Array.isArray(allowed) || allowed.length === 0) return true;
