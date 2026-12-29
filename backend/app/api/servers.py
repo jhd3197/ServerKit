@@ -128,6 +128,23 @@ def _get_server_for_secret_read(server_id):
     return server
 
 
+def _hide_from_readers(server, data, keys):
+    """*data* from the agent, without the named keys (any case, any depth) for a
+    caller _get_server_for_secret_read would refuse."""
+    from app.services.workspace_service import WorkspaceService
+
+    def strip(value):
+        if isinstance(value, dict):
+            return {k: strip(v) for k, v in value.items() if str(k).lower() not in keys}
+        if isinstance(value, list):
+            return [strip(v) for v in value]
+        return value
+
+    if WorkspaceService.can_write_in_workspace(get_current_user(), server.workspace_id):
+        return data
+    return strip(data)
+
+
 def _get_operable_alert(alert_id):
     """The security alert, if the current user may act on it; 404 otherwise.
 
@@ -678,10 +695,22 @@ def get_server_timeline(server_id):
 @servers_bp.route('/<server_id>', methods=['PUT'])
 @developer_required
 def update_server(server_id):
-    """Update a server"""
+    """Update a server.
+
+    What the agent may be asked to do, and from which addresses it may connect,
+    decide what every member of the workspace can reach: only an admin changes
+    them. Sending the current values back is not a change."""
     server = _get_operable_server(server_id)
 
     data = json_object()
+
+    if not get_current_user().is_admin:
+        profile = PERMISSION_PROFILES.get(data.get('permission_profile')) or {}
+        if (data.get('permissions', server.permissions) != server.permissions
+                or profile.get('permissions', server.permissions) != server.permissions
+                or data.get('allowed_ips', server.allowed_ips) != server.allowed_ips):
+            raise PermissionDeniedError(
+                'Only an admin can change what an agent may do or where it connects from')
 
     if 'name' in data:
         server.name = data['name']
@@ -1126,7 +1155,7 @@ def get_allowed_ips(server_id):
 
 
 @servers_bp.route('/<server_id>/allowed-ips', methods=['PUT'])
-@developer_required
+@admin_required
 def update_allowed_ips(server_id):
     """
     Update allowed IPs for a server.

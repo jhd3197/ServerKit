@@ -3,6 +3,7 @@ import { useCallback, useState, useEffect, useId } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { Server, Tags, KeyRound, Shield, RefreshCw, Trash2 } from 'lucide-react';
 import api from '../../services/api';
+import { useAuth } from '../../contexts/useAuth.js';
 import { useToast } from '../../contexts/useToast.js';
 import { useConfirm } from '../../hooks/useConfirm';
 import CopyField from '@/components/CopyField';
@@ -47,6 +48,7 @@ const connectionStringHelp = (server, t) => {
 
 const ServerSettingsTab = ({ server, onUpdate, onRegenerateToken, onDelete }) => {
     const { t } = useTranslation();
+    const { isAdmin } = useAuth();
     const navigate = useNavigate();
     // Section lives in the URL (/servers/:id/settings/:section), same as the
     // service detail page, so it is shareable and survives a refresh.
@@ -331,30 +333,34 @@ const ServerSettingsTab = ({ server, onUpdate, onRegenerateToken, onDelete }) =>
                                             {connectionInfo?.ip_address === ip && (
                                                 <Pill kind="green" dot={false}>{t('common.labels.current', 'Current')}</Pill>
                                             )}
-                                            <Button variant="unstyled" type="button"
-                                                className="btn-icon danger"
-                                                onClick={() => handleRemoveIP(ip)}
-                                                title={t('common.actions.remove', 'Remove')}
-                                            >
-                                                <TrashIcon />
-                                            </Button>
+                                            {isAdmin && (
+                                                <Button variant="unstyled" type="button"
+                                                    className="btn-icon danger"
+                                                    onClick={() => handleRemoveIP(ip)}
+                                                    title={t('common.actions.remove', 'Remove')}
+                                                >
+                                                    <TrashIcon />
+                                                </Button>
+                                            )}
                                         </div>
                                     ))
                                 )}
                             </div>
 
-                            <div className="ip-add-form">
-                                <Input
-                                    type="text"
-                                    placeholder={t('app.serverSettingsTab.ipAddressOrCidrEG', 'IP address or CIDR (e.g. 192.168.1.0/24)')}
-                                    value={newIP}
-                                    onChange={(e) => setNewIP(e.target.value)}
-                                    onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddIP())}
-                                />
-                                <Button variant="outline" onClick={handleAddIP}>
-                                    {t('common.actions.add', 'Add')}
-                                </Button>
-                            </div>
+                            {isAdmin && (
+                                <div className="ip-add-form">
+                                    <Input
+                                        type="text"
+                                        placeholder={t('app.serverSettingsTab.ipAddressOrCidrEG', 'IP address or CIDR (e.g. 192.168.1.0/24)')}
+                                        value={newIP}
+                                        onChange={(e) => setNewIP(e.target.value)}
+                                        onKeyPress={(e) => e.key === 'Enter' && (e.preventDefault(), handleAddIP())}
+                                    />
+                                    <Button variant="outline" onClick={handleAddIP}>
+                                        {t('common.actions.add', 'Add')}
+                                    </Button>
+                                </div>
+                            )}
 
                             {connectionInfo?.ip_address && allowedIPs.length > 0 && !allowedIPs.some(ip => {
                                 return ip === connectionInfo.ip_address || ip.includes('*') || ip.includes('/');

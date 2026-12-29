@@ -7,7 +7,8 @@ from app.exceptions import field_required
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from flask import jsonify, request
 from app.api.servers import (
-    _agent_failure_status, _get_operable_server, _get_server_for_secret_read, servers_bp)
+    _agent_failure_status, _get_operable_server, _get_server_for_secret_read,
+    _hide_from_readers, servers_bp)
 from app.api._request import json_object
 
 
@@ -26,7 +27,7 @@ def get_available_servers():
 @jwt_required()
 def list_remote_containers(server_id):
     """List containers on a remote server"""
-    _get_operable_server(server_id)
+    server = _get_operable_server(server_id)
     all_containers = request.args.get('all', 'false').lower() == 'true'
     user_id = get_jwt_identity()
 
@@ -35,7 +36,9 @@ def list_remote_containers(server_id):
     if not result.get('success'):
         return jsonify(result), _agent_failure_status(result)
 
-    return jsonify(result.get('data', []))
+    # A start command and a label can both carry a password, so they follow the
+    # rule of the inspect route below.
+    return jsonify(_hide_from_readers(server, result.get('data', []), {'command', 'labels'}))
 
 
 @servers_bp.route('/<server_id>/docker/containers/<container_id>', methods=['GET'])
