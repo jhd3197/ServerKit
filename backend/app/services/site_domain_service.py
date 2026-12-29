@@ -14,6 +14,7 @@ zero DNS setup. When no base domain is configured the helpers return ``None``
 and callers fall back to the legacy ``localhost:<port>`` behaviour.
 """
 from flask import current_app
+from sqlalchemy import func
 
 from app.models.system_settings import SystemSettings
 from app.utils.slug import slugify as _slugify
@@ -251,6 +252,33 @@ class SiteDomainService:
             return None
         host = str(domain).split('://', 1)[-1].split('/', 1)[0].split(':', 1)[0]
         return host.strip().lower().strip('.') or None
+
+    @classmethod
+    def hostname_taken(cls, host, *, application_id=None):
+        """Whether *host* already answers for something else on this panel: the
+        panel itself, another service's domain or preview, or a tunnel.
+
+        nginx picks an exact ``server_name`` over the panel's catch-all, so a
+        second vhost for one of these names would take over its visitors,
+        sign-ins included. Ask this before any vhost for a name a user typed.
+        """
+        from app.models.application_preview import ApplicationPreview
+        from app.models.domain import Domain
+        from app.models.exposed_service import ExposedService
+
+        host = (host or '').strip().lower().rstrip('.')
+        if host == cls.panel_host():
+            return True
+        domains = Domain.query_active().filter(func.lower(Domain.name) == host)
+        previews = ApplicationPreview.query.filter(
+            func.lower(ApplicationPreview.domain) == host,
+            ApplicationPreview.status != ApplicationPreview.STATUS_DESTROYED)
+        if application_id is not None:
+            domains = domains.filter(Domain.application_id != application_id)
+            previews = previews.filter(ApplicationPreview.application_id != application_id)
+        return any(q.first() is not None for q in (
+            domains, previews, ExposedService.query.filter(
+                func.lower(ExposedService.hostname) == host)))
 
     @classmethod
     def suggested_base_domain(cls):
@@ -724,7 +752,7 @@ class SiteDomainService:
         # and for THIS app made the create branch skip -- give_subdomain returned
         # success with a URL that was never published.
         existing = Domain.query_active().filter_by(name=host).first()
-        if existing and existing.application_id != app.id:
+        if cls.hostname_taken(host, application_id=app.id):
             return {'success': False, 'error': f'{host} is already used by another service.'}
 
         try:

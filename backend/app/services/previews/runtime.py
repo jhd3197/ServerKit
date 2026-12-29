@@ -71,6 +71,8 @@ def start(app, preview, state, inherit_environment=False):
 
 def publish(preview, state):
     name = identity(preview.id, state['token'])
+    if SiteDomainService.hostname_taken(preview.domain, application_id=preview.application_id):
+        raise PreviewError('The preview domain is already in use on this panel.')
     cert = key = None
     base = SiteDomainService.covering_base(preview.domain)
     # A wildcard certificate covers exactly one label, not pr.app.base.
