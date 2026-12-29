@@ -928,5 +928,26 @@ else
 fi
 
 # --------------------------------------------------------------------------
+# T22: a database copy holds password hashes, so only its owner may read it.
+# --------------------------------------------------------------------------
+t="$WORK/t22"; mkdir -p "$t/install/backend/instance" "$t/install/backups"
+printf 'db' > "$t/install/backend/instance/serverkit.db"
+printf 'old' > "$t/install/backups/serverkit-old.db"
+chmod 755 "$t/install/backups"; chmod 644 "$t/install/backups/serverkit-old.db"
+: > "$t/probe"; chmod 600 "$t/probe"
+if [ "$(stat -c %a "$t/probe" 2>/dev/null)" = "600" ]; then
+    ( set -Eeuo pipefail; umask 022; check_installed() { :; }
+      INSTALL_DIR="$t/install"; cmd_backup_db ) >/dev/null 2>&1
+    modes="$(stat -c %a "$t/install/backups" "$t/install/backups"/*.db | tr '\n' ' ')"
+    if [ "$modes" = "750 600 600 " ]; then
+        ok "backup-db closes its folder and copies to other users"
+    else
+        bad "backup-db left modes [$modes]"
+    fi
+else
+    skip "backup-db file modes: this filesystem has no POSIX modes"
+fi
+
+# --------------------------------------------------------------------------
 printf '\n%d passed, %d failed, %d skipped\n\n' "$PASS" "$FAIL" "$SKIP"
 [ "$FAIL" -eq 0 ]

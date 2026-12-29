@@ -519,6 +519,25 @@ if [ "$bk_rc" -eq 0 ] && [ -n "$dump_file" ] \
 else
     bad "backup_current postgres: rc=$bk_rc, dump=[$dump_file], url=[$(cat "$WORK/t10e/url.txt" 2>/dev/null)]"
 fi
+# The dump holds password hashes. The folder and the copies older updaters made are
+# closed too, but a tree copy keeps its modes: a rollback restores it as it is.
+rm -rf "$t/backups"; mkdir -p "$t/backups/serverkit-tree-1"
+: > "$t/backups/serverkit-pre-upgrade-old.db"
+chmod 755 "$t/backups" "$t/backups/serverkit-tree-1"; chmod 644 "$t/backups/serverkit-pre-upgrade-old.db"
+: > "$t/probe"; chmod 600 "$t/probe"
+if [ "$(stat -c %a "$t/probe" 2>/dev/null)" = "600" ]; then
+    ( set -Eeuo pipefail; umask 022
+      DRY_RUN=0 INSTALL_DIR="$t/serverkit" BACKUP_DIR="$t/backups"
+      backup_current ) >/dev/null 2>&1 || true
+    modes="$(stat -c %a "$t/backups" "$t/backups"/serverkit-pre-upgrade-*.d* "$t/backups/serverkit-tree-1" | tr '\n' ' ')"
+    if [ "$modes" = "750 600 600 755 " ]; then
+        ok "backup_current keeps the dumps, old ones included, closed to other users"
+    else
+        bad "backup_current left the backups readable: [$modes]"
+    fi
+else
+    skip "backup file modes: this filesystem has no POSIX modes"
+fi
 rm -rf "$t/backups"; mkdir -p "$t/backups"
 bk_rc=0
 (

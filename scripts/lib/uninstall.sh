@@ -203,8 +203,9 @@ _u_snapshot_db() {
     # Hybrid: DB sits in the install tree.
     db_src="$install_dir/backend/instance/serverkit.db"
     if [ -f "$db_src" ]; then
-        _u_try mkdir -p "$backup_dir"
+        _u_try mkdir -p -m 0750 "$backup_dir"
         if _u_run cp "$db_src" "$dest" 2>/dev/null; then
+            _u_try chmod 600 "$dest"
             _u_ok "Database snapshot saved to $dest"
             return 0
         fi
@@ -213,8 +214,9 @@ _u_snapshot_db() {
     # All-Docker: DB lives in the backend container's volume.
     if command -v docker >/dev/null 2>&1 && \
        docker ps -a --format '{{.Names}}' 2>/dev/null | grep -qx 'serverkit-backend'; then
-        _u_try mkdir -p "$backup_dir"
+        _u_try mkdir -p -m 0750 "$backup_dir"
         if _u_run docker cp serverkit-backend:/app/instance/serverkit.db "$dest" 2>/dev/null; then
+            _u_try chmod 600 "$dest"
             _u_ok "Database snapshot saved to $dest"
             return 0
         fi
