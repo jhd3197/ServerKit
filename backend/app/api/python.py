@@ -13,6 +13,11 @@ from app.api._request import json_object
 python_bp = Blueprint('python', __name__)
 
 
+def _can_edit(app, current_user_id):
+    from app.services.resource_grant_service import ResourceGrantService
+    return ResourceGrantService.can_edit_app(User.query.get(current_user_id), app)
+
+
 def get_app_or_404(app_id, current_user_id):
     """Get application and verify read access. Read endpoints rely on this gate;
     mutating endpoints additionally carry @admin_required, so honoring per-resource
@@ -235,11 +240,13 @@ def get_env_vars(app_id):
 
     env_vars = PythonService.get_env_vars(app.root_path)
 
-    # Mask sensitive values
+    # Mask sensitive values. This file has no mark for which ones are secret,
+    # and a URL can hold a password, so a read-only grant sees names only.
     masked_vars = {}
+    can_edit = _can_edit(app, current_user_id)
     sensitive_keys = ['SECRET', 'PASSWORD', 'KEY', 'TOKEN', 'PRIVATE']
     for key, value in env_vars.items():
-        if any(s in key.upper() for s in sensitive_keys):
+        if not can_edit or any(s in key.upper() for s in sensitive_keys):
             masked_vars[key] = '********'
         else:
             masked_vars[key] = value
@@ -352,7 +359,14 @@ def get_gunicorn_config(app_id):
     if error:
         return jsonify(error[0]), error[1]
 
-    config = PythonService.get_gunicorn_config(app.root_path)
+    # raw_env and the like put credentials in this file.
+    if not _can_edit(app, current_user_id):
+        raise permission_denied()
+
+    try:
+        config = PythonService.get_gunicorn_config(app.root_path)
+    except OSError as exc:
+        return jsonify({'error': str(exc)}), 400
     return jsonify(config), 200
 
 

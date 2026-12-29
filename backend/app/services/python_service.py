@@ -1,15 +1,20 @@
+import glob
 import os
 import shutil
 import json
 import secrets
+from importlib import metadata
 from pathlib import Path
 
+from app.utils.secret_files import is_inside, open_inside, write_secret_file
 from app.utils.system import ServiceControl, app_process_env, run_checked
 
 
 class PythonService:
     """Service for managing Python applications, virtual environments, and Gunicorn."""
 
+    # The account gunicorn runs as.
+    SERVICE_USER = 'www-data'
     SUPPORTED_VERSIONS = ['3.9', '3.10', '3.11', '3.12']
     GUNICORN_SERVICE_TEMPLATE = '''[Unit]
 Description=Gunicorn daemon for {app_name}
@@ -20,7 +25,7 @@ User={user}
 Group={group}
 WorkingDirectory={working_dir}
 Environment="PATH={venv_path}/bin"
-{env_vars}
+EnvironmentFile=-{env_file}
 ExecStart={venv_path}/bin/gunicorn {gunicorn_args}
 ExecReload=/bin/kill -s HUP $MAINPID
 Restart=on-failure
@@ -168,20 +173,23 @@ STATIC_ROOT = os.path.join(BASE_DIR, 'staticfiles')
 
     @staticmethod
     def get_installed_packages(app_path):
-        """Get list of installed packages in the virtual environment."""
-        venv_path = os.path.join(app_path, 'venv')
-        pip_path = os.path.join(venv_path, 'bin', 'pip')
+        """Get list of installed packages in the virtual environment.
 
-        if not os.path.exists(pip_path):
-            return []
-
-        try:
-            result = run_checked([pip_path, 'list', '--format=json'])
-            if result['success']:
-                return json.loads(result['output'])
-            return []
-        except Exception:
-            return []
+        Read from the installed metadata. The environment belongs to the app,
+        so running its pip to look something up would run the app's code as us.
+        """
+        folders = [folder for folder in glob.glob(
+                       os.path.join(glob.escape(app_path), 'venv', 'lib', 'python*', 'site-packages'))
+                   if is_inside(app_path, folder)]
+        found = {}
+        for package in metadata.distributions(path=folders) if folders else []:
+            try:
+                name, version = package.metadata['Name'], package.version
+            except Exception:  # noqa: BLE001 - one broken package hides only itself
+                continue
+            if name:
+                found.setdefault(name.lower(), {'name': name, 'version': version})
+        return [found[key] for key in sorted(found)]
 
     @staticmethod
     def freeze_requirements(app_path):
@@ -242,8 +250,7 @@ if __name__ == '__main__':
 FLASK_ENV=production
 SECRET_KEY={secrets.token_hex(32)}
 '''
-            with open(os.path.join(app_path, '.env'), 'w') as f:
-                f.write(env_content)
+            PythonService._write_env_file(app_path, env_content)
 
             # Create requirements.txt
             PythonService.freeze_requirements(app_path)
@@ -306,8 +313,7 @@ SECRET_KEY={secrets.token_hex(32)}
 SECRET_KEY={secrets.token_hex(32)}
 ALLOWED_HOSTS={allowed_hosts_str}
 '''
-            with open(os.path.join(app_path, '.env'), 'w') as f:
-                f.write(env_content)
+            PythonService._write_env_file(app_path, env_content)
 
             # Create wsgi.py wrapper
             wsgi_content = f'''import os
@@ -342,21 +348,21 @@ application = get_wsgi_application()
             return {'success': False, 'error': str(e)}
 
     @staticmethod
-    def create_gunicorn_service(app_name, app_path, port=8000, workers=2, user='www-data'):
+    def _service_files(app_name):
+        """``(unit, variables)`` paths of an app's systemd service.
+
+        The variables are a copy in a file only root can read. In the unit
+        itself systemd shows them to every local account, and the app's own
+        ``.env`` could be swapped for a link that systemd, as root, follows."""
+        base = f'/etc/systemd/system/gunicorn-{app_name}'
+        return f'{base}.service', f'{base}.env'
+
+    @staticmethod
+    def create_gunicorn_service(app_name, app_path, port=8000, workers=2, user=SERVICE_USER):
         """Create a systemd service for Gunicorn."""
         service_name = f'gunicorn-{app_name}'
-        service_file = f'/etc/systemd/system/{service_name}.service'
+        service_file, env_file = PythonService._service_files(app_name)
         venv_path = os.path.join(app_path, 'venv')
-
-        # Read environment variables from .env
-        env_vars = ''
-        env_file = os.path.join(app_path, '.env')
-        if os.path.exists(env_file):
-            with open(env_file, 'r') as f:
-                for line in f:
-                    line = line.strip()
-                    if line and not line.startswith('#') and '=' in line:
-                        env_vars += f'Environment="{line}"\n'
 
         gunicorn_args = f'--workers {workers} --bind 127.0.0.1:{port} wsgi:application'
 
@@ -366,13 +372,14 @@ application = get_wsgi_application()
             group=user,
             working_dir=app_path,
             venv_path=venv_path,
-            env_vars=env_vars,
+            env_file=env_file,
             gunicorn_args=gunicorn_args
         )
 
         try:
-            with open(service_file, 'w') as f:
-                f.write(service_content)
+            write_secret_file(env_file, ''.join(
+                f'{key}={value}\n' for key, value in PythonService.get_env_vars(app_path).items()))
+            write_secret_file(service_file, service_content, mode=0o644)
 
             # Reload systemd
             ServiceControl.daemon_reload()
@@ -460,12 +467,27 @@ application = get_wsgi_application()
             }
 
     @staticmethod
+    def _write_env_file(app_path, content):
+        """Write .env for the panel and the service account, and nobody else.
+
+        The app can load .env itself, so its group may read it. Where that
+        cannot be set (no such account, a panel that is not root) the file
+        keeps the mode it has."""
+        path = os.path.join(app_path, '.env')
+        try:
+            import grp
+            group = grp.getgrnam(PythonService.SERVICE_USER).gr_gid
+            write_secret_file(path, content, mode=0o640, group=group)
+        except (ImportError, KeyError, PermissionError):
+            write_secret_file(path, content, mode=None)
+
+    @staticmethod
     def get_env_vars(app_path):
         """Get environment variables from .env file."""
         env_file = os.path.join(app_path, '.env')
         env_vars = {}
 
-        if os.path.exists(env_file):
+        if os.path.exists(env_file) and is_inside(app_path, env_file):
             with open(env_file, 'r') as f:
                 for line in f:
                     line = line.strip()
@@ -478,8 +500,6 @@ application = get_wsgi_application()
     @staticmethod
     def set_env_vars(app_path, env_vars):
         """Set environment variables in .env file."""
-        env_file = os.path.join(app_path, '.env')
-
         try:
             # Read existing vars
             existing_vars = PythonService.get_env_vars(app_path)
@@ -488,9 +508,8 @@ application = get_wsgi_application()
             existing_vars.update(env_vars)
 
             # Write back
-            with open(env_file, 'w') as f:
-                for key, value in existing_vars.items():
-                    f.write(f'{key}={value}\n')
+            PythonService._write_env_file(
+                app_path, ''.join(f'{key}={value}\n' for key, value in existing_vars.items()))
 
             return {'success': True, 'env_vars': existing_vars}
         except Exception as e:
@@ -504,10 +523,8 @@ application = get_wsgi_application()
             if key in env_vars:
                 del env_vars[key]
 
-            env_file = os.path.join(app_path, '.env')
-            with open(env_file, 'w') as f:
-                for k, v in env_vars.items():
-                    f.write(f'{k}={v}\n')
+            PythonService._write_env_file(
+                app_path, ''.join(f'{k}={v}\n' for k, v in env_vars.items()))
 
             return {'success': True}
         except Exception as e:
@@ -575,7 +592,7 @@ application = get_wsgi_application()
         config_file = os.path.join(app_path, 'gunicorn.conf.py')
 
         if os.path.exists(config_file):
-            with open(config_file, 'r') as f:
+            with open_inside(app_path, 'gunicorn.conf.py') as f:
                 return {'exists': True, 'content': f.read()}
 
         # Default config
@@ -604,7 +621,7 @@ proc_name = 'gunicorn'
 # Server mechanics
 daemon = False
 pidfile = None
-umask = 0
+umask = 0o022
 user = None
 group = None
 tmp_upload_dir = None
@@ -617,8 +634,9 @@ tmp_upload_dir = None
         config_file = os.path.join(app_path, 'gunicorn.conf.py')
 
         try:
-            with open(config_file, 'w') as f:
-                f.write(config_content)
+            # The service account reads it, so it is not private. A link is
+            # replaced, not written through.
+            write_secret_file(config_file, config_content, mode=0o644)
             return {'success': True}
         except Exception as e:
             return {'success': False, 'error': str(e)}
@@ -633,10 +651,10 @@ tmp_upload_dir = None
             ServiceControl.stop(service_name)
             ServiceControl.disable(service_name)
 
-            # Remove service file
-            service_file = f'/etc/systemd/system/{service_name}.service'
-            if os.path.exists(service_file):
-                os.remove(service_file)
+            # Remove service files
+            for service_file in PythonService._service_files(app_name):
+                if os.path.exists(service_file):
+                    os.remove(service_file)
 
             ServiceControl.daemon_reload()
 
