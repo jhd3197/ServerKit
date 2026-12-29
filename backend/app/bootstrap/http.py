@@ -3,9 +3,29 @@ import os
 from flask import request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
+# GitHub's own ceiling for a webhook payload.
+WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024
+
+# What a route that answers without a sign-in will read. Anyone can call these, so
+# the 100 MB meant for uploads would let one request fill the worker's memory.
+PUBLIC_BODY_LIMITS = {
+    'deploy.webhook': WEBHOOK_BODY_LIMIT,
+    'git.receive_webhook': WEBHOOK_BODY_LIMIT,
+    'preview_webhooks.receive_pull_request': WEBHOOK_BODY_LIMIT,
+    'secrets_webhooks.receive_webhook': WEBHOOK_BODY_LIMIT,
+}
+
+
 def register_http_handlers(app):
     # Request body size limit
     app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100MB limit
+
+    @app.before_request
+    def bound_public_bodies():
+        # Set before anything reads the body; covers chunked requests too.
+        limit = PUBLIC_BODY_LIMITS.get(request.endpoint)
+        if limit is not None:
+            request.max_content_length = limit
 
     # JWTManager's blocklist callback enforces session validity for every JWT
     # route. MFA verification alone decodes its body token explicitly, so no

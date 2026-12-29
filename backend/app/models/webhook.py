@@ -67,7 +67,7 @@ class GitWebhook(TimestampMixin, db.Model):
             'sync_count': self.sync_count,
             'created_at': self.created_at.isoformat(),
             'updated_at': self.updated_at.isoformat(),
-            'webhook_url': f'/api/git/webhooks/receive/{self.webhook_token}'
+            'webhook_url': f'/api/v1/git/webhooks/receive/{self.webhook_token}'
         }
 
     def __repr__(self):

@@ -13,9 +13,14 @@ from app import db
 from app.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models import WebhookEndpoint, WebhookDelivery
 from app.utils import safe_http
+from app.utils.sensitive_data_filter import mask_payload
 from app.utils.slug import unique_slug
 
 logger = logging.getLogger(__name__)
+
+# Kept of requests whose signature did not check out, per endpoint.
+MAX_UNVERIFIED_DELIVERIES = 50
+UNVERIFIED_PREVIEW_BYTES = 2000
 
 
 class WebhookGatewayService:
@@ -161,16 +166,22 @@ class WebhookGatewayService:
             # pre-empt that event and get the real delivery dropped as a
             # duplicate. The claimed id stays visible in the saved headers.
             event_id = str(uuid.uuid4())
+            cls._drop_old_unverified(endpoint.id)
         elif WebhookDelivery.query.filter_by(event_id=event_id).first():
             return {'success': True, 'message': 'Duplicate delivery ignored', 'event_id': event_id}, 200
+
+        # Anyone who knows the address can send an unsigned request, so only a
+        # start of it is kept: enough to see what a misconfigured sender posts.
+        stored = payload if signature_valid else payload[:UNVERIFIED_PREVIEW_BYTES]
 
         delivery = WebhookDelivery(
             endpoint_id=endpoint.id,
             event_id=event_id,
-            payload=payload.decode('utf-8', errors='replace') if payload else None,
+            payload=stored.decode('utf-8', errors='replace') if stored else None,
             signature_valid=signature_valid,
         )
-        delivery.set_headers(headers)
+        delivery.set_headers(mask_payload(headers) if signature_valid else
+                             {k: v[:200] for k, v in mask_payload(headers).items()})
         db.session.add(delivery)
         db.session.commit()
 
@@ -210,6 +221,18 @@ class WebhookGatewayService:
         delivery.completed_at = datetime.utcnow()
         db.session.commit()
         return {'success': True, 'event_id': event_id, 'status': delivery.status}, 200
+
+    @classmethod
+    def _drop_old_unverified(cls, endpoint_id: int) -> None:
+        """Make room so unsigned requests never grow the table without end."""
+        keep = (db.session.query(WebhookDelivery.id)
+                .filter_by(endpoint_id=endpoint_id, signature_valid=False)
+                .order_by(WebhookDelivery.id.desc())
+                .limit(MAX_UNVERIFIED_DELIVERIES - 1))
+        (WebhookDelivery.query
+         .filter_by(endpoint_id=endpoint_id, signature_valid=False)
+         .filter(WebhookDelivery.id.notin_([row.id for row in keep]))
+         .delete(synchronize_session=False))
 
     @classmethod
     def _forward(cls, endpoint: WebhookEndpoint, delivery: WebhookDelivery,
@@ -254,6 +277,8 @@ class WebhookGatewayService:
         delivery = cls.get_delivery(delivery_id)
         if not delivery:
             raise NotFoundError('Delivery not found')
+        if delivery.signature_valid is False:
+            raise ValidationError('This delivery was not signed correctly, so it cannot be replayed')
         endpoint = delivery.endpoint
         if not endpoint or not endpoint.forward_url:
             raise ValidationError('Endpoint has no forward URL')

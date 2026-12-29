@@ -338,6 +338,18 @@ class GitService:
             return {'success': False, 'error': str(e)}
 
     @classmethod
+    def webhook_token_matches(cls, app_id: int, token: str) -> bool:
+        """Whether ``token`` is the one in this service's webhook URL."""
+        app_config = cls.get_app_config(app_id)
+        if not app_config:
+            return False
+        # Constant-time, and never a match when either side is missing —
+        # `None != None` let a tokenless request through for a tokenless app.
+        expected = app_config.get('webhook_token')
+        return bool(isinstance(token, str) and isinstance(expected, str) and token and expected
+                    and hmac.compare_digest(token.encode(), expected.encode()))
+
+    @classmethod
     def verify_webhook(cls, app_id: int, token: str,
                       signature: str = None, payload: bytes = None,
                       provider: str = 'github') -> bool:
@@ -345,15 +357,7 @@ class GitService:
 
         Supports GitHub, GitLab, and Bitbucket signature verification.
         """
-        app_config = cls.get_app_config(app_id)
-        if not app_config:
-            return False
-
-        # Constant-time, and never a match when either side is missing —
-        # `None != None` let a tokenless request through for a tokenless app.
-        expected = app_config.get('webhook_token')
-        if not (isinstance(token, str) and isinstance(expected, str) and token and expected
-                and hmac.compare_digest(token.encode(), expected.encode())):
+        if not cls.webhook_token_matches(app_id, token):
             return False
 
         # If signature provided, verify based on provider
@@ -364,16 +368,16 @@ class GitService:
             if provider == 'github':
                 # GitHub: X-Hub-Signature-256 header with sha256=<hex>
                 expected = 'sha256=' + hmac.new(secret, payload, hashlib.sha256).hexdigest()
-                return hmac.compare_digest(signature, expected)
+                return hmac.compare_digest(signature.encode(), expected.encode())
 
             elif provider == 'gitlab':
                 # GitLab: X-Gitlab-Token header contains the secret directly
-                return hmac.compare_digest(signature, config.get('webhook_secret', ''))
+                return hmac.compare_digest(signature.encode(), secret)
 
             elif provider == 'bitbucket':
                 # Bitbucket: X-Hub-Signature header with sha256=<hex> (similar to GitHub)
                 expected = 'sha256=' + hmac.new(secret, payload, hashlib.sha256).hexdigest()
-                return hmac.compare_digest(signature, expected)
+                return hmac.compare_digest(signature.encode(), expected.encode())
 
         return True
 

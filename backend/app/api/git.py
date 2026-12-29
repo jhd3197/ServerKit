@@ -191,8 +191,7 @@ def receive_webhook(token):
         signature=signature,
         delivery_id=delivery_id,
         headers=dict(request.headers),
-        payload=request.get_data(),
-        payload_json=request.get_json(silent=True)
+        read_payload=request.get_data,
     )
 
     if result.get('success'):

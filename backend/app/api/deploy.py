@@ -284,6 +284,10 @@ def webhook(app_id, token):
         provider = 'bitbucket'
         signature = request.headers.get('X-Hub-Signature')
 
+    # Anyone can call this, so nothing is read or logged for an unknown token.
+    if not GitService.webhook_token_matches(app_id, token):
+        return jsonify({'error': 'Invalid webhook'}), 403
+
     # Log webhook for debugging
     GitService.log_webhook(app_id, provider, request.headers.to_wsgi_list(), request.data)
 
