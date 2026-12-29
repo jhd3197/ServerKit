@@ -1,6 +1,6 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
-from app.middleware.rbac import get_current_user
+from app.middleware.rbac import get_current_user, require_admin_user
 from .cloud_provisioning_service import CloudProvisioningService
 
 cloud_provisioning_bp = Blueprint('cloud_provisioning', __name__)
@@ -11,6 +11,7 @@ cloud_provisioning_bp = Blueprint('cloud_provisioning', __name__)
 @cloud_provisioning_bp.route('/providers', methods=['GET'])
 @jwt_required()
 def list_providers():
+    require_admin_user()
     providers = CloudProvisioningService.list_providers()
     return jsonify({'providers': [p.to_dict() for p in providers]})
 
@@ -43,6 +44,7 @@ def delete_provider(provider_id):
 @cloud_provisioning_bp.route('/providers/<provider_type>/options', methods=['GET'])
 @jwt_required()
 def get_options(provider_type):
+    require_admin_user()
     options = CloudProvisioningService.get_provider_options(provider_type)
     if not options:
         return jsonify({'error': 'Unknown provider'}), 404
@@ -54,6 +56,7 @@ def get_options(provider_type):
 @cloud_provisioning_bp.route('/servers', methods=['GET'])
 @jwt_required()
 def list_servers():
+    require_admin_user()
     provider_id = request.args.get('provider_id', type=int)
     servers = CloudProvisioningService.list_servers(provider_id)
     return jsonify({'servers': [s.to_dict() for s in servers]})
@@ -62,6 +65,7 @@ def list_servers():
 @cloud_provisioning_bp.route('/servers/<int:server_id>', methods=['GET'])
 @jwt_required()
 def get_server(server_id):
+    require_admin_user()
     server = CloudProvisioningService.get_server(server_id)
     if not server:
         return jsonify({'error': 'Not found'}), 404
@@ -119,6 +123,7 @@ def resize_server(server_id):
 @cloud_provisioning_bp.route('/servers/<int:server_id>/snapshots', methods=['GET'])
 @jwt_required()
 def list_snapshots(server_id):
+    require_admin_user()
     snapshots = CloudProvisioningService.get_snapshots(server_id)
     return jsonify({'snapshots': [s.to_dict() for s in snapshots]})
 
@@ -154,4 +159,5 @@ def delete_snapshot(snapshot_id):
 @cloud_provisioning_bp.route('/costs', methods=['GET'])
 @jwt_required()
 def cost_summary():
+    require_admin_user()
     return jsonify(CloudProvisioningService.get_cost_summary())

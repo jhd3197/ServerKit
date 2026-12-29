@@ -10,6 +10,7 @@ docs/REMOTE_ACCESS_ROADMAP.md.
 
 import logging
 import re
+import uuid
 
 from app import db
 from app.models.exposed_service import ExposedService
@@ -19,6 +20,7 @@ from app.services.remote_command_dispatcher import dispatch_agent_command
 from app.services.dns_provider_service import DNSProviderService
 from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.nginx_service import NginxService
+from app.services.site_domain_service import SiteDomainService
 from app.services.ssl_service import SSLService
 
 logger = logging.getLogger(__name__)
@@ -79,10 +81,17 @@ class TunnelPublishService:
         if not tunnel:
             raise TunnelPublishError('tunnel not found', code='NOT_FOUND', status=404)
         edge = Server.query.get(tunnel.edge_server_id)
+        if SiteDomainService.hostname_taken(hostname):
+            raise TunnelPublishError('%s is already in use on this panel' % hostname,
+                                     code='HOSTNAME_TAKEN', status=409)
 
+        # The vhost is named after the row, not the hostname: a name the caller
+        # picks could be that of a site file somebody else owns.
+        service_id = str(uuid.uuid4())
+        site_name = 'tunnel-%s' % service_id
         svc = ExposedService(
-            tunnel_id=tunnel.id, hostname=hostname, port=port,
-            nginx_site_name=hostname, require_auth=require_auth,
+            id=service_id, tunnel_id=tunnel.id, hostname=hostname, port=port,
+            nginx_site_name=site_name, require_auth=require_auth,
             auth_username=auth_username if require_auth else None,
             status='pending',
         )
@@ -108,13 +117,13 @@ class TunnelPublishService:
             # 2. Edge nginx vhost (essential): proxy to the peer's WG IP.
             upstream = '%s:%d' % (tunnel.private_wg_ip, port)
             created = NginxService.create_site(
-                name=hostname, app_type='remote', domains=[hostname],
+                name=site_name, app_type='remote', domains=[hostname],
                 root_path='', upstream=upstream)
             if not created.get('success'):
                 raise TunnelPublishError(
                     'failed to write nginx vhost: %s' % created.get('error'),
                     code='NGINX_FAILED', status=500)
-            enabled = NginxService.enable_site(hostname)
+            enabled = NginxService.enable_site(site_name)
             if not enabled.get('success'):
                 raise TunnelPublishError(
                     'failed to enable nginx vhost: %s' % enabled.get('error'),
@@ -128,7 +137,7 @@ class TunnelPublishService:
             # 4. Basic-auth in front (best-effort, #16).
             if require_auth:
                 steps['auth'] = EnvironmentDomainService.enable_basic_auth(
-                    hostname, auth_username, auth_password)
+                    site_name, auth_username, auth_password)
 
             # 5. Cert on the edge (best-effort, #15). certbot --nginx wires
             #    the TLS into the vhost and reloads, so we only flag success.
@@ -148,8 +157,8 @@ class TunnelPublishService:
             raise
 
     @classmethod
-    def unpublish(cls, service_id, user_id=None):
-        svc = ExposedService.query.get(service_id)
+    def unpublish(cls, service_id, *, tunnel_id, user_id=None):
+        svc = ExposedService.query.filter_by(id=service_id, tunnel_id=tunnel_id).first()
         if not svc:
             raise TunnelPublishError('exposed service not found', code='NOT_FOUND', status=404)
         tunnel = Tunnel.query.get(svc.tunnel_id)
