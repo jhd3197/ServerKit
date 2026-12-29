@@ -15,7 +15,9 @@ from app.middleware.demo import (
 )
 # Aliased: this module already has a `get_current_user` route handler.
 from app.middleware.rbac import admin_required, get_current_user as get_request_user, require_admin_user
-from app.middleware.session_auth import session_required, issue_session_tokens
+from app.middleware.session_auth import (
+    issue_session_tokens, require_reauthentication, session_required, signed_in_recently,
+)
 from app.services.settings_service import SettingsService
 from app.services.audit_service import AuditService
 from app.services import auth_account_service
@@ -614,7 +616,6 @@ def update_current_user():
     data = json_object()
 
     if 'password' in data:
-        import time
         if not isinstance(data['password'], str) or len(data['password']) < 8:
             raise ValidationError('Password must be at least 8 characters')
         if user.has_password:
@@ -622,12 +623,20 @@ def update_current_user():
             if (not isinstance(current_password, str)
                     or not user.check_password(current_password)):
                 raise PermissionDeniedError('Current password is required and must be correct')
-        else:
-            # SSO/passkey users without a local password must have completed a
-            # fresh sign-in. Refresh preserves auth_time and cannot renew it.
-            auth_time = get_jwt().get('auth_time', 0)
-            if not isinstance(auth_time, (int, float)) or time.time() - auth_time > 300:
-                raise PermissionDeniedError('Sign in again before setting a password')
+        elif not signed_in_recently():
+            # SSO/passkey users have no current password to ask for.
+            raise PermissionDeniedError('Sign in again before setting a password')
+
+    # The profile form sends both fields every time; only a change counts.
+    email_changes = 'email' in data and str(data['email']).lower() != user.email.lower()
+    username_changes = 'username' in data and data['username'] != user.username
+    identity_error = auth_account_service.identity_error(
+        username=data['username'] if username_changes else None,
+        email=data['email'] if email_changes else None)
+    if identity_error:
+        raise ValidationError(identity_error)
+    if email_changes:
+        require_reauthentication(user, data.get('current_password'))
 
     if 'username' in data:
         existing = User.query.filter_by(username=data['username']).first()
@@ -692,6 +701,8 @@ def passkey_register_options():
     user = User.query.get(user_id)
     if not user:
         raise not_found('user')
+    # The registration below only works with a challenge from here.
+    require_reauthentication(user, json_object(optional=True).get('current_password'))
     options = PasskeyService.begin_registration(user)
     return jsonify(options), 200
 

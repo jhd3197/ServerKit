@@ -296,6 +296,57 @@ def test_an_email_wins_over_a_username_that_copies_it(client, db_session):
     assert signed_in.get_json()['user']['id'] == boss.id
 
 
+def _add_api_key(client, headers, **body):
+    return client.post('/api/v1/api-keys/', headers=headers, json={'name': 'k', 'scopes': ['*'], **body})
+
+
+def _change_email(client, headers, **body):
+    return client.put('/api/v1/auth/me', headers=headers, json={'email': 'evil@evil.io', **body})
+
+
+def _start_2fa(client, headers, **body):
+    return client.post('/api/v1/auth/2fa/setup', headers=headers, json=body)
+
+
+def _start_passkey(client, headers, **body):
+    return client.post('/api/v1/auth/passkeys/options/register', headers=headers, json=body)
+
+
+def _link_sso(client, headers, **body):
+    return client.post('/api/v1/sso/link/google', headers=headers, json={'code': 'c', 'state': 's', **body})
+
+
+@pytest.mark.parametrize('add', [_add_api_key, _change_email, _start_2fa, _start_passkey, _link_sso])
+def test_an_old_session_alone_cannot_add_a_way_to_sign_in(client, db_session, add):
+    user = make_user(db_session, role='developer', password='right')
+    stolen = _old_session(user)
+    refused = add(client, stolen)
+    assert (refused.status_code, refused.get_json()['code']) == (403, 'auth.password_required')
+    wrong = add(client, stolen, current_password='guess')
+    assert (wrong.status_code, wrong.get_json()['code']) == (403, 'auth.password_wrong')
+    assert user.failed_login_count == 1
+    # Linking still fails, but on the made-up state: the owner got through.
+    allowed = add(client, stolen, current_password='right')
+    assert allowed.status_code == (400 if add is _link_sso else allowed.status_code)
+    assert allowed.status_code < 400 or add is _link_sso
+
+
+def test_an_account_without_a_password_signs_in_again(client, db_session):
+    user = make_user(db_session, role='developer', password_hash=None)
+    refused = _add_api_key(client, _old_session(user))
+    assert (refused.status_code, refused.get_json()['code']) == (403, 'auth.sign_in_again')
+    assert _add_api_key(client, headers_for(user)).status_code == 201
+
+
+def test_saving_the_profile_without_a_new_email_asks_nothing(client, db_session):
+    user = make_user(db_session, username='legacy@name')
+    saved = client.put('/api/v1/auth/me', headers=_old_session(user),
+                       json={'username': user.username, 'email': user.email.upper()})
+    assert saved.status_code == 200
+    copied = client.put('/api/v1/auth/me', headers=_old_session(user), json={'username': 'boss@corp.com'})
+    assert copied.status_code == 400
+
+
 # ---------------------------------------------------------- second factor codes
 
 @pytest.fixture

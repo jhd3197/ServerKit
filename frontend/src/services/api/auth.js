@@ -224,8 +224,8 @@ export async function get2FAStatus() {
     return this.request('/auth/2fa/status');
 }
 
-export async function initiate2FASetup() {
-    return this.request('/auth/2fa/setup', { method: 'POST' });
+export async function initiate2FASetup(data = {}) {
+    return this.request('/auth/2fa/setup', { method: 'POST', body: data });
 }
 
 export async function confirm2FASetup(code) {

@@ -3,6 +3,7 @@ from datetime import datetime
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.middleware.rbac import get_current_user
+from app.middleware.session_auth import require_reauthentication
 from app.middleware.api_scope_middleware import SCOPES, require_scope
 from app.services.api_key_service import ApiKeyService
 from app.services.audit_service import AuditService
@@ -70,6 +71,7 @@ def create_key():
         except (ValueError, AttributeError):
             return jsonify({'error': 'Invalid expires_at format'}), 400
 
+    require_reauthentication(user, data.get('current_password'))
     api_key, raw_key = ApiKeyService.create_key(
         user_id=user.id,
         name=name,

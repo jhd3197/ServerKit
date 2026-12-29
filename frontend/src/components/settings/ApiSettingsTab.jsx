@@ -2,7 +2,9 @@ import { useState, useEffect, useCallback, useId } from 'react';
 import { useAuth } from '../../contexts/useAuth.js';
 import api from '../../services/api';
 import useSettingFocus from '../../hooks/useSettingFocus';
+import useReauth from '../../hooks/useReauth';
 import ApiKeyModal from './ApiKeyModal';
+import ReauthModal from '../ReauthModal';
 import WebhookSubscriptionModal from './WebhookSubscriptionModal';
 import {
     Key, Plus, Trash2, RotateCcw, Activity, AlertCircle, Check, Send, ChevronDown, ChevronUp, Zap, BarChart3, RefreshCw,
@@ -105,6 +107,7 @@ const CardLoading = ({ label, rows = 3 }) => (
 const ApiKeysSection = () => {
     const { t } = useTranslation();
     const { confirm } = useConfirm();
+    const { withReauth, reauthPrompt } = useReauth();
     const register = useSettingFocus();
     const [keys, setKeys] = useState([]);
     const [loading, setLoading] = useState(true);
@@ -133,7 +136,8 @@ const ApiKeysSection = () => {
     useEffect(() => { loadKeys(); }, []);
 
     const handleCreate = async (data) => {
-        const result = await api.createApiKey(data);
+        const result = await withReauth((auth) => api.createApiKey({ ...data, ...auth }));
+        if (!result) return;
         setCreatedKey(result.raw_key);
         loadKeys();
     };
@@ -354,6 +358,7 @@ const ApiKeysSection = () => {
                     createdKey={createdKey}
                 />
             )}
+            {reauthPrompt && <ReauthModal {...reauthPrompt} />}
 
             <GridFilterDrawer {...chrome.drawerProps} />
         </div>

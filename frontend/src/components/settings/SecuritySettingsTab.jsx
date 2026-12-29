@@ -1,10 +1,12 @@
 import { useState, useEffect, useId, useRef } from 'react';
 import { useAuth } from '../../contexts/useAuth.js';
 import api from '../../services/api';
+import useReauth from '../../hooks/useReauth';
 import useSettingFocus from '../../hooks/useSettingFocus';
 import TwoFactorPolicyCard from './TwoFactorPolicyCard';
 import SSOProviderIcon from '../SSOProviderIcon';
 import Modal from '../Modal';
+import ReauthModal from '../ReauthModal';
 import { createSingleFlight } from '@/utils/singleFlight';
 import ErrorState from '../ErrorState';
 import { Button } from '@/components/ui/button';
@@ -149,6 +151,7 @@ const SecuritySettingsTab = () => {
     const [twoFAStatus, setTwoFAStatus] = useState(null);
     const [twoFALoading, setTwoFALoading] = useState(true);
     const [showSetupModal, setShowSetupModal] = useState(false);
+    const { withReauth, reauthPrompt } = useReauth();
     const [showDisableModal, setShowDisableModal] = useState(false);
     const [showBackupCodesModal, setShowBackupCodesModal] = useState(false);
     const [setupData, setSetupData] = useState(null);
@@ -214,7 +217,8 @@ const SecuritySettingsTab = () => {
             setConfirmFailed(false);
             setTwoFALoading(true);
             try {
-                const data = await api.initiate2FASetup();
+                const data = await withReauth((auth) => api.initiate2FASetup(auth));
+                if (!data) return;
                 setSetupData(data);
                 setShowSetupModal(true);
                 window.dispatchEvent(new CustomEvent('serverkit:walkthrough-signal', {
@@ -463,6 +467,8 @@ Keep these codes in a safe place.`;
             <LinkedAccounts register={register} />
 
             {/* 2FA Setup Modal */}
+            {reauthPrompt && <ReauthModal {...reauthPrompt} />}
+
             {showSetupModal && setupData && (
                 <Modal open={true} onClose={() => setShowSetupModal(false)} closeOnDismiss={false} title={t('app.securitySettingsTab.setUpTwoFactorAuthentication', 'Set up two-factor authentication')} size="md">
                             <div className="setup-steps" data-walkthrough="two-factor-verify">

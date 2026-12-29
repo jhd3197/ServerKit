@@ -4999,6 +4999,11 @@
             "vault": "Vault",
             "webhook": "Webhook"
         },
+        "reauthModal": {
+            "checking": "Checking…",
+            "hint": "Needed to change how your account can be accessed.",
+            "title": "Confirm your password"
+        },
         "recipes": {
             "approxMinutes": "~{{count}} min",
             "askedDuringRun": "Asked for during the run",
@@ -8068,6 +8073,7 @@
             "hide": "Hide",
             "leaveBlankToKeepCurrent": "Leave blank to keep current",
             "manageApplicationsDeploymentsDatabasesAndDomains": "Manage services, deployments, databases, and domains",
+            "newPasswordHint": "Signs the user out everywhere and removes their API keys, passkeys and SSO links.",
             "newPasswordLeaveBlankToKeep": "New password (leave blank to keep current)",
             "readOnlyAccessToDashboardsAnd": "Read-only access to dashboards and logs",
             "role": "Role",
@@ -8894,13 +8900,16 @@
             "emailRegistered": "Email already registered",
             "identityUnavailable": "This email or username is unavailable",
             "invalidCredentials": "Invalid username/email or password",
+            "invitationEmailMismatch": "This invitation is for a different email address",
             "invitationInvalid": "Invalid or expired invitation",
             "linkInvalid": "Invalid or expired link",
             "missingCredentials": "Missing email/username or password",
             "missingFields": "Missing required fields",
             "passwordLoginDisabled": "Password sign-in is disabled. Please use SSO.",
             "passwordTooShort": "Password must be at least 8 characters",
+            "passwordWrong": "That password is not right",
             "registrationDisabled": "Registration is disabled",
+            "signInAgain": "Sign in again before changing how this account signs in",
             "usernameTaken": "Username already taken"
         },
         "conflict": {

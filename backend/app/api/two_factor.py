@@ -10,7 +10,7 @@ import time
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import limiter
-from app.middleware.session_auth import issue_session_tokens
+from app.middleware.session_auth import issue_session_tokens, require_reauthentication
 from app.models import User
 from app.services.totp_service import TOTPService, TwoFactorSetup
 from app.services import auth_account_service, auth_throttle_service
@@ -91,6 +91,8 @@ def initiate_2fa_setup():
         return jsonify({'error': '2FA is already enabled'}), 400
 
     data = json_object(optional=True)
+    # Confirming needs a code from the secret that only this route shows.
+    require_reauthentication(user, data.get('current_password'))
     regenerate = data.get('regenerate') is True
 
     setup = TwoFactorSetup(user)

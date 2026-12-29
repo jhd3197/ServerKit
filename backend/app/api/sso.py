@@ -12,7 +12,7 @@ from app.services import sso_service
 from app.services.settings_service import SettingsService
 from app.services.audit_service import AuditService
 from app.middleware.rbac import admin_required, get_current_user
-from app.middleware.session_auth import issue_session_tokens
+from app.middleware.session_auth import issue_session_tokens, require_reauthentication
 from app.error_reporting import record_unexpected
 from app.exceptions import NotFoundError, PermissionDeniedError
 from app.api._request import json_object
@@ -177,6 +177,7 @@ def link_provider(provider):
     if not code or not state:
         return jsonify({'error': 'code and state are required'}), 400
 
+    require_reauthentication(get_current_user(), data.get('current_password'))
     try:
         profile = sso_service.handle_oauth_callback(provider, code, state, redirect_uri)
     except Exception:

@@ -50,6 +50,42 @@ def validate_session_claims(claims, *, allow_pending=False, token_type='access',
     return user
 
 
+# How long after signing in a session may still add another way to sign in.
+RECENT_SIGN_IN_SECONDS = 300
+
+
+def signed_in_recently():
+    """True within minutes of a real sign-in; a refresh keeps the old time."""
+    auth_time = get_jwt().get('auth_time', 0)
+    return isinstance(auth_time, (int, float)) and time.time() - auth_time <= RECENT_SIGN_IN_SECONDS
+
+
+def require_reauthentication(user, current_password):
+    """Refuse a request that would add a way to sign in unless it is the owner.
+
+    A passkey, an API key, an SSO link, a new email or a second factor all
+    outlive the session that added them, so a stolen token could turn into
+    lasting access. Ask for the current password, or a recent sign-in.
+    """
+    from app.exceptions import PermissionDeniedError, RateLimitedError
+    from app.services import auth_account_service
+    from app.utils.client_ip import get_client_ip
+
+    if signed_in_recently():
+        return
+    if not user.has_password:
+        raise PermissionDeniedError('Sign in again before changing how this account signs in',
+                                    code='auth.sign_in_again')
+    if not isinstance(current_password, str) or not current_password:
+        raise PermissionDeniedError('Enter your current password to continue',
+                                    code='auth.password_required')
+    if user.is_locked:
+        raise RateLimitedError('Account is locked. Try again later.')
+    if not user.check_password(current_password):
+        auth_account_service.record_wrong_guess(user, get_client_ip())
+        raise PermissionDeniedError('That password is not right', code='auth.password_wrong')
+
+
 def session_required(fn):
     """Explicit JWT-only policy for actions on the caller's browser sessions.
 
