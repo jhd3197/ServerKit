@@ -62,6 +62,9 @@ def create_app(config_name=None):
     app = Flask(__name__, static_folder=FRONTEND_DIST, static_url_path='')
     app.config.from_object(config[config_name])
     _configure_logging(app)
+    if config_name == 'production':
+        for problem in config[config_name].problems(app.config):
+            app.logger.error('INSECURE CONFIGURATION: %s', problem)
     configure_application(app, db, migrate, jwt, limiter)
 
     # Initialize SocketIO

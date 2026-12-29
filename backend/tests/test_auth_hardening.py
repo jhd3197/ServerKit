@@ -405,3 +405,31 @@ def test_notifications_skip_switched_off_accounts(app, db_session):
     make_user(db_session, role='admin', is_active=False)
     for audience in ('admins', 'all'):
         assert [r['user'].id for r in NotificationBusService._resolve_recipients(audience)] == [here.id]
+
+
+# -------------------------------------------------------- production settings
+
+@pytest.mark.parametrize('value', [
+    '', 'your-secret-key-here', 'your-jwt-secret-key-here', 'your-' + 'x' * 40,
+    'change-this-to-a-secure-random-string', 'a' * 31])
+def test_placeholder_and_short_keys_are_insecure(value):
+    from config import is_insecure_secret
+    assert is_insecure_secret(value)
+    assert not is_insecure_secret('9f' * 32)
+
+
+def test_the_shipped_examples_carry_no_usable_key():
+    from pathlib import Path
+    backend = Path(__file__).resolve().parents[1]
+    for example in (backend.parent / '.env.example', backend / '.env.example'):
+        lines = example.read_text(encoding='utf-8').splitlines()
+        assert 'SECRET_KEY=' in lines and 'JWT_SECRET_KEY=' in lines, example
+
+
+def test_unsafe_production_settings_are_named(monkeypatch):
+    from config import ProductionConfig
+    monkeypatch.delenv('CORS_ORIGINS', raising=False)
+    found = ProductionConfig.problems({'SECRET_KEY': 'your-secret-key-here', 'JWT_SECRET_KEY': '9f' * 32})
+    assert [line.split()[0] for line in found] == ['SECRET_KEY', 'CORS_ORIGINS']
+    monkeypatch.setenv('CORS_ORIGINS', 'https://panel.example.com')
+    assert ProductionConfig.problems({'SECRET_KEY': '1a' * 32, 'JWT_SECRET_KEY': '9f' * 32}) == []
