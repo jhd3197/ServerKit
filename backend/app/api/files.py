@@ -2,7 +2,7 @@
 
 from flask import Blueprint, request, jsonify, send_file
 from app.error_reporting import unexpected_response
-from app.exceptions import NotFoundError, PermissionDeniedError, ValidationError, permission_denied
+from app.exceptions import ApplicationError, NotFoundError, PermissionDeniedError, ValidationError, permission_denied
 from ..middleware.rbac import admin_required, permission_required
 from ..services.file_service import FileService
 from ..services.storage_provider_service import StorageProviderService
@@ -294,11 +294,15 @@ def download_file():
     if os.path.isdir(path):
         return jsonify({'error': 'Cannot download directory'}), 400
 
-    return send_file(
-        path,
+    with FileService.pinned(path, write=False) as real:
+        handle = FileService.open_file(real, 'rb')
+    response = send_file(
+        handle,
         as_attachment=True,
         download_name=os.path.basename(path)
     )
+    response.content_length = os.fstat(handle.fileno()).st_size
+    return response
 
 
 @files_bp.route('/upload', methods=['POST'])
@@ -348,7 +352,8 @@ def upload_file():
             os.makedirs(parent)
 
         # Save file
-        file.save(full_path)
+        with FileService.pinned(full_path) as real, FileService.open_file(real, 'wb') as out:
+            file.save(out)
 
         return jsonify({
             'success': True,
@@ -358,6 +363,8 @@ def upload_file():
 
     except PermissionError:
         return jsonify({'error': 'Permission denied'}), 403
+    except ApplicationError:
+        raise
     except Exception as e:  # noqa: BLE001 - reported, not swallowed
         return unexpected_response(e)
 

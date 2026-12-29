@@ -22,6 +22,7 @@ function deriveParent(path) {
 export default function useDirectoryBrowser({
     fileApi,
     target,
+    home,
     resetSelection,
     onNavigate,
     remoteGuard,
@@ -31,7 +32,7 @@ export default function useDirectoryBrowser({
     const [searchParams, setSearchParams] = useSearchParams();
     const previousTargetRef = useRef({ kind: target.kind, server_id: target.server_id });
     // ─── core ────────────────────────────────────────────
-    const [currentPath, setCurrentPath] = useState(() => searchParams.get('path') || '/home');
+    const [currentPath, setCurrentPath] = useState(() => searchParams.get('path') || home);
     const [entries, setEntries] = useState([]);
     const [parentPath, setParentPath] = useState(null);
     const [loading, setLoading] = useState(true);
@@ -63,7 +64,7 @@ export default function useDirectoryBrowser({
     );
 
     useEffect(() => {
-        const pathFromUrl = searchParams.get('path') || '/home';
+        const pathFromUrl = searchParams.get('path') || home;
         if (pathFromUrl !== currentPath) {
             setCurrentPath(pathFromUrl);
         }
@@ -71,7 +72,7 @@ export default function useDirectoryBrowser({
     }, [searchParams]);
 
     useEffect(() => {
-        const pathFromUrl = searchParams.get('path') || '/home';
+        const pathFromUrl = searchParams.get('path') || home;
         if (pathFromUrl === currentPath) return;
 
         const nextParams = new URLSearchParams(searchParams);
@@ -99,7 +100,7 @@ export default function useDirectoryBrowser({
                 ? target.allowedPaths?.[0] || currentPath
                 : target.kind === 's3'
                   ? '/'
-                  : '/home';
+                  : home;
         navByHistory.current = nextPath !== currentPath;
         setHistory([nextPath]);
         setHistoryIdx(0);

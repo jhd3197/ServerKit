@@ -40,9 +40,9 @@ export const TREE_ROOTS = [
     { path: '/var/log', name: 'var/log' },
 ];
 
-// The panel serves host logs to admins only (FileService.ADMIN_ONLY_ROOTS), so
-// nobody else is offered a shortcut that would answer 403.
-export const isAdminOnlyRoot = ({ path }) => path === '/var/log';
+// Where the panel server's files start. Only an admin browses the server
+// itself; for anyone else the panel lists their services' folders under "/".
+export const localHome = (isAdmin) => (isAdmin ? '/home' : '/');
 
 export const DEFAULT_PINNED = [
     { path: '/home', name: 'Home' },

@@ -50,7 +50,7 @@ _LOGGING = (None, 'json-file', 'local', 'none')
 _OVERRIDES = ('compose.override.yml', 'compose.override.yaml',
               'docker-compose.override.yml', 'docker-compose.override.yaml')
 # Folders of a project the panel itself trusts.
-_PANEL_OWNED = ('.git', '.serverkit-slots')
+PANEL_FOLDERS = ('.git', '.serverkit-slots')
 
 
 class ComposeAccessError(ValueError):
@@ -117,7 +117,7 @@ def _mount_findings(mount, real, root, writable):
     inner = os.path.relpath(real, root).split(os.sep)[0]
     if real == root:
         yield 'write access to its whole project folder'
-    elif inner in _PANEL_OWNED or is_compose_file(real):
+    elif inner in PANEL_FOLDERS or is_compose_file(real):
         yield f'write access to {real}, which the panel runs'
 
 

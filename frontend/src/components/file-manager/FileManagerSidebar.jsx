@@ -17,7 +17,7 @@ import ServerPicker from '@/components/ServerPicker';
 import { serverTarget, targetServerId } from '@/utils/serverTarget';
 import { useAuth } from '@/contexts/useAuth';
 
-import { TREE_ROOTS, isAdminOnlyRoot } from './fileTypes';
+import { TREE_ROOTS } from './fileTypes';
 
 import { useTranslation } from 'react-i18next';
 
@@ -55,7 +55,6 @@ export default function FileManagerSidebar({
     toggleTreeExpand,
 }) {
     const { isAdmin } = useAuth();
-    const treeRoots = isAdmin || isRemote ? TREE_ROOTS : TREE_ROOTS.filter((root) => !isAdminOnlyRoot(root));
     const getDiskColor = (percent) => {
         if (percent >= 90) return 'critical';
         if (percent >= 70) return 'warning';
@@ -63,6 +62,9 @@ export default function FileManagerSidebar({
     };
 
     const { t } = useTranslation();
+    const treeRoots = isAdmin || isRemote
+        ? TREE_ROOTS
+        : [{ path: '/', name: t('app.fileManager.yourServices', 'Your services') }];
     return (
         <>
             {sidebarVisible && (
@@ -101,7 +103,7 @@ export default function FileManagerSidebar({
                         </div>
                     </div>
 
-                    {!isRemote && !isS3 && (
+                    {isAdmin && !isRemote && !isS3 && (
                         <div className="sidebar-section sidebar-section--volumes">
                             <div className="sidebar-section-header sidebar-section-header--split">
                                 <span
@@ -165,7 +167,7 @@ export default function FileManagerSidebar({
 
                     {!isS3 && (
                         <>
-                            <div className="sidebar-section">
+                            {quickAccess.length > 0 && <div className="sidebar-section">
                                 <div className="sidebar-section-header static">
                                     <Zap size={16} />
                                     <span>{t('app.fileManager.quickAccess', 'Quick access')}</span>
@@ -184,7 +186,7 @@ export default function FileManagerSidebar({
                                         </Button>
                                     ))}
                                 </div>
-                            </div>
+                            </div>}
 
                             <div className="sidebar-section">
                                 <div className="sidebar-section-header sidebar-section-header--split">
