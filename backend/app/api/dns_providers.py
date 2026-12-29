@@ -8,7 +8,7 @@ API before the extraction) so existing frontends keep working.
 """
 from flask import Blueprint, jsonify
 
-from app.middleware.rbac import admin_required, viewer_required
+from app.middleware.rbac import admin_required, get_current_user, viewer_required
 from app.services.dns_provider_service import DNSProviderService
 from app.api._request import json_object
 
@@ -18,8 +18,12 @@ dns_providers_bp = Blueprint('dns_providers', __name__)
 @dns_providers_bp.route('/dns-providers', methods=['GET'])
 @viewer_required
 def list_dns_providers():
-    """List configured DNS providers."""
+    """List configured DNS providers. Anyone but an admin gets their names only,
+    without the account email and the end of the key."""
     providers = DNSProviderService.list_providers()
+    if not get_current_user().is_admin:
+        providers = [{k: p[k] for k in ('id', 'name', 'provider', 'is_default')}
+                     for p in providers]
     return jsonify({'providers': providers}), 200
 
 
@@ -58,7 +62,7 @@ def test_dns_provider(provider_id):
 
 
 @dns_providers_bp.route('/dns-providers/<int:provider_id>/zones', methods=['GET'])
-@viewer_required
+@admin_required
 def list_dns_zones(provider_id):
     """List DNS zones from a provider."""
     result = DNSProviderService.list_zones(provider_id)

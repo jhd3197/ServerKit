@@ -1,10 +1,16 @@
 import json
 import logging
+import re
 from datetime import datetime
 from app import db
+from app.exceptions import ValidationError
 from app.models.dns_zone import DNSZone, DNSRecord
 
 logger = logging.getLogger(__name__)
+
+# A name to look up. Unlike a hostname it may hold underscores (_dmarc).
+_LOOKUP_LABEL = r'[A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9_])?'
+_LOOKUP_NAME_RE = re.compile(rf'{_LOOKUP_LABEL}(?:\.{_LOOKUP_LABEL})*')
 
 
 class DNSZoneService:
@@ -543,7 +549,18 @@ class DNSZoneService:
     @staticmethod
     def check_propagation(domain, record_type='A'):
         """Check DNS propagation across multiple nameservers."""
-        import socket
+        # dig reads any argument that starts with a dash as an option, and
+        # `-f <path>` sends the lines of that file to the resolver as queries.
+        record_type = str(record_type or 'A').strip().upper()
+        allowed = [*DNSZoneService.RECORD_TYPES, 'SOA', 'PTR']
+        if record_type not in allowed:
+            raise ValidationError(f"Record type must be one of: {', '.join(allowed)}")
+        try:
+            domain = str(domain or '').strip().rstrip('.').encode('idna').decode('ascii')
+        except UnicodeError:
+            domain = ''
+        if not _LOOKUP_NAME_RE.fullmatch(domain) or len(domain) > 253:
+            raise ValidationError('Not a valid domain name')
 
         nameservers = [
             ('Google', '8.8.8.8'),

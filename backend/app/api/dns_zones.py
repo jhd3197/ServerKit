@@ -1,16 +1,22 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 from app.services.dns_zone_service import DNSZoneService
-from app.middleware.rbac import get_current_user
+from app.middleware.rbac import get_current_user, require_admin_user
+from app.api._access import visible_app_ids
 from app.api._request import json_object
 
 dns_zones_bp = Blueprint('dns_zones', __name__)
+
+# Zones and provider records belong to the whole server, not to a workspace, so
+# reading them is admin-only (docs/WORKSPACE_SCOPING.md section 5). The two
+# lists the Domains page loads for everyone answer other accounts with nothing
+# instead of an error, and /managed answers with the rows of their own services.
 
 
 @dns_zones_bp.route('/', methods=['GET'])
 @jwt_required()
 def list_zones():
-    zones = DNSZoneService.list_zones()
+    zones = DNSZoneService.list_zones() if get_current_user().is_admin else []
     return jsonify({'zones': [z.to_dict() for z in zones]})
 
 
@@ -18,8 +24,9 @@ def list_zones():
 @jwt_required()
 def dns_portfolio():
     """Every domain visible across connected DNS providers, merged with adopted
-    zones — powers the Domains-page portfolio. Read-only: viewing the inventory is
-    open to any authenticated user; adopting/managing a zone is admin-gated."""
+    zones: powers the Domains-page portfolio. Empty for anyone but an admin."""
+    if not get_current_user().is_admin:
+        return jsonify({'domains': [], 'providers': [], 'errors': []})
     return jsonify(DNSZoneService.list_portfolio())
 
 
@@ -54,6 +61,7 @@ def domain_registration():
 def provider_records():
     """Live DNS records for a provider zone addressed by ?config_id= and ?zone=
     (the provider's zone id) — powers the Domains drawer without adopting first."""
+    require_admin_user()
     config_id = request.args.get('config_id', type=int)
     zone = request.args.get('zone')
     return jsonify(DNSZoneService.list_provider_records_by_ref(config_id, zone))
@@ -62,6 +70,7 @@ def provider_records():
 @dns_zones_bp.route('/<int:zone_id>', methods=['GET'])
 @jwt_required()
 def get_zone(zone_id):
+    require_admin_user()
     zone = DNSZoneService.get_zone(zone_id)
     if not zone:
         return jsonify({'error': 'Zone not found'}), 404
@@ -98,6 +107,7 @@ def delete_zone(zone_id):
 @dns_zones_bp.route('/<int:zone_id>/records', methods=['GET'])
 @jwt_required()
 def get_records(zone_id):
+    require_admin_user()
     records = DNSZoneService.get_records(zone_id)
     return jsonify({'records': [r.to_dict() for r in records]})
 
@@ -176,6 +186,7 @@ def check_propagation(domain):
 @jwt_required()
 def zone_mirror(zone_id):
     """Live provider records for a zone, each tagged serverkit-owned vs external."""
+    require_admin_user()
     zone = DNSZoneService.get_zone(zone_id)
     if not zone:
         return jsonify({'error': 'Zone not found'}), 404
@@ -188,6 +199,7 @@ def list_dns_changes():
     """The 'Changes to your Cloudflare' activity feed — every record write ServerKit
     sent to a connected provider. Filter by ?config_id=, ?zone= (provider zone id),
     ?result= (ok|error|conflict|skipped)."""
+    require_admin_user()
     from app.services.dns_change_service import DnsChangeService
     config_id = request.args.get('config_id', type=int)
     zone = request.args.get('zone')
@@ -202,10 +214,14 @@ def list_dns_changes():
 @jwt_required()
 def list_managed_records():
     """Every DNS record ServerKit owns across all provider zones, in one place —
-    enriched with the app that triggered each (when applicable)."""
+    enriched with the app that triggered each (when applicable). Anyone but an
+    admin gets the records of the services they can open."""
     from app.services.dns_ownership_service import DnsOwnershipService
     from app.models.application import Application
     rows = DnsOwnershipService.list_all()
+    allowed = visible_app_ids(get_current_user())
+    if allowed is not None:
+        rows = [r for r in rows if r.app_id in allowed]
     # Deliberately unfiltered. These records still EXIST at the provider after
     # the app that created them is deleted, and this table is where an operator
     # goes to find orphans; blanking app_name would turn the traceable ones into
@@ -222,6 +238,7 @@ def list_managed_records():
 @dns_zones_bp.route('/<int:zone_id>/export', methods=['GET'])
 @jwt_required()
 def export_zone(zone_id):
+    require_admin_user()
     content = DNSZoneService.export_zone(zone_id)
     if content is None:
         return jsonify({'error': 'Zone not found'}), 404
