@@ -10,9 +10,9 @@ import logging
 import time
 
 from flask import request
-from flask_socketio import Namespace, emit, disconnect
+from flask_socketio import Namespace, emit
 
-from app import sockets_rooms as rooms
+from app import socket_guard, sockets_rooms as rooms
 
 from app.services.agent_registry import agent_registry
 from app.models.server import Server
@@ -39,8 +39,8 @@ class AgentNamespace(Namespace):
 
     def on_connect(self):
         """Handle agent connection attempt"""
-        # Connection is not authenticated yet
-        # Agent must send auth message first
+        # Not authenticated yet: the agent must send `auth` before the socket
+        # guard's deadline, or the connection is closed.
         logger.info("New connection from %s", request.remote_addr)
 
     def on_disconnect(self):
@@ -70,11 +70,11 @@ class AgentNamespace(Namespace):
         """
         sid = request.sid
         ip_address = request.remote_addr
-        logger.info("Auth attempt from agent %s at %s",
-                    (data or {}).get('agent_id'), ip_address)
+        data = data if isinstance(data, dict) else {}
+        logger.info("Auth attempt from agent %s at %s", data.get('agent_id'), ip_address)
 
         session_token, server, error = agent_registry.authenticate_and_register(
-            data or {},
+            data,
             ip_address,
             user_agent=request.headers.get('User-Agent', ''),
             transport='ws',
@@ -83,6 +83,7 @@ class AgentNamespace(Namespace):
 
         if error == 'rate_limited':
             emit('auth_response', {'success': False, 'error': 'Rate limit exceeded'}, room=request.sid, namespace='/agent')
+            socket_guard.hang_up(sid, '/agent')
             return
         if error is not None:
             messages = {
@@ -95,8 +96,10 @@ class AgentNamespace(Namespace):
                 'type': 'auth_fail',
                 'error': messages.get(error, 'Authentication failed')
             })
-            disconnect()
+            socket_guard.hang_up(sid, '/agent')
             return
+
+        socket_guard.signed_in(sid, '/agent')
 
         # Calculate token expiry (1 hour)
         expires = int((time.time() + 3600) * 1000)
@@ -367,5 +370,6 @@ class AgentNamespace(Namespace):
 def init_agent_gateway(socketio):
     """Initialize the agent gateway namespace"""
     agent_registry.init_socketio(socketio)
+    socket_guard.install(socketio)
     socketio.on_namespace(AgentNamespace('/agent'))
     logger.info("Agent gateway initialized on /agent namespace")

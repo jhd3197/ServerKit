@@ -11,7 +11,7 @@ import subprocess
 from app.services.system_service import SystemService
 from app.services.log_service import LogService, LogStreamer
 from app.services.docker_service import DockerService
-from app import sockets_rooms as rooms
+from app import socket_guard, sockets_rooms as rooms
 from app.utils.background_loop import BackgroundLoop
 
 logger = logging.getLogger(__name__)
@@ -308,6 +308,7 @@ def handle_connect(auth):
         connected_clients[request.sid] = {
             'user_id': user.id, 'role': user.role, 'claims': decoded,
         }
+    socket_guard.signed_in(request.sid)
 
     # Join a per-user room so the Notification Bus can push in-app notifications
     # to every tab/device this user has open.

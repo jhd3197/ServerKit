@@ -29,6 +29,8 @@ from app.api._request import json_object
 
 pairing_bp = Blueprint('pairing', __name__)
 
+POLL_INTERVAL = 1.0
+
 
 def _enrollment_creds():
     """Read enrollment_id + enrollment_secret from headers or JSON body."""
@@ -55,7 +57,7 @@ def enroll():
     pubkey = data.get('pubkey')
     passphrase = data.get('passphrase')
     machine_id = data.get('machine_id')
-    system_info = data.get('system_info') or {}
+    system_info = data.get('system_info')
 
     if not pubkey or not passphrase:
         return jsonify({'error': 'pubkey and passphrase are required'}), 400
@@ -110,7 +112,8 @@ def code_freeze():
 def poll():
     """
     Long-poll for claim status. Up to ~25 seconds of waiting per request.
-    Agent should reconnect immediately after each response.
+    Agent should reconnect immediately after each response, and after a few
+    seconds when the answer is 429: too many agents are waiting already.
     """
     enrollment_id, enrollment_secret = _enrollment_creds()
     if not enrollment_id or not enrollment_secret:
@@ -124,22 +127,24 @@ def poll():
         signature = json_object(optional=True).get('signature')
 
     deadline = time.time() + 25.0  # leave headroom under typical proxy timeouts
-    poll_interval = 1.0
-
-    while True:
-        try:
+    waiting = False
+    try:
+        while True:
             result = pairing_service.poll(enrollment_id, enrollment_secret,
                                           signature=signature)
-        except PairingError as exc:
-            return _error_response(exc)
-
-        if result.get('status') == 'claimed':
-            return jsonify(result), 200
-
-        if time.time() >= deadline:
-            return jsonify(result), 200  # status: pending
-
-        time.sleep(poll_interval)
+            if result.get('status') == 'claimed' or time.time() >= deadline:
+                return jsonify(result), 200
+            if not waiting:
+                waiting = pairing_service.poll_places.take(enrollment_id)
+                if not waiting:
+                    return (jsonify({'error': 'Too many agents are waiting to be paired'}),
+                            429, {'Retry-After': '5'})
+            time.sleep(POLL_INTERVAL)
+    except PairingError as exc:
+        return _error_response(exc)
+    finally:
+        if waiting:
+            pairing_service.poll_places.leave(enrollment_id)
 
 
 # ==================== Operator claim ====================

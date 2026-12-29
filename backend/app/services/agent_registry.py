@@ -835,7 +835,7 @@ class AgentRegistry:
         from app.services.anomaly_detection_service import anomaly_detection_service
         from app.utils.ip_utils import is_ip_allowed
 
-        payload = payload or {}
+        payload = payload if isinstance(payload, dict) else {}
         if not _check_auth_rate_limit(ip_address):
             logger.warning("Auth rate limit exceeded for IP: %s (%s)", ip_address, transport)
             return None, None, 'rate_limited'
@@ -846,7 +846,12 @@ class AgentRegistry:
         timestamp = payload.get('timestamp', 0)
         nonce = payload.get('nonce')
 
-        if not all([agent_id, api_key_prefix, signature]):
+        # Anyone can send this, so the types are checked too: a wrong one would
+        # raise further down and be recorded as a server error.
+        if not (all(isinstance(value, str) and value
+                    for value in (agent_id, api_key_prefix, signature))
+                and isinstance(timestamp, int)
+                and (nonce is None or isinstance(nonce, str))):
             return None, None, 'missing_fields'
 
         server = self.verify_agent_auth(
@@ -1011,7 +1016,7 @@ class AgentRegistry:
             hashlib.sha256
         ).hexdigest()
 
-        if not hmac.compare_digest(signature, expected_signature):
+        if not hmac.compare_digest(signature.encode(), expected_signature.encode()):
             anomaly_detection_service.track_auth_attempt(server.id, False, ip_address)
             return None
 
