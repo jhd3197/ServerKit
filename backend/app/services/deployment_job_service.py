@@ -484,6 +484,7 @@ class DeploymentJobService:
 
         job.app_id = app.id
         job.set_result({**job.get_result(), **result})
+        job.drop_plan_secrets()
         db.session.commit()
 
         append_log(job, 'info', f'Application record created: {app.name}', result)

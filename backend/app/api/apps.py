@@ -3,7 +3,6 @@
 # helpers, or the hand-rolled owner-or-admin idiom; host/system ops stay admin.
 import os
 import json
-import re
 from datetime import datetime
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
@@ -12,6 +11,7 @@ from app import db
 from app.api._query import apply_query, QueryParseError
 from app.models import Application, User
 from app.models.application import is_host_managed
+from app.utils.git_security import without_url_credentials
 from app.utils.slug import app_name_clash_error, slugify
 from app.services.build_service import BuildService
 from app.services.docker_service import DockerService
@@ -118,10 +118,6 @@ def _derive_repo_app_type(detection):
     return 'static'
 
 
-def _safe_repo_url(repo_url):
-    return re.sub(r'^(https?://)[^@]+@', r'\1', repo_url or '')
-
-
 def _attach_deploy_config(payload, deploy_configs=None):
     deploy_configs = deploy_configs or GitService.get_config().get('apps', {})
     deploy_config = deploy_configs.get(str(payload.get('id')))
@@ -129,7 +125,7 @@ def _attach_deploy_config(payload, deploy_configs=None):
     payload['last_deploy_at'] = payload.get('last_deployed_at')
     payload['deploy_configured'] = deploy_config is not None
     if deploy_config:
-        payload['deploy_repo_url'] = _safe_repo_url(deploy_config.get('repo_url'))
+        payload['deploy_repo_url'] = without_url_credentials(deploy_config.get('repo_url'))
         payload['deploy_branch'] = deploy_config.get('branch')
         payload['auto_deploy'] = deploy_config.get('auto_deploy', False)
         payload['last_deploy_at'] = deploy_config.get('last_deploy')
@@ -898,7 +894,7 @@ def create_app_from_repository():
             'deploy_job_id': created['deploy_job_id'],
             'manifest_import': created['manifest_import'],
             'deploy_config': {
-                'repo_url': _safe_repo_url(deploy_repo_url),
+                'repo_url': without_url_credentials(deploy_repo_url),
                 'branch': branch or 'main',
                 'auto_deploy': auto_deploy,
                 'webhook_url': created['deploy_result'].get('webhook_url'),
@@ -2325,7 +2321,8 @@ def get_app_backup_policy(app_id):
     """Return the protection policy + status for an app (creating a default)."""
     app = require_app(app_id)
     policy = BackupPolicyService.get_or_create_policy('application', app_id)
-    return jsonify(BackupPolicyService.serialize_policy_view(policy))
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=get_current_user().is_admin))
 
 
 @apps_bp.route('/<int:app_id>/backup-policy', methods=['PUT'])
@@ -2341,7 +2338,8 @@ def update_app_backup_policy(app_id):
             policy, json_object(), allow_host_commands=get_current_user().is_admin)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 400
-    return jsonify(BackupPolicyService.serialize_policy_view(policy))
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=get_current_user().is_admin))
 
 
 @apps_bp.route('/<int:app_id>/backups', methods=['POST'])

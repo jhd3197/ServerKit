@@ -19,6 +19,7 @@ from app.services.deployment_service import DeploymentService
 from app.services.resource_grant_service import ResourceGrantService
 from app.exceptions import not_found, permission_denied
 from app.api._request import json_object
+from app.utils.sensitive_data_filter import MASK
 
 builds_bp = Blueprint('builds', __name__)
 
@@ -42,6 +43,13 @@ def get_build_config(app_id):
     config = BuildService.get_app_build_config(app_id)
     if not config:
         return jsonify({'configured': False}), 200
+
+    if not ResourceGrantService.can_edit_app(user, app):
+        # Same rule as the service's variables: a read-only grant sees names,
+        # not values.
+        config = {**config,
+                  'env_vars': dict.fromkeys(config.get('env_vars') or {}, MASK),
+                  'build_args': dict.fromkeys(config.get('build_args') or {}, MASK)}
 
     return jsonify({'configured': True, 'config': config}), 200
 

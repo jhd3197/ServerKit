@@ -191,7 +191,8 @@ def get_target_policy(target_type, target_id):
         policy = BackupPolicyService.get_or_create_policy(target_type, target_id)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 400
-    return jsonify(BackupPolicyService.serialize_policy_view(policy)), 200
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=True)), 200
 
 
 @backups_bp.route('/policies/<target_type>/<int:target_id>', methods=['PUT'])
@@ -209,7 +210,8 @@ def update_target_policy(target_type, target_id):
         BackupPolicyService.update_policy(policy, data, allow_host_commands=True)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 400
-    return jsonify(BackupPolicyService.serialize_policy_view(policy)), 200
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=True)), 200
 
 
 @backups_bp.route('/policies/<target_type>/<int:target_id>/run', methods=['POST'])

@@ -1,7 +1,8 @@
 # Bucket: PER-APP. The per-app deployment read gates on app
 # visibility (require_app_member); webhook reads are scoped to the linked app's
-# visibility (an unlinked webhook stays panel-wide viewer-visible). Webhook
-# mutations and the Gitea host lifecycle stay admin-only.
+# visibility, without its token and scripts unless the caller can edit that app.
+# An unlinked webhook, webhook mutations and the Gitea host lifecycle are
+# admin-only.
 """Git webhook + deployment API — the deploy-pipeline half.
 
 The Gitea self-host surface (lifecycle + repo browsing) moved to the
@@ -17,6 +18,8 @@ from ..middleware.rbac import (
 from ..models import Application, GitWebhook
 from ..services.webhook_service import WebhookService
 from ..services.git_deploy_service import GitDeployService
+from ..services.resource_grant_service import ResourceGrantService
+from ..utils.git_security import without_url_credentials
 from app.exceptions import not_found, permission_denied
 from app.api._request import json_object
 
@@ -24,19 +27,25 @@ git_bp = Blueprint('git', __name__)
 
 
 def _webhook_visible_to(user, webhook):
-    """A webhook with no app linkage is a panel-wide viewer-visible resource; an
-    app-linked webhook is visible only to callers who can reach that app
-    (owner/admin/grant/workspace member)."""
-    if not getattr(webhook, 'app_id', None):
+    """An app-linked webhook is visible to callers who can reach that app
+    (owner/admin/grant/workspace member). One with no app behind it belongs to
+    nobody but the panel's admins."""
+    if user.is_admin:
         return True
-    # Deliberately unfiltered: this gate falls through to "panel-wide visible"
-    # when the app can't be resolved, so hiding tombstones here would WIDEN
-    # access — deleting an app would publish its webhook to every viewer.
-    app = Application.query.get(webhook.app_id)
-    if app is None:
-        return True
-    return app_access_tier(user, app) is not None
+    app = Application.query.get(webhook.app_id) if webhook.app_id else None
+    return app is not None and app_access_tier(user, app) is not None
 
+
+def _webhook_view(user, webhook, data):
+    """The webhook without what only an editor of its app may read: the token
+    that triggers it, the scripts it runs and the credentials in its address."""
+    if user.is_admin or (webhook.app_id and ResourceGrantService.can_edit_app(user, webhook.app)):
+        return data
+    data = {k: v for k, v in data.items()
+            if k not in ('webhook_token', 'webhook_url',
+                         'pre_deploy_script', 'post_deploy_script')}
+    data['source_repo_url'] = without_url_credentials(data.get('source_repo_url'))
+    return data
 
 
 
@@ -45,16 +54,15 @@ def _webhook_visible_to(user, webhook):
 @git_bp.route('/webhooks', methods=['GET'])
 @viewer_required
 def list_webhooks():
-    """List webhooks the caller can see: every unlinked webhook
-    plus any app-linked webhook whose app they can reach."""
+    """List the webhooks of the apps the caller can reach (all, for an admin)."""
     user = get_current_user()
     result = WebhookService.list_webhooks()
     webhooks = result.get('webhooks', [])
     visible = []
     for w in webhooks:
         wh = GitWebhook.query.get(w.get('id'))
-        if wh is None or _webhook_visible_to(user, wh):
-            visible.append(w)
+        if wh is not None and _webhook_visible_to(user, wh):
+            visible.append(_webhook_view(user, wh, w))
     result['webhooks'] = visible
     if 'count' in result:
         result['count'] = len(visible)
@@ -98,6 +106,7 @@ def get_webhook(webhook_id):
     result = WebhookService.get_webhook(webhook_id)
 
     if result.get('success'):
+        result['webhook'] = _webhook_view(user, wh, result['webhook'])
         return jsonify(result), 200
     return jsonify(result), 404
 

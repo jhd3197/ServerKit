@@ -82,6 +82,18 @@ class DeploymentJob(RunLifecycleMixin, JsonColumnMixin, db.Model):
         steps = plan.get('steps', []) if isinstance(plan, dict) else []
         self.total_steps = len(steps)
 
+    def drop_plan_secrets(self):
+        """Forget the install answers and the files written from them.
+
+        Only for a job that succeeded: a retry clones the plan and needs them."""
+        plan = self.get_plan()
+        if not isinstance(plan, dict):
+            return
+        plan.pop('variables', None)
+        for step in plan.get('steps') or []:
+            step.pop('content', None)
+        self.plan = json.dumps(plan)
+
     def get_result(self):
         return self._json_read('result')
 

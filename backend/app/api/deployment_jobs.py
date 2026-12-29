@@ -12,7 +12,8 @@ from app.models import User, Application
 from app.models.deployment_job import DeploymentJob, DeploymentJobLog
 from app.services.deployment_job_service import DeploymentJobService
 from app.services.resource_grant_service import ResourceGrantService
-from app.exceptions import not_found, permission_denied
+from app.exceptions import (
+    NotFoundError, PermissionDeniedError, not_found, permission_denied)
 from app.api._request import json_object
 
 deployment_jobs_bp = Blueprint('deployment_jobs', __name__)
@@ -36,6 +37,32 @@ def _job_operable_by(user, job):
     return user.is_admin or job.requested_by == user.id
 
 
+def _plan_visible_to(user, job):
+    """The raw plan holds the answers given at install time (database and admin
+    passwords) and the files written from them, so it needs the same access as
+    editing the service. Everyone else gets PLAN_SUMMARY_KEYS."""
+    if not job.app_id:
+        return _job_visible_to(user, job)
+    try:
+        ResourceGrantService.get_app_for(user, job.app_id, write=True)
+    except (NotFoundError, PermissionDeniedError):
+        return False
+    return True
+
+
+# What the Deploy Console draws from.
+PLAN_SUMMARY_KEYS = ('title', 'scenario', 'template_name', 'app_name', 'setup_instructions')
+
+
+def _plan_summary(plan):
+    plan = plan or {}
+    return {
+        **{key: plan[key] for key in PLAN_SUMMARY_KEYS if key in plan},
+        'steps': [{key: step[key] for key in ('name', 'type') if key in step}
+                  for step in plan.get('steps') or []],
+    }
+
+
 def _job_payload(job, user, include_plan=False, include_logs=False):
     """Serialize action authority beside the deployment record.
 
@@ -44,6 +71,8 @@ def _job_payload(job, user, include_plan=False, include_logs=False):
     that the mutation route would reject.
     """
     payload = job.to_dict(include_plan=include_plan, include_logs=include_logs)
+    if include_plan and not _plan_visible_to(user, job):
+        payload['plan'] = _plan_summary(payload.get('plan'))
     payload['can_cancel'] = False
     payload['can_retry'] = job.status == 'failed' and _job_operable_by(user, job)
     return payload
