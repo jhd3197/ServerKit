@@ -79,7 +79,7 @@ def update_workspace(workspace_id):
         return jsonify({'error': 'Insufficient permissions'}), 403
 
     data = json_object()
-    ws = WorkspaceService.update_workspace(workspace_id, data)
+    ws = WorkspaceService.update_workspace(workspace_id, data, set_limits=user.is_admin)
     if not ws:
         return jsonify({'error': 'Workspace not found'}), 404
     return jsonify(ws.to_dict())
