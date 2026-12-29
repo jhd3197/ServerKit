@@ -8,6 +8,7 @@ from pathlib import Path
 from app.utils.system import (ServiceControl, is_command_available,
                              run_privileged, write_privileged_file)
 
+from app.utils.vhost_values import valid_port
 from app.services.nginx import templates, rendering, compression
 from app.services.nginx.validation import _validate_domain, _validate_path  # compatibility exports
 
@@ -972,9 +973,12 @@ class NginxService:
             # Generate location blocks
             locations = []
             for app in apps:
+                port = valid_port(app.port)
+                if port is None:
+                    continue
                 location = cls.PRIVATE_URL_LOCATION_TEMPLATE.format(
                     slug=app.private_slug,
-                    port=app.port
+                    port=port
                 )
                 locations.append(location)
 

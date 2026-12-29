@@ -1,5 +1,9 @@
 from datetime import datetime
+
+from sqlalchemy.orm import validates
+
 from app import db
+from app.exceptions import ValidationError
 
 # Application carries FKs to projects.id / environments.id (opt-in Project /
 # Environment hierarchy). Import those modules here so their tables are always
@@ -13,6 +17,7 @@ from app.utils.ingress import (
     default_ingress_plane as _default_ingress_plane,
     proxy_eligible as _proxy_eligible,
 )
+from app.utils.vhost_values import valid_php_version, valid_port
 
 
 class Application(JsonColumnMixin, TimestampMixin, SoftDeleteMixin, db.Model):
@@ -124,6 +129,26 @@ class Application(JsonColumnMixin, TimestampMixin, SoftDeleteMixin, db.Model):
     pooler_enabled = db.Column(db.Boolean, nullable=True)
     # Long-cache fingerprinted assets in the vhost.
     immutable_assets = db.Column(db.Boolean, nullable=True)
+
+    @validates('port')
+    def _check_port(self, _key, value):
+        """Ports and PHP versions end up in nginx config written as root, and
+        SQLite does not enforce column types, so they are checked here for every
+        caller."""
+        if value is None or value == '':
+            return None
+        port = valid_port(value)
+        if port is None:
+            raise ValidationError('The port must be a number from 1 to 65535')
+        return port
+
+    @validates('php_version')
+    def _check_php_version(self, _key, value):
+        if value is None or value == '':
+            return None
+        if not valid_php_version(value):
+            raise ValidationError('The PHP version must look like 8.2')
+        return str(value)
 
     # Environment linking
     environment_type = db.Column(db.String(20), default='standalone')  # 'production', 'development', 'staging', 'standalone'
