@@ -463,6 +463,23 @@ with sqlite3.connect(sys.argv[1]) as db:
     else
         bad "late SQLite commit or migration lost at cutover (rc=$cut_rc)"
     fi
+    # The live slot above was made with ordinary modes, like the ones older updaters
+    # left behind. Other users can enter a slot, so the database must be closed.
+    : > "$t/probe"; chmod 600 "$t/probe"
+    if [ "$(stat -c %a "$t/probe" 2>/dev/null)" = "600" ]; then
+        open=""
+        for f in "$t"/live/backend/instance "$t"/next/backend/instance \
+                 "$t"/live/backend/instance/*.db* "$t"/next/backend/instance/*.db*; do
+            case "$(stat -c %a "$f")" in *0) ;; *) open="$open $f" ;; esac
+        done
+        if [ -z "$open" ]; then
+            ok "cutover closes the database of both slots to other users"
+        else
+            bad "other users can reach:$open"
+        fi
+    else
+        skip "slot database modes: this filesystem has no POSIX modes"
+    fi
 fi
 cut_rc=0
 (

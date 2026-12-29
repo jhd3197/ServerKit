@@ -1316,6 +1316,16 @@ quarantine_carried_plugins() {
 }
 
 # ---------------------------------------------------------------------------
+# nginx serves the panel's files from the slot, so other users can enter it. The
+# database inside is only for the panel. The updater used to leave it readable in
+# every slot it made.
+close_database_dir() {
+    local instance="$1/backend/instance"
+    [ -d "$instance" ] || return 0
+    chmod o-rwx "$instance" || warn "Could not close $instance to other users"
+    find "$instance" -mindepth 1 -maxdepth 1 -type f -name '*.db*' -exec chmod 600 {} + || true
+}
+
 # Capture the last acknowledged writes, then migrate only the staged SQLite
 # copy. Keep the verified backup and previous slot available for rollback.
 cutover_database() {
@@ -1331,8 +1341,12 @@ cutover_database() {
     backup_current
     if [ "$DRY_RUN" != "1" ] && grep -qE '^DATABASE_URL=sqlite' "$target/.env"; then
         [ -s "${PRE_UPGRADE_SQLITE:-}" ] || halt "Missing verified SQLite snapshot at cutover"
-        mkdir -p "$target/backend/instance"
-        cp "$PRE_UPGRADE_SQLITE" "$slot_db" || halt "Could not stage the final SQLite snapshot"
+        mkdir -p -m 0750 "$target/backend/instance"
+        (umask 077; cp "$PRE_UPGRADE_SQLITE" "$slot_db") || halt "Could not stage the final SQLite snapshot"
+    fi
+    if [ "$DRY_RUN" != "1" ]; then
+        close_database_dir "$target"
+        close_database_dir "$PREVIOUS_DIR"  # kept for rollback
     fi
     migrate_database "$target"
 }
