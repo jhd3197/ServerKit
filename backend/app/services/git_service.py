@@ -11,12 +11,18 @@ from pathlib import Path
 from app import paths
 from app.utils.config_store import load_json_config, save_json_config
 from app.utils.system import run_checked
+from app.services import git_credentials
 from app.utils.git_security import (
+    checkout_argv,
     git_argv,
     git_env,
+    login_args,
+    login_env,
+    split_url_credentials,
     validate_clone_path,
     validate_ref_name,
     validate_repo_url,
+    without_url_credentials,
 )
 
 
@@ -64,6 +70,11 @@ class GitService:
         break every webhook URL already registered with the Git provider.
         Disconnecting removes the config, so reconnecting gets a fresh token.
         """
+        # Previews clone from this URL, so a token in it has to stay usable.
+        public_url, login = split_url_credentials(repo_url)
+        if login and git_credentials.remember(app_path, public_url, login):
+            repo_url = public_url
+
         config = cls.get_config()
         existing = config.get('apps', {}).get(str(app_id)) or {}
 
@@ -113,12 +124,18 @@ class GitService:
         ``subprocess.run(...); x = result.stdout.strip() if result.returncode
         == 0 else None``, which is this function written out by hand each time.
         """
-        result = run_checked(['git', '-C', app_path, *args], timeout=timeout)
+        result = run_checked(checkout_argv(app_path, *args), timeout=timeout, env=git_env())
         return result['output'].strip() if result['success'] else None
 
     @classmethod
-    def clone_repository(cls, app_path: str, repo_url: str, branch: str = 'main') -> Dict:
-        """Clone a Git repository."""
+    def clone_repository(cls, app_path: str, repo_url: str, branch: str = 'main',
+                         remember_login: bool = True) -> Dict:
+        """Clone a Git repository.
+
+        A token in *repo_url* is used for this clone and never written to the
+        checkout. It is stored for later pulls unless *remember_login* is off,
+        which is for a clone that is thrown away.
+        """
         # GHSA-8vx6-432p-h62q: repo_url and app_path are user-controlled on
         # several routes. Validate both and terminate options with '--' — the
         # terminator is load-bearing: protocol pinning alone does not stop
@@ -138,13 +155,16 @@ class GitService:
             if os.path.exists(app_path):
                 return {'success': False, 'error': 'Directory already exists'}
 
-            cmd = git_argv('clone')
+            public_url, login = split_url_credentials(repo_url)
+            cmd = git_argv(*login_args(public_url, login), 'clone')
             if branch:
                 cmd.extend(['--branch', branch, '--single-branch'])
-            cmd.extend(['--', repo_url, app_path])
-            result = run_checked(cmd, timeout=300, env=git_env())
+            cmd.extend(['--', public_url, app_path])
+            result = run_checked(cmd, timeout=300, env=login_env(login))
 
             if result['success']:
+                if remember_login:
+                    git_credentials.remember(app_path, public_url, login)
                 return {
                     'success': True,
                     'message': f'Repository cloned to {app_path}',
@@ -175,14 +195,15 @@ class GitService:
             # Fetch that branch by explicit refspec: imports clone with
             # --single-branch, so `fetch --all` never brought in a branch the
             # app was switched to later, and the reset below failed.
-            fetch_cmd = git_argv('-C', app_path, 'fetch', 'origin',
-                                 f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
-            fetched = run_checked(fetch_cmd, timeout=60, env=git_env())
+            fetch_cmd, fetch_env = git_credentials.remote_command(
+                app_path, 'fetch', '--no-recurse-submodules', 'origin',
+                f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+            fetched = run_checked(fetch_cmd, timeout=60, env=fetch_env)
             if not fetched['success']:
                 return {'success': False, 'error': fetched['error'] or f'Could not fetch {branch}'}
 
             # Reset to remote branch (force pull)
-            reset_cmd = git_argv('-C', app_path, 'reset', '--hard', f'origin/{branch}')
+            reset_cmd = checkout_argv(app_path, 'reset', '--hard', f'origin/{branch}')
             result = run_checked(reset_cmd, timeout=60, env=git_env())
 
             if result['success']:
@@ -389,12 +410,14 @@ class GitService:
 
         try:
             # Fetch latest from remote
-            run_checked(['git', '-C', app_path, 'fetch', '--all', '--prune'], timeout=60)
+            fetch_cmd, fetch_env = git_credentials.remote_command(
+                app_path, 'fetch', '--no-recurse-submodules', '--all', '--prune')
+            run_checked(fetch_cmd, timeout=60, env=fetch_env)
 
             # Get remote branches
             result = run_checked(
-                ['git', '-C', app_path, 'branch', '-r', '--format=%(refname:short)'],
-                timeout=30)
+                checkout_argv(app_path, 'branch', '-r', '--format=%(refname:short)'),
+                timeout=30, env=git_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -432,8 +455,9 @@ class GitService:
             return {'success': False, 'error': url_error}
 
         try:
-            cmd = git_argv('ls-remote', '--heads', '--', repo_url)
-            result = run_checked(cmd, timeout=30, env=git_env())
+            public_url, login = split_url_credentials(repo_url)
+            cmd = git_argv(*login_args(public_url, login), 'ls-remote', '--heads', '--', public_url)
+            result = run_checked(cmd, timeout=30, env=login_env(login))
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -564,8 +588,11 @@ class GitService:
             porcelain = cls._git_out(app_path, 'status', '--porcelain') or ''
             changes = porcelain.split('\n') if porcelain else []
 
-            # Remote URL
+            # Remote URL, after moving a token an older clone left in it.
+            git_credentials.clean_origin(app_path)
             remote_url = cls._git_out(app_path, 'remote', 'get-url', 'origin')
+            if remote_url:
+                remote_url = without_url_credentials(remote_url)
 
             # Behind/ahead of remote
             counts = cls._git_out(app_path, 'rev-list', '--left-right', '--count',

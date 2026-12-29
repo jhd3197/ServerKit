@@ -18,6 +18,7 @@ from datetime import datetime
 from typing import Dict, List, Optional, Callable
 
 from app import db
+from app.utils.git_security import checkout_argv, git_env
 from app.utils.system import ServiceControl, run_checked
 from app.models.deployment import Deployment, DeploymentDiff
 from app.models.application import Application
@@ -759,7 +760,8 @@ class DeploymentService:
                   log_callback: Callable[[str], None] = None) -> Dict:
         if log_callback:
             log_callback(f"Checking out commit {commit_hash[:8]}...")
-        result = run_checked(['git', '-C', app.root_path, 'checkout', commit_hash], timeout=None)
+        result = run_checked(checkout_argv(app.root_path, 'checkout', commit_hash),
+                             timeout=None, env=git_env())
         if not result['success']:
             return {'success': False, 'error': result['error']}
         return {'success': True}
@@ -781,8 +783,9 @@ class DeploymentService:
 
             # Get git diff
             result = run_checked(
-                ['git', '-C', app_path, 'diff', '--name-status',
-                 previous.commit_hash, deployment.commit_hash], timeout=None)
+                checkout_argv(app_path, 'diff', '--no-ext-diff', '--no-textconv', '--name-status',
+                              previous.commit_hash, deployment.commit_hash),
+                timeout=None, env=git_env())
 
             if not result['success']:
                 return
@@ -806,8 +809,9 @@ class DeploymentService:
 
             # Get diff stats
             stat_result = run_checked(
-                ['git', '-C', app_path, 'diff', '--shortstat',
-                 previous.commit_hash, deployment.commit_hash], timeout=None)
+                checkout_argv(app_path, 'diff', '--no-ext-diff', '--no-textconv', '--shortstat',
+                              previous.commit_hash, deployment.commit_hash),
+                timeout=None, env=git_env())
 
             additions = 0
             deletions = 0

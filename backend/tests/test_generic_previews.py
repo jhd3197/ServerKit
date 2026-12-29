@@ -333,7 +333,8 @@ def test_synchronous_preview_update_clears_previous_queued_job(host, client, mon
 def test_source_checkout_is_pinned_and_removes_git_credentials(tmp_path, monkeypatch):
     calls = []
     target = tmp_path / 'checkout'
-    def clone(path, url, branch):
+    def clone(path, url, branch, remember_login):
+        assert remember_login is False
         (target / '.git').mkdir(parents=True)
         (target / '.git' / 'config').write_text('credential')
         calls.append(('clone', path, url, branch))

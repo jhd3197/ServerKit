@@ -228,7 +228,7 @@ class TestGitPull:
     def test_fetch_uses_terminator(self):
         result, run_mock = self._run_pull('main')
         assert result['success'] is True
-        fetch_argv = run_mock.call_args_list[0][0][0]
+        fetch_argv = next(call[0][0] for call in run_mock.call_args_list if 'fetch' in call[0][0])
         assert fetch_argv[-3:] == ['origin', '--', 'main']
         assert 'protocol.ext.allow=never' in fetch_argv
 
