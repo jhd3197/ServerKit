@@ -6,14 +6,16 @@ managed proxy stack, preview the generated compose, and (best-effort)
 regenerate/deploy it.
 
 Mounted by the app factory at ``/api/v1/servers`` so paths are
-``/servers/<server_id>/proxy*``. Reads require auth; mutations require
-developer access (matching servers.py group/server mutations).
+``/servers/<server_id>/proxy*``. The stack is written and started on the panel's
+own host and answers for every service there, so changing it, and seeing its
+config, is for admins. Everyone else sees the state and their own services.
 """
 from flask import Blueprint, request, jsonify
 
 from flask_jwt_extended import jwt_required
 
-from app.middleware.rbac import developer_required
+from app.exceptions import PermissionDeniedError
+from app.middleware.rbac import admin_required, get_current_user
 from app.services.proxy_stack_service import ProxyStackService
 from app.api._request import json_object
 
@@ -22,18 +24,10 @@ proxy_bp = Blueprint('proxy', __name__)
 
 def _require_server(server_id):
     """Return (server, None) or (None, error_response_tuple)."""
-    from app.middleware.rbac import get_current_user
     from app.services.workspace_service import WorkspaceService
-    user = get_current_user()
-    server = WorkspaceService.get_accessible_server(user, server_id)
+    server = WorkspaceService.get_accessible_server(get_current_user(), server_id)
     if not server:
         return None, (jsonify({'error': 'Server not found'}), 404)
-    # Same rule as servers._get_operable_server: a workspace `viewer` member
-    # reads the proxy state but may not change it.
-    if (request.method not in ('GET', 'HEAD', 'OPTIONS') and server.workspace_id
-            and not WorkspaceService.can_write_in_workspace(user, server.workspace_id)):
-        from app.exceptions import PermissionDeniedError
-        raise PermissionDeniedError('You have read-only access to this workspace')
     return server, None
 
 
@@ -47,7 +41,6 @@ def proxy_overview():
     converter on ``/<server_id>/proxy``, and Werkzeug prefers static rules over
     dynamic ones, so the two never collide. Best-effort; always returns JSON.
     """
-    from app.middleware.rbac import get_current_user
     return jsonify({'servers': ProxyStackService.fleet_overview(get_current_user())})
 
 
@@ -58,7 +51,11 @@ def get_proxy(server_id):
     _, err = _require_server(server_id)
     if err:
         return err
-    return jsonify(ProxyStackService.status(server_id))
+    status = ProxyStackService.status(server_id)
+    if not get_current_user().is_admin:
+        for key in ('custom_snippet', 'compose_path', 'running_containers'):
+            status.pop(key, None)
+    return jsonify(status)
 
 
 @proxy_bp.route('/<server_id>/proxy/ingress-audit', methods=['GET'])
@@ -73,7 +70,7 @@ def ingress_audit(server_id):
     _, err = _require_server(server_id)
     if err:
         return err
-    return jsonify(ProxyStackService.ingress_audit(server_id))
+    return jsonify(ProxyStackService.ingress_audit(server_id, get_current_user()))
 
 
 @proxy_bp.route('/<server_id>/proxy/compose-preview', methods=['GET'])
@@ -87,6 +84,8 @@ def compose_preview(server_id):
     _, err = _require_server(server_id)
     if err:
         return err
+    if not get_current_user().is_admin:
+        raise PermissionDeniedError("Only an admin can see the proxy's configuration")
 
     stack = ProxyStackService.get_or_create(server_id)
     proxy_type = request.args.get('proxy_type', stack.proxy_type)
@@ -113,7 +112,7 @@ def compose_preview(server_id):
 
 
 @proxy_bp.route('/<server_id>/proxy/configure', methods=['POST'])
-@developer_required
+@admin_required
 def configure_proxy(server_id):
     """Update proxy type and/or custom snippet for a server.
 
@@ -145,7 +144,7 @@ def configure_proxy(server_id):
 
 
 @proxy_bp.route('/<server_id>/proxy/regenerate', methods=['POST'])
-@developer_required
+@admin_required
 def regenerate_proxy(server_id):
     """Rewrite the proxy config and best-effort hot-reload the stack."""
     _, err = _require_server(server_id)
@@ -160,7 +159,7 @@ def regenerate_proxy(server_id):
 
 
 @proxy_bp.route('/<server_id>/proxy/switch', methods=['POST'])
-@developer_required
+@admin_required
 def switch_proxy(server_id):
     """Switch a server to a different proxy type (nginx/traefik/caddy)."""
     _, err = _require_server(server_id)
