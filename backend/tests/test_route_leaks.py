@@ -694,3 +694,46 @@ def test_attaching_a_service_needs_edit_access_to_it(client, db, monkeypatch, sh
     response = client.post(f'/api/v1/apps/{mine.id}/attachments/postgres', headers=headers_for(reader),
                            json={'service_app_id': shop.id})
     assert response.status_code == 403
+
+
+def test_a_server_template_keeps_its_files_for_admins(client, db, admin, reader):
+    from app.models.server_template import ServerTemplate
+    template = ServerTemplate(name='base', category='web')
+    template.files = [{'path': '/etc/app.conf', 'content': 'password=hunter2'}]
+    template.users = [{'name': 'deploy', 'ssh_key': 'ssh-ed25519 AAAA'}]
+    db.session.add(template)
+    db.session.commit()
+    for url in ('/api/v1/server-templates/', f'/api/v1/server-templates/{template.id}'):
+        shown = client.get(url, headers=headers_for(reader)).get_data(as_text=True)
+        assert 'base' in shown and 'hunter2' not in shown and 'ssh-ed25519' not in shown
+        assert 'hunter2' in client.get(url, headers=headers_for(admin)).get_data(as_text=True)
+
+
+def test_the_login_in_an_extension_address_is_not_shown(app):
+    from app.models.plugin import InstalledPlugin
+    plugin = InstalledPlugin(name='x', slug='x',
+                             source_url='https://me:tok@files.test/x.zip?sig=abc')
+    assert plugin.to_dict()['source_url'] == 'https://files.test/x.zip'
+
+
+@pytest.mark.fresh_app
+def test_a_status_page_monitor_keeps_its_target_for_admins(app, client, db, admin, reader):
+    import importlib.util
+    import sys
+    from pathlib import Path
+    from app.models.status_page import StatusComponent, StatusPage
+    source = Path(app.root_path) / 'plugins' / 'serverkit-status'
+    spec = importlib.util.spec_from_file_location(
+        'sk_status_ext', source / '__init__.py', submodule_search_locations=[str(source)])
+    sys.modules['sk_status_ext'] = importlib.util.module_from_spec(spec)
+    app.register_blueprint(importlib.import_module('sk_status_ext.status_pages').status_pages_bp,
+                           name='sk_status_ext', url_prefix='/status-ext')
+    page = StatusPage(name='Public', slug='public')
+    db.session.add(page)
+    db.session.commit()
+    db.session.add(StatusComponent(name='api', page_id=page.id, check_type='http',
+                                   check_target='http://10.0.0.5/health?key=s3cret'))
+    db.session.commit()
+    url = f'/status-ext/{page.id}/components'
+    assert 's3cret' not in client.get(url, headers=headers_for(reader)).get_data(as_text=True)
+    assert 's3cret' in client.get(url, headers=headers_for(admin)).get_data(as_text=True)
