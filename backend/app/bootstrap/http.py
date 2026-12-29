@@ -5,14 +5,46 @@ from werkzeug.exceptions import HTTPException
 
 # GitHub's own ceiling for a webhook payload.
 WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024
+# A form's worth of fields.
+SMALL_BODY_LIMIT = 64 * 1024
+MEDIUM_BODY_LIMIT = 1024 * 1024
 
 # What a route that answers without a sign-in will read. Anyone can call these, so
 # the 100 MB meant for uploads would let one request fill the worker's memory.
+# tests/test_public_limits.py fails when a public route is missing here.
 PUBLIC_BODY_LIMITS = {
     'deploy.webhook': WEBHOOK_BODY_LIMIT,
     'git.receive_webhook': WEBHOOK_BODY_LIMIT,
     'preview_webhooks.receive_pull_request': WEBHOOK_BODY_LIMIT,
     'secrets_webhooks.receive_webhook': WEBHOOK_BODY_LIMIT,
+    # Carries what the agent was asked for, such as a file or a log. The view
+    # checks the session token before it reads any of it.
+    'agent_poll.result': 32 * 1024 * 1024,
+    # The most an agent can send in one message over its websocket.
+    'agent_poll.poll': MEDIUM_BODY_LIMIT,
+    'notifications.inbound_email_webhook': MEDIUM_BODY_LIMIT,
+    'sso.saml_callback': MEDIUM_BODY_LIMIT,
+    **dict.fromkeys((
+        'agent_poll.connect',
+        'agent_poll.disconnect',
+        'agent_report.report',
+        'auth.connect_session',
+        'auth.login',
+        'auth.passkey_auth_options',
+        'auth.passkey_authenticate',
+        'auth.redeem_login_link',
+        'auth.register',
+        'ddns.update',
+        'error_logs.client_error_log',
+        'pairing.code_freeze',
+        'pairing.code_refresh',
+        'pairing.enroll',
+        'pairing.poll',
+        'servers.check_agent_version',
+        'servers.register_agent',
+        'sso.callback',
+        'two_factor.verify_2fa_code',
+    ), SMALL_BODY_LIMIT),
 }
 
 
@@ -24,6 +56,8 @@ def register_http_handlers(app):
     def bound_public_bodies():
         # Set before anything reads the body; covers chunked requests too.
         limit = PUBLIC_BODY_LIMITS.get(request.endpoint)
+        if limit is None and request.method in ('GET', 'HEAD', 'OPTIONS'):
+            limit = SMALL_BODY_LIMIT  # nothing here expects a body with these
         if limit is not None:
             request.max_content_length = limit
 

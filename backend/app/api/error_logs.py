@@ -17,10 +17,18 @@ error_logs_bp = Blueprint('error_logs', __name__)
 CLIENT_RATE_LIMIT = 10
 CLIENT_RATE_WINDOW = 60
 _client_hits = defaultdict(deque)
+_last_sweep = 0.0
 
 
 def _client_rate_limited(ip):
+    global _last_sweep
     now = time.time()
+    if now - _last_sweep > CLIENT_RATE_WINDOW:
+        # Drop addresses that went quiet, or one entry per address stays forever.
+        _last_sweep = now
+        for other in [key for key, hits in list(_client_hits.items())
+                      if not hits or now - hits[-1] > CLIENT_RATE_WINDOW]:
+            _client_hits.pop(other, None)
     hits = _client_hits[ip]
     while hits and now - hits[0] > CLIENT_RATE_WINDOW:
         hits.popleft()
