@@ -47,6 +47,17 @@ def is_inside(root: str, path: str) -> bool:
         return False
 
 
+def open_inside(root: str, name: str):
+    """Open *name* under *root* as text, unless a link takes it out of there.
+
+    For files a repository or an app supplies: the panel reads as root, and a
+    ``Procfile`` that links to its own config would be read and shown."""
+    path = os.path.join(root, name)
+    if not is_inside(root, path):
+        raise PermissionError(f'{name} is a link that leads out of its folder')
+    return open(path, 'r', encoding='utf-8')
+
+
 def tighten(path: str, mode: int = 0o600) -> None:
     """Take read access away from everyone else on a file written before.
 
