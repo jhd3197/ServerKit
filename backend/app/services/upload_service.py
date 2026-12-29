@@ -6,6 +6,7 @@ from datetime import datetime
 from werkzeug.utils import secure_filename
 
 from app import paths
+from app.utils.secret_files import is_inside
 from app.utils.slug import slugify
 
 logger = logging.getLogger(__name__)
@@ -113,7 +114,9 @@ def preserve_existing_env(current_dir, version_dir):
     """Keep an existing .env when updating so secrets are not overwritten."""
     current_env = os.path.join(current_dir, '.env')
     version_env = os.path.join(version_dir, '.env')
-    if os.path.exists(current_env) and os.path.exists(version_env):
+    # The app can replace its .env with a link to a file only the panel can read.
+    if (os.path.exists(current_env) and os.path.exists(version_env)
+            and is_inside(os.path.dirname(current_dir), current_env)):
         shutil.copy2(current_env, version_env)
         return True
     return False
@@ -144,7 +147,7 @@ def switch_current_version(app_dir, version):
     except (OSError, NotImplementedError):
         if os.path.exists(current_dir):
             shutil.rmtree(current_dir)
-        shutil.copytree(version_dir, current_dir)
+        shutil.copytree(version_dir, current_dir, symlinks=True)
 
     return current_dir
 
@@ -160,7 +163,7 @@ def backup_current(app_dir):
     backup_path = os.path.join(backup_dir, f'backup-{timestamp}')
     if os.path.exists(backup_path):
         shutil.rmtree(backup_path)
-    shutil.copytree(current_dir, backup_path)
+    shutil.copytree(current_dir, backup_path, symlinks=True)
     return backup_path
 
 

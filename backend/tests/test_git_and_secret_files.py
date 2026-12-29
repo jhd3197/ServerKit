@@ -320,3 +320,101 @@ def test_secret_file_is_private_and_never_written_through_a_link(tmp_path):
     loose.chmod(0o664)
     tighten(str(loose))
     assert mode_of(loose) == 0o600
+
+
+# --- database dumps -------------------------------------------------------
+
+def test_snapshots_with_the_same_name_get_their_own_file(tmp_path, monkeypatch):
+    from app.services import db_sync_service as mod
+    from app.services.db_sync_service import DatabaseSyncService
+    snapshots = tmp_path / 'snapshots'
+    snapshots.mkdir(mode=0o755)
+    monkeypatch.setattr(DatabaseSyncService, 'SNAPSHOT_DIR', str(snapshots))
+
+    def dump(cmd, dest, **_kwargs):
+        with open(dest, 'w') as handle:
+            handle.write(cmd[-1])
+        return {'success': True, 'error': None}
+
+    monkeypatch.setattr(mod, 'run_to_gzip', dump)
+    monkeypatch.setattr(mod, 'run_checked', lambda *a, **k: {'success': False, 'output': '', 'error': 'x'})
+    first = DatabaseSyncService.create_snapshot('victim', name='shop_1')['snapshot']
+    second = DatabaseSyncService.create_snapshot('attacker', name='shop_1')['snapshot']
+
+    assert first['name'] == second['name'] == 'shop_1'
+    assert first['file_path'] != second['file_path']
+    with open(first['file_path']) as handle:
+        assert handle.read() == 'victim'
+    if os.name != 'nt':
+        assert mode_of(first['file_path']) == 0o600
+        assert mode_of(snapshots) == 0o700
+
+
+def test_panel_dump_is_private_and_hides_the_password(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from app.services import migration_service as mod
+    calls = []
+    monkeypatch.setattr(mod, 'DUMP_DIR', str(tmp_path / 'backups' / 'panel-db'))
+    monkeypatch.setattr(mod, 'OLD_DUMP_DIR', str(tmp_path / 'old'))
+    monkeypatch.setattr(mod, 'run_checked', lambda cmd, **kw: calls.append((cmd, kw['env'])) or {
+        'success': True, 'output': '', 'error': None})
+    app = SimpleNamespace(config={
+        'SQLALCHEMY_DATABASE_URI': 'postgresql+psycopg2://sk:p%40ss@db.example:5433/panel?sslmode=require'})
+
+    result = mod.MigrationService.create_backup(app)
+
+    assert result['success'], result
+    (cmd, env), = calls
+    assert cmd[1] == 'postgresql://sk@db.example:5433/panel?sslmode=require'
+    assert env['PGPASSWORD'] == 'p@ss'
+    assert os.path.dirname(result['path']) == mod.DUMP_DIR
+    if os.name != 'nt':
+        assert mode_of(result['path']) == 0o600
+        assert mode_of(mod.DUMP_DIR) == 0o700
+
+
+def test_older_panel_dumps_are_moved_out_of_reach(tmp_path, monkeypatch):
+    from app.services import migration_service as mod
+    old = tmp_path / 'old'
+    old.mkdir()
+    (old / 'serverkit_pre_migration_1.sql').write_text('hashes')
+    (old / 'notes.txt').write_text('mine')
+    monkeypatch.setattr(mod, 'DUMP_DIR', str(tmp_path / 'panel-db'))
+    monkeypatch.setattr(mod, 'OLD_DUMP_DIR', str(old))
+
+    mod.MigrationService._collect_old_dumps()
+
+    assert [p.name for p in old.iterdir()] == ['notes.txt']
+    moved = tmp_path / 'panel-db' / 'serverkit_pre_migration_1.sql'
+    assert moved.read_text() == 'hashes'
+    if os.name != 'nt':
+        assert mode_of(moved) == 0o600
+
+
+# --- copies of app directories --------------------------------------------
+
+@posix_only
+def test_copying_a_site_does_not_copy_what_its_links_point_to(tmp_path, monkeypatch):
+    from app.services import environment_pipeline_service as mod
+    from app.services import upload_service
+    secret = tmp_path / 'panel.env'
+    secret.write_text('JWT_SECRET_KEY=x')
+    site = tmp_path / 'site'
+    site.mkdir()
+    (site / 'index.php').write_text('<?php')
+    (site / 'x').symlink_to(secret)
+    monkeypatch.setattr(mod, 'run_privileged', lambda *a, **k: None)
+
+    clone = tmp_path / 'clone'
+    assert mod.EnvironmentPipelineService._copy_wordpress_files(str(site), str(clone))['success']
+    assert (clone / 'index.php').exists() and (clone / 'x').is_symlink()
+
+    app_dir = tmp_path / 'app'
+    version = app_dir / 'versions' / 'v2'
+    version.mkdir(parents=True)
+    (version / '.env').write_text('A=new')
+    site.rename(app_dir / 'current')
+    (app_dir / 'current' / '.env').symlink_to(secret)
+    assert upload_service.preserve_existing_env(str(app_dir / 'current'), str(version)) is False
+    assert (version / '.env').read_text() == 'A=new'
+    assert os.path.islink(os.path.join(upload_service.backup_current(str(app_dir)), 'x'))

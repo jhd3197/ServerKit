@@ -595,7 +595,6 @@ class EnvironmentPipelineService:
                 compose_path=compose, db_name=site.db_name,
                 db_user=env.get('DB_USER', site.db_user),
                 db_password=env.get('DB_PASSWORD') or cls._get_env_password(site),
-                output_path=os.path.join(DatabaseSyncService.SNAPSHOT_DIR, name + '.sql.gz'),
             )
         else:
             result = DatabaseSyncService.create_snapshot(
@@ -1730,7 +1729,9 @@ class EnvironmentPipelineService:
             if os.path.exists(target_dir):
                 shutil.rmtree(target_dir)
 
-            shutil.copytree(source_dir, target_dir)
+            # Links stay links. Following them would copy whatever file on
+            # the host a site has linked to into a directory it can read.
+            shutil.copytree(source_dir, target_dir, symlinks=True)
 
             # Set permissions
             # run_privileged, not a hardcoded sudo: this is escalation, and
