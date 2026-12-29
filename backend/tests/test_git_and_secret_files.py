@@ -10,6 +10,7 @@ import stat
 import subprocess
 import threading
 
+import popen_guard
 import pytest
 
 from app.services import git_credentials
@@ -100,8 +101,8 @@ def test_private_clone_keeps_the_token_out_of_the_checkout_and_still_pulls(
         tmp_path, store, private_repo, monkeypatch):
     _source, publish, host = private_repo
     seen = []
-    real = subprocess.run
-    monkeypatch.setattr(subprocess, 'run', lambda argv, *a, **k: seen.append(argv) or real(argv, *a, **k))
+    check = popen_guard.guard_argv
+    monkeypatch.setattr(popen_guard, 'guard_argv', lambda argv, *a, **k: seen.append(argv) or check(argv, *a, **k))
     work = tmp_path / 'apps' / 'web'
     work.parent.mkdir()
 
@@ -123,6 +124,7 @@ def test_private_clone_keeps_the_token_out_of_the_checkout_and_still_pulls(
     assert deployed['success'], deployed
     assert (work / 'VERSION').read_text() == '3'
     assert 'main' in GitService.get_remote_branches(str(work))['branches']
+    assert seen or os.name == 'nt', 'the guard that sees every command runs on POSIX'
     assert not any('gho_private' in str(argv) for argv in seen)
 
 
@@ -539,7 +541,7 @@ def test_app_variables_reach_docker_without_being_on_its_command_line(monkeypatc
     assert 'JWT_SECRET_KEY' not in env
 
 
-def test_release_and_build_pass_values_in_the_environment(tmp_path, monkeypatch):
+def test_release_and_build_pass_values_in_the_environment(tmp_path, monkeypatch, fake_subprocess):
     from types import SimpleNamespace
     from app.services import build_service, release_phase_service
     from app.services.docker_service import DockerService
@@ -551,15 +553,12 @@ def test_release_and_build_pass_values_in_the_environment(tmp_path, monkeypatch)
     assert release_phase_service.run_release(
         SimpleNamespace(id=1), 'img', {'DB_PASSWORD': 's3cret'}, [], 'migrate')['success']
 
-    def popen(cmd, **kwargs):
-        seen.append((cmd, kwargs['env']))
-        raise OSError('stop here')
-
-    monkeypatch.setattr(build_service.subprocess, 'Popen', popen)
+    fake_subprocess.script(['docker'], raises=OSError('stop here'))
     monkeypatch.setattr(build_service.BuildService, '_save_build_log', classmethod(lambda *a: None))
     (tmp_path / 'Dockerfile').write_text('FROM scratch')
     build_service.BuildService.build_with_dockerfile(
         app_id=1, app_path=str(tmp_path), build_args={'NPM_TOKEN': 's3cret'})
+    seen += [(args, kwargs.get('env')) for args, kwargs in fake_subprocess.calls]
 
     carrying = [(args, env) for args, env in seen if env]
     assert len(carrying) == 2

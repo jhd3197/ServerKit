@@ -85,7 +85,9 @@ class TestDeploy:
         assert worker[worker.index('--name') + 1] == container_name(site, 'worker')
         assert worker[-4:] == ['img:1', 'sh', '-c', 'celery -A app worker --loglevel=info']
         assert '-p' not in worker, 'a worker publishes no port'
-        assert 'A=1' in worker and 'vol:/data' in worker
+        assert worker[worker.index('-e') + 1] == 'A' and 'vol:/data' in worker
+        assert fake_subprocess.kwargs_for(['docker', 'run'])['env']['A'] == '1', \
+            'values travel in the environment, not on the command line'
 
     def test_a_failing_worker_is_reported_not_raised(self, site, fake_subprocess, monkeypatch):
         monkeypatch.setattr('app.services.service_connection_service.ServiceConnectionService'

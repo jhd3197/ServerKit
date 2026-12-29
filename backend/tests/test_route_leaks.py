@@ -390,23 +390,19 @@ def test_dns_rows_are_for_admins_or_the_service_they_serve(client, db, shop, rea
     ('-f/etc/shadow', 'A'), ('example.com', '-f'), ('example.com', 'AXFR'),
     ('a.com +trace', 'A'), ('@10.0.0.1', 'A'), ('', 'A'),
 ])
-def test_a_dns_lookup_cannot_carry_an_option(app, monkeypatch, domain, kind):
-    import subprocess
+def test_a_dns_lookup_cannot_carry_an_option(app, fake_subprocess, domain, kind):
     from app.exceptions import ValidationError
     from app.services.dns_zone_service import DNSZoneService
-    monkeypatch.setattr(subprocess, 'run', lambda *a, **k: pytest.fail(f'ran {a}'))
     with pytest.raises(ValidationError):
         DNSZoneService.check_propagation(domain, kind)
+    assert fake_subprocess.calls == []
 
 
-def test_a_dns_lookup_still_runs(app, monkeypatch):
-    import subprocess
-    from types import SimpleNamespace
+def test_a_dns_lookup_still_runs(app, fake_subprocess):
     from app.services.dns_zone_service import DNSZoneService
-    ran = []
-    monkeypatch.setattr(subprocess, 'run', lambda argv, **k: ran.append(argv) or SimpleNamespace(
-        returncode=0, stdout='1.2.3.4\n', stderr=''))
+    fake_subprocess.script(['dig'], stdout='1.2.3.4\n')
     DNSZoneService.check_propagation('_dmarc.example.com.', 'txt')
+    ran = fake_subprocess.commands()
     assert ran and all('_dmarc.example.com' in argv and 'TXT' in argv for argv in ran)
 
 

@@ -230,7 +230,7 @@ def test_dockerfile_build_applies_end_to_end(project, owner, monkeypatch, tmp_pa
     monkeypatch.setattr(paths, 'APPS_DIR', str(tmp_path / 'apps'))
     calls = {}
 
-    def _clone(cls, app_path, repo_url, branch='main'):
+    def _clone(cls, app_path, repo_url, branch='main', check_links=False):
         os.makedirs(os.path.join(app_path, '.git'))
         calls['clone'] = {'path': app_path, 'repo': repo_url, 'branch': branch}
         return {'success': True, 'path': app_path}

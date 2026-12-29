@@ -211,13 +211,12 @@ def test_what_was_checked_is_what_runs(app, project):
     lambda root: DockerService.compose_build(root),
     lambda root: DockerService.compose_restart(root),
 ])
-def test_every_way_to_start_a_project_is_checked(app, project, monkeypatch, start):
-    monkeypatch.setattr(subprocess, 'Popen', lambda *a, **k: pytest.fail('started'))
+def test_every_way_to_start_a_project_is_checked(app, project, monkeypatch, fake_subprocess, start):
     monkeypatch.setattr(DockerService, '_is_compose_v2', staticmethod(lambda: True), raising=False)
     _app(project, user_id=make_user(db, role='developer').id)
     project['service'] = SOCKET
     assert not start(project['root'])['success']
-    assert project['ran'] == []
+    assert project['ran'] == [] and fake_subprocess.calls == []
 
 
 def test_a_one_off_command_is_checked(app, project):
