@@ -190,12 +190,30 @@ def test_metrics_only_reach_subscribers(db_session, clients, monkeypatch):
     user = make_user(db_session)
     sock, idle = clients(user), clients(user)
     monkeypatch.setattr(sk.metrics_loop, 'start', lambda **kwargs: None)
-    monkeypatch.setattr(sk.SystemService, 'get_all_metrics', lambda: {'cpu': 1})
+    monkeypatch.setattr(sk.SystemService, 'get_all_metrics', lambda: {'cpu': {'percent': 1}})
     sock.emit('subscribe_metrics')
     sock.get_received()
     sk._metrics_tick()
     assert sock.get_received()[0]['name'] == 'metrics'
     assert idle.get_received() == []
+
+
+def test_live_metrics_keep_host_details_for_admins(db_session, clients, monkeypatch):
+    viewer, admin = (clients(make_user(db_session, role=r)) for r in ('viewer', 'admin'))
+    monkeypatch.setattr(sk.metrics_loop, 'start', lambda **kwargs: None)
+    monkeypatch.setattr(sk.SystemService, 'get_all_metrics', lambda: {
+        'cpu': {'percent': 12, 'model': 'x'}, 'memory': {'percent': 34, 'total': 1},
+        'disk': {'partitions': [{'mountpoint': '/srv/tenant-a'}]}, 'network': {'ip': '10.0.0.5'},
+        'system': {'hostname': 'box-1', 'uptime_seconds': 5}, 'load_average': None,
+    })
+    for sock in (viewer, admin):
+        sock.emit('subscribe_metrics')
+        sock.get_received()
+    sk._metrics_tick()
+    seen = viewer.get_received()[0]['args'][0]
+    assert (seen['cpu']['percent'], seen['memory']['percent']) == (12, 34)
+    assert not any(secret in str(seen) for secret in ('tenant-a', '10.0.0.5', 'box-1'))
+    assert 'box-1' in str(admin.get_received()[0]['args'][0])
 
 
 def test_run_polling_cannot_bypass_socket_gate(client, db_session):

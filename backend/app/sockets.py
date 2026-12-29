@@ -340,10 +340,26 @@ def handle_disconnect():
         connected_clients.pop(sid, None)
 
 
+def _metrics_for_members(metrics):
+    """What an account that is not an admin sees live: how busy the host is. The
+    rest (hostname, addresses, kernel, mounts) is admin-only over REST as well."""
+    return {
+        'cpu': {'percent': (metrics.get('cpu') or {}).get('percent')},
+        'memory': {'percent': (metrics.get('memory') or {}).get('percent')},
+        'load_average': metrics.get('load_average'),
+        'system': {'uptime_seconds': (metrics.get('system') or {}).get('uptime_seconds')},
+        'time': metrics.get('time'),
+        'timestamp': metrics.get('timestamp'),
+    }
+
+
 def _metrics_tick():
     metrics = SystemService.get_all_metrics()
     for sid in list(metric_subscribers):
-        socketio.emit('metrics', metrics, room=sid)
+        user = _client_user(sid)
+        if user:
+            socketio.emit('metrics', metrics if user.is_admin else _metrics_for_members(metrics),
+                          room=sid)
 
 
 # Ends itself when the last subscriber leaves; restarted by the next
