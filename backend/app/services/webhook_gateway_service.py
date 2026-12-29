@@ -21,6 +21,8 @@ logger = logging.getLogger(__name__)
 # Kept of requests whose signature did not check out, per endpoint.
 MAX_UNVERIFIED_DELIVERIES = 50
 UNVERIFIED_PREVIEW_BYTES = 2000
+# Same limit as app/api/schemas/event_subscriptions.py.
+MAX_RETRY_COUNT = 20
 
 
 class WebhookGatewayService:
@@ -51,6 +53,15 @@ class WebhookGatewayService:
             default='endpoint',
         )
 
+    @staticmethod
+    def _retry_count(value) -> int:
+        """Each retry holds the thread that is receiving the webhook, so the
+        number is kept to what event subscriptions allow."""
+        try:
+            return max(0, min(int(value or 0), MAX_RETRY_COUNT))
+        except (TypeError, ValueError):
+            raise ValidationError('retry_count must be a number')
+
     @classmethod
     def create_endpoint(cls, name: str, secret: str = None, forward_url: str = None,
                         filter_paths: List[str] = None, retry_count: int = 3,
@@ -62,7 +73,7 @@ class WebhookGatewayService:
             slug=cls._unique_slug(name),
             secret=secret or secrets.token_urlsafe(32),
             forward_url=forward_url,
-            retry_count=retry_count,
+            retry_count=cls._retry_count(retry_count),
             created_by=user_id,
             workspace_id=workspace_id,
         )
@@ -89,7 +100,7 @@ class WebhookGatewayService:
         if filter_paths is not None:
             endpoint.set_filter_paths(filter_paths)
         if retry_count is not None:
-            endpoint.retry_count = retry_count
+            endpoint.retry_count = cls._retry_count(retry_count)
         if is_active is not None:
             endpoint.is_active = is_active
         db.session.commit()
@@ -242,7 +253,9 @@ class WebhookGatewayService:
             'X-Webhook-Event-ID': delivery.event_id,
             'X-Webhook-Source': 'serverkit-gateway',
         }
-        for attempt in range(max(1, endpoint.retry_count)):
+        # Clamped here too: rows saved before the limit existed can hold any number.
+        attempts = max(1, cls._retry_count(endpoint.retry_count))
+        for attempt in range(attempts):
             try:
                 resp = safe_http.post(
                     endpoint.forward_url,
@@ -256,7 +269,7 @@ class WebhookGatewayService:
                     'body': resp.text[:1000]
                 }
             except Exception as e:
-                if attempt == max(1, endpoint.retry_count) - 1:
+                if attempt == attempts - 1:
                     return {'success': False, 'error': str(e)}
         return {'success': False, 'error': 'Forward failed'}
 

@@ -4,7 +4,7 @@ from datetime import datetime
 from flask import Blueprint, request
 from flask_jwt_extended import jwt_required
 
-from app.exceptions import ValidationError
+from app.exceptions import PermissionDeniedError, ValidationError
 from app.middleware.rbac import get_current_user, require_workspace_access, require_workspace_role
 from app.services.secret_vault_service import SecretService, SecretVaultService
 from app.services.webhook_gateway_service import WebhookGatewayService
@@ -43,9 +43,12 @@ def _list_scope():
 
 def _owning_workspace(workspace_id):
     """The workspace a new row goes into. Only an admin can open a row that is
-    in none, so anyone else would lose what they just created."""
+    in none, so anyone else would lose what they just created. Creating needs the
+    same workspace role as changing the row afterwards."""
     if workspace_id is None and not get_current_user().is_admin:
         raise ValidationError('Choose a workspace first')
+    if not _ws_visible(workspace_id, _WS_WRITE_ROLES):
+        raise PermissionDeniedError('You need to be an owner or admin of this workspace')
     return workspace_id
 
 
@@ -139,7 +142,7 @@ def create_vault():
             return {'error': 'Workspace not found'}, 404
         if not user.is_admin and WorkspaceService.get_user_role(explicit_ws, user.id) is None:
             return {'error': 'Workspace access denied'}, 403
-        workspace_id = explicit_ws
+        workspace_id = _owning_workspace(explicit_ws)
     else:
         workspace_id = _owning_workspace(_resolve_ws())
     vault = SecretVaultService.create_vault(name, description=data.get('description'),
