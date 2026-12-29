@@ -61,6 +61,11 @@ def register_security_headers(app: Flask):
         # Permissions Policy (formerly Feature-Policy)
         response.headers['Permissions-Policy'] = 'geolocation=(), microphone=(), camera=()'
 
+        # API answers hold account data and secrets: keep them out of the browser's
+        # disk cache and any proxy in between. A route that sets its own policy wins.
+        if response.mimetype == 'application/json' and 'Cache-Control' not in response.headers:
+            response.headers['Cache-Control'] = 'no-store'
+
         # HSTS - only when the deployment actually terminates HTTPS. The installer
         # records that choice (SSL_MODE / HSTS_ENABLED in config); we never
         # advertise HSTS or `preload` on a plain-HTTP or Cloudflare-Flexible
