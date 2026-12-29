@@ -760,6 +760,11 @@ class DeploymentService:
                   log_callback: Callable[[str], None] = None) -> Dict:
         if log_callback:
             log_callback(f"Checking out commit {commit_hash[:8]}...")
+        from app.services.compose_access_service import ComposeAccessService
+        commit_hash, refused = GitService.checked_revision(
+            app.root_path, commit_hash, check_links=ComposeAccessService.others_can_change(app))
+        if refused:
+            return {'success': False, 'error': refused}
         result = run_checked(checkout_argv(app.root_path, 'checkout', commit_hash),
                              timeout=None, env=git_env())
         if not result['success']:

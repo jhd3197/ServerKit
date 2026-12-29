@@ -10,6 +10,7 @@ from typing import Dict, Optional
 
 from app.utils.system import app_process_env, run_checked
 from app.services import git_credentials
+from app.services.git_service import GitService
 from app.utils.git_security import checkout_argv, git_env, validate_ref_name
 from app.utils.secret_files import is_inside, write_secret_file
 from app.services.deploy_lock import with_deploy_lock
@@ -360,15 +361,17 @@ class GitDeployService:
 
         try:
             # Fetch and reset to remote branch
-            fetch = ('fetch', '--no-recurse-submodules', 'origin', '--', branch)
-            reset = ('reset', '--hard', f'origin/{branch}')
-            commands = [
-                (fetch, *git_credentials.remote_command(path, *fetch)),
-                (reset, checkout_argv(path, *reset), git_env()),
-            ]
-
             output = []
-            for shown, cmd, env in commands:
+            for step in ('fetch', 'reset'):
+                if step == 'fetch':
+                    shown = ('fetch', '--no-recurse-submodules', 'origin', '--', branch)
+                    cmd, env = git_credentials.remote_command(path, *shown)
+                else:
+                    commit, refused = GitService.checked_revision(path, f'origin/{branch}')
+                    if refused:
+                        return {'success': False, 'error': refused, 'output': '\n'.join(output)}
+                    shown = ('reset', '--hard', commit)
+                    cmd, env = checkout_argv(path, *shown), git_env()
                 result = run_checked(cmd, timeout=120, env=env)
                 output.append(f"$ git {' '.join(shown)}")
                 output.append(result['output'])
@@ -514,8 +517,9 @@ class GitDeployService:
 
             # Checkout specific commit if available
             if snapshot.get('commit_sha'):
-                result = run_checked(checkout_argv(app.root_path, 'checkout', snapshot['commit_sha']),
-                                     timeout=60, env=git_env())
+                commit, refused = GitService.checked_revision(app.root_path, snapshot['commit_sha'])
+                result = {'success': False, 'error': refused} if refused else run_checked(
+                    checkout_argv(app.root_path, 'checkout', commit), timeout=60, env=git_env())
                 if result['success']:
                     output.append(f"Checked out commit {snapshot['commit_sha'][:7]}")
                 else:

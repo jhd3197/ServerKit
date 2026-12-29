@@ -138,7 +138,7 @@ class TestCloneRepository:
     def test_valid_clone_invocation_is_hardened(self):
         result, run_mock = self._run_clone()
         assert result['success'] is True
-        argv = run_mock.call_args[0][0]
+        argv = next(call[0][0] for call in run_mock.call_args_list if 'clone' in call[0][0])
         # Protocol pinning present.
         assert 'protocol.ext.allow=never' in argv
         assert 'protocol.file.allow=never' in argv

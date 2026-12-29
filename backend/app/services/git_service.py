@@ -3,9 +3,11 @@ import subprocess
 import json
 import hmac
 import hashlib
+import logging
 import secrets
+import shutil
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 
 from app import paths
@@ -18,12 +20,16 @@ from app.utils.git_security import (
     git_env,
     login_args,
     login_env,
+    outside_link,
     split_url_credentials,
     validate_clone_path,
     validate_ref_name,
     validate_repo_url,
     without_url_credentials,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class GitService:
@@ -127,15 +133,74 @@ class GitService:
         result = run_checked(checkout_argv(app_path, *args), timeout=timeout, env=git_env())
         return result['output'].strip() if result['success'] else None
 
+    @staticmethod
+    def _others_can_change(app_path: str) -> bool:
+        """Whether somebody who is not an admin can change the app in this
+        checkout. Yes when that cannot be told."""
+        try:
+            from app.models.application import Application
+            from app.services.compose_access_service import ComposeAccessService
+            root = os.path.realpath(app_path)
+            apps = [app for app in Application.query_active().filter(
+                        Application.root_path.isnot(None), Application.server_id.is_(None))
+                    if os.path.realpath(app.root_path) == root]
+            return not apps or any(ComposeAccessService.others_can_change(app) for app in apps)
+        except Exception as exc:  # noqa: BLE001 - the safe answer, not an error
+            logger.debug('could not tell who can change %s: %s', app_path, exc)
+            return True
+
+    @staticmethod
+    def _requested_by_admin() -> bool:
+        """Whether an admin is making the current request; no for a job."""
+        try:
+            from app.middleware.rbac import get_current_user
+            user = get_current_user()
+            return bool(user and user.is_admin)
+        except Exception:  # noqa: BLE001 - no request, or nobody signed in
+            return False
+
+    @classmethod
+    def checked_revision(cls, app_path: str, revision: str,
+                         check_links: Optional[bool] = None) -> Tuple[str, Optional[str]]:
+        """``(what to check out, why not)`` for moving a checkout to *revision*.
+
+        Docker follows a link when it mounts a folder of the checkout, and so
+        does every reader in the panel, as root. So where somebody who is not
+        an admin can change the app, a commit with a link that leads out of the
+        checkout is refused before it is written to disk. The answer is the
+        commit that was read: a branch can move between the two steps.
+        """
+        if check_links is None:
+            check_links = cls._others_can_change(app_path)
+        if not check_links:
+            return revision, None
+        try:
+            commit = cls._git_out(app_path, 'rev-parse', '--verify', f'{revision}^{{commit}}')
+            link = outside_link(app_path, commit or revision)
+        except ValueError as exc:
+            return revision, f'Could not read the commit: {exc}'
+        if link:
+            shown = ''.join(c if c.isprintable() else '?' for c in link)
+            return revision, (f'The repository has a link that leads out of its folder: {shown}. '
+                              'Remove it from the repository and deploy again.')
+        return commit or revision, None
+
     @classmethod
     def clone_repository(cls, app_path: str, repo_url: str, branch: str = 'main',
-                         remember_login: bool = True) -> Dict:
+                         remember_login: bool = True,
+                         check_links: Optional[bool] = None) -> Dict:
         """Clone a Git repository.
 
         A token in *repo_url* is used for this clone and never written to the
         checkout. It is stored for later pulls unless *remember_login* is off,
         which is for a clone that is thrown away.
+
+        *check_links* refuses a commit with a link out of the checkout (see
+        checked_revision). Left out, it is on unless an admin is asking: the
+        app this clone is for usually does not exist yet.
         """
+        if check_links is None:
+            check_links = not cls._requested_by_admin()
         # GHSA-8vx6-432p-h62q: repo_url and app_path are user-controlled on
         # several routes. Validate both and terminate options with '--' — the
         # terminator is load-bearing: protocol pinning alone does not stop
@@ -157,10 +222,22 @@ class GitService:
 
             public_url, login = split_url_credentials(repo_url)
             cmd = git_argv(*login_args(public_url, login), 'clone')
+            if check_links:
+                cmd.append('--no-checkout')
             if branch:
                 cmd.extend(['--branch', branch, '--single-branch'])
             cmd.extend(['--', public_url, app_path])
             result = run_checked(cmd, timeout=300, env=login_env(login))
+
+            if result['success'] and check_links:
+                commit, refused = cls.checked_revision(app_path, 'HEAD', check_links=True)
+                if not refused:
+                    result = run_checked(checkout_argv(app_path, 'reset', '--hard', commit),
+                                         timeout=300, env=git_env())
+                    refused = result['error']
+                if refused:
+                    shutil.rmtree(app_path, ignore_errors=True)
+                    return {'success': False, 'error': refused, 'refused': True}
 
             if result['success']:
                 if remember_login:
@@ -203,7 +280,10 @@ class GitService:
                 return {'success': False, 'error': fetched['error'] or f'Could not fetch {branch}'}
 
             # Reset to remote branch (force pull)
-            reset_cmd = checkout_argv(app_path, 'reset', '--hard', f'origin/{branch}')
+            commit, refused = cls.checked_revision(app_path, f'origin/{branch}')
+            if refused:
+                return {'success': False, 'error': refused}
+            reset_cmd = checkout_argv(app_path, 'reset', '--hard', commit)
             result = run_checked(reset_cmd, timeout=60, env=git_env())
 
             if result['success']:

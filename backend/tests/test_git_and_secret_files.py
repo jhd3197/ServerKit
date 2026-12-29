@@ -289,6 +289,110 @@ def test_git_does_not_get_the_panel_secrets(monkeypatch):
     assert 'JWT_SECRET_KEY' not in env and 'SERVERKIT_ENCRYPTION_KEY' not in env
 
 
+# --- committed links that lead out of the checkout ------------------------
+
+@pytest.fixture
+def local_remotes(monkeypatch):
+    """Let the panel clone from a directory; everything else stays real."""
+    monkeypatch.setattr(git_security, 'GIT_PROTOCOL_PIN', [])
+    monkeypatch.setattr(git_security, 'ALLOWED_REPO_SCHEMES', ('file',))
+
+
+def commit_links(repo, links):
+    """Commit links without needing the right to create them on this host."""
+    for path, target in links.items():
+        blob = subprocess.run(['git', 'hash-object', '-w', '--stdin'], cwd=repo, check=True,
+                              input=target.encode(), capture_output=True).stdout.decode().strip()
+        git('update-index', '--add', '--cacheinfo', f'120000,{blob},{path}', cwd=repo)
+    git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '-m', 'links', cwd=repo)
+
+
+@needs_git
+@pytest.mark.parametrize('links, refused', [
+    ({'data': '/'}, 'data'),
+    ({'data': '../other-app'}, 'data'),
+    ({'a/b/up': '../../..'}, 'a/b/up'),
+    ({'a/top': '..', 'data': 'a/top/../secret'}, 'data'),
+    ({'one': 'two', 'two': 'one'}, 'one'),
+    ({'data': '.git'}, 'data'),
+    ({'data': '../x\0y'}, 'data'),
+    ({'a/b/up': '../../app.txt', 'bin': 'a/./b/../b', 'gone': 'missing/file', '..data': 'a'}, None),
+    ({}, None),
+])
+def test_links_are_followed_through_the_commit(checkout, links, refused):
+    if links:
+        commit_links(checkout, links)
+    assert git_security.outside_link(str(checkout), 'HEAD') == refused
+
+
+@needs_git
+def test_unreadable_revision_is_not_taken_for_a_clean_one(checkout):
+    with pytest.raises(ValueError):
+        git_security.outside_link(str(checkout), 'nothing')
+    assert GitService.checked_revision(str(checkout), 'nothing', check_links=True)[1]
+
+
+@needs_git
+def test_clone_and_pull_refuse_a_link_before_it_is_written(tmp_path, store, checkout, local_remotes):
+    url, work = checkout.as_uri(), tmp_path / 'web'
+    assert GitService.clone_repository(str(work), url, 'main', check_links=True)['success']
+    assert (work / 'app.txt').read_text() == 'one'
+
+    (checkout / 'app.txt').write_text('two')
+    git('add', '.', cwd=checkout)
+    commit_links(checkout, {'data': '/etc'})
+    from app.services.git_deploy_service import GitDeployService
+    for pull in (GitService.pull_changes, GitDeployService._git_pull):
+        result = pull(str(work), 'main')
+        assert result['success'] is False and 'folder: data.' in result['error']
+        assert (work / 'app.txt').read_text() == 'one'
+        assert not os.path.lexists(work / 'data')
+
+    fresh = tmp_path / 'fresh'
+    result = GitService.clone_repository(str(fresh), url, 'main')  # nobody signed in
+    assert result['success'] is False and 'folder: data.' in result['error']
+    assert not os.path.lexists(fresh / 'data')
+
+
+@needs_git
+def test_admin_only_service_may_have_such_a_link(app, tmp_path, store, checkout, local_remotes):
+    from factories import make_application, make_user
+    from app import db
+    from app.services.compose_access_service import ComposeAccessService
+    from app.services.deployment_service import DeploymentService
+    work = tmp_path / 'web'
+    commit_links(checkout, {'data': '/etc'})
+    assert GitService.clone_repository(str(work), checkout.as_uri(), 'main', check_links=False)['success']
+    head = git('rev-parse', 'HEAD', cwd=work).strip()
+
+    row = make_application(db, user_id=make_user(db, role='admin').id, root_path=str(work))
+    assert not ComposeAccessService.others_can_change(row)
+    assert GitService.pull_changes(str(work), 'main')['success']
+    assert DeploymentService._checkout(row, head)['success']
+
+    row.user_id = make_user(db, role='developer').id
+    db.session.commit()
+    assert 'folder: data.' in GitService.pull_changes(str(work), 'main')['error']
+    assert 'folder: data.' in DeploymentService._checkout(row, head)['error']
+
+
+def test_uploaded_archive_never_becomes_a_link(tmp_path):
+    import zipfile
+    from app.services import upload_service
+    link = zipfile.ZipInfo('data')
+    link.create_system, link.external_attr = 3, 0o120777 << 16
+    nested = zipfile.ZipInfo('top/data')
+    nested.create_system, nested.external_attr = 3, 0o120777 << 16
+    for number, entry in enumerate((link, nested), 1):
+        archive = tmp_path / f'{number}.zip'
+        with zipfile.ZipFile(archive, 'w') as handle:
+            handle.writestr(entry, '/etc')
+            handle.writestr(entry.filename.replace('data', 'app.py'), '')
+        version = upload_service.extract_version(str(tmp_path / 'app'), str(archive), number)
+        assert not os.path.islink(os.path.join(version, 'data'))
+        assert os.path.isfile(os.path.join(version, 'data'))
+
+
 # --- files that hold secrets ----------------------------------------------
 
 @posix_only

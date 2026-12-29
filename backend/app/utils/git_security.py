@@ -28,6 +28,9 @@ Defences applied here (GHSA-8vx6-432p-h62q):
    there (a file monitor, hooks, an ssh command, a smudge filter) as the panel.
 7. Credentials reach git through a credential helper that reads them from the
    environment. They are never on the command line and never in ``origin``.
+8. ``outside_link`` finds a committed link that leads out of the checkout,
+   before the revision is written to disk. Docker and every reader in the panel
+   would follow it as root.
 """
 
 import os
@@ -85,6 +88,11 @@ _ROUTING_KEY_RE = re.compile(
     r'^(?:url\..*|remote\..*\.(?:proxy|proxyauthmethod|vcs)'
     r'|http\.(?:.*\.)?(?:proxy.*|ssl.*|curloptresolve|extraheader|cookiefile|followredirects))$',
     re.IGNORECASE)
+
+# Folders of a checkout that belong to the panel, not to the repository.
+_PANEL_FOLDERS = ('.git', '.serverkit-slots')
+# The kernel gives up after this many links in one path.
+_MAX_LINKS = 40
 
 # Read by git as a credential helper. The values are in the environment only.
 _LOGIN_HELPER = ('!f() { test "$1" = get || exit 0; '
@@ -318,6 +326,73 @@ def reroutes_fetches(repo_path: str) -> bool:
     """Whether the checkout's own config changes how its remote is reached."""
     routing = {(k, v) for k, v in _read_config(repo_path) if _ROUTING_KEY_RE.match(k)}
     return bool(routing and routing - set(_host_config()))
+
+
+def _leads_out(folder: List[str], target: str, links: dict) -> bool:
+    """Whether *target*, read from *folder*, ends up outside the checkout.
+
+    Follows the other links of the same revision on the way: ``a/../x`` stays
+    inside as text, and leaves when ``a`` is itself a link to the top folder.
+    """
+    at, pending, budget = list(folder), target.split('/')[::-1], _MAX_LINKS
+    if target.startswith('/'):
+        return True
+    while pending:
+        part = pending.pop()
+        if part in ('', '.'):
+            continue
+        if part == '..':
+            if not at:
+                return True
+            at.pop()
+            continue
+        at.append(part)
+        if at[0].lower() in _PANEL_FOLDERS:
+            return True
+        following = links.get('/'.join(at))
+        if following is not None:
+            budget -= 1
+            if budget < 0 or following.startswith('/'):
+                return True
+            at.pop()
+            pending.extend(following.split('/')[::-1])
+    return False
+
+
+def outside_link(repo_path: str, revision: str) -> Optional[str]:
+    """The first link in *revision* that leads out of the checkout, or None.
+
+    Reads the commit, not the work tree. Raises ValueError when the revision
+    cannot be read, so a caller never mistakes that for "no links"."""
+    def git(*args, **kwargs):
+        result = run_checked(checkout_argv(repo_path, *args), timeout=60, env=git_env(),
+                             text=False, **kwargs)
+        if not result['success']:
+            error = result['error']
+            raise ValueError(error.decode('utf-8', 'replace') if isinstance(error, bytes) else error)
+        return result['output'] or b''
+
+    found = []
+    for entry in git('ls-tree', '-r', '-z', '--full-tree', revision).split(b'\0'):
+        details, _, path = entry.partition(b'\t')
+        if details.startswith(b'120000 '):
+            found.append((os.fsdecode(path), details.split()[2]))
+    if not found:
+        return None
+
+    output = git('cat-file', '--batch', input=b''.join(sha + b'\n' for _, sha in found))
+    targets, position = [], 0
+    for _ in found:
+        end = output.index(b'\n', position)
+        size = int(output[position:end].split()[2])
+        # The kernel reads a target up to its first NUL.
+        targets.append(os.fsdecode(output[end + 1:end + 1 + size].split(b'\0')[0]))
+        position = end + 1 + size + 1
+    links = {path: target for (path, _), target in zip(found, targets)}
+    for (path, _), target in zip(found, targets):
+        if _leads_out(path.split('/')[:-1], target, links):
+            return path
+    return None
 
 
 def git_env() -> dict:

@@ -10,9 +10,14 @@ from .plan import PreviewError, relative_file
 
 def prepare(app, preview, target, repo_url):
     login = git_credentials.saved_login(getattr(app, 'root_path', None), repo_url)
+    from app.services.compose_access_service import ComposeAccessService
+    check_links = app is None or ComposeAccessService.others_can_change(app)
     # This checkout is deleted after the build, so its login is not stored.
     result = GitService.clone_repository(str(target), with_login(repo_url, login),
-                                         branch=preview.branch, remember_login=False)
+                                         branch=preview.branch, remember_login=False,
+                                         check_links=check_links)
+    if result.get('refused'):
+        raise PreviewError(result['error'])
     if not result.get('success'):
         # Raw Git output can contain authenticated repository URLs.
         raise PreviewError('Preview repository clone failed. Check repository access and branch.')
@@ -22,6 +27,9 @@ def prepare(app, preview, target, repo_url):
                                        sha, 'HEAD'), timeout=30, env=git_env())
     if not result.get('success'):
         raise PreviewError('Preview commit is not reachable from the selected repository branch.')
+    sha, refused = GitService.checked_revision(str(target), sha, check_links=check_links)
+    if refused:
+        raise PreviewError(refused)
     result = run_checked(checkout_argv(str(target), 'checkout', '--detach', sha),
                          timeout=60, env=git_env())
     if not result.get('success'):
