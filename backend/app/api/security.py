@@ -11,7 +11,7 @@
 # serverkit-auto-updates, serverkit-image-scan) and 404 when absent.
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
-from app.middleware.rbac import admin_required
+from app.middleware.rbac import admin_required, require_admin_user
 from app.services.security_service import SecurityService
 from app.error_reporting import unexpected_response
 from app.api._request import json_object
@@ -97,6 +97,7 @@ def check_failed_logins():
 @jwt_required()
 def get_security_events():
     """Get recent security events/alerts."""
+    require_admin_user()
     limit = request.args.get('limit', 100, type=int)
     result = SecurityService.get_security_events(limit)
     return jsonify(result), 200 if result['success'] else 400
@@ -189,6 +190,7 @@ def generate_audit():
 @jwt_required()
 def get_fim_status():
     """Get FIM scopes, baselines and last check results."""
+    require_admin_user()
     from app.services.file_integrity_service import FileIntegrityService
     return jsonify(FileIntegrityService.get_status()), 200
 

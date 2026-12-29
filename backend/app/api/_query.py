@@ -145,10 +145,19 @@ def _columns(model):
     return {c.key: getattr(model, c.key) for c in inspect(model).mapper.column_attrs}
 
 
+# A column with one of these in its name holds something its own to_dict hides.
+# Comparing or sorting by it answers yes/no questions about the hidden value,
+# which is enough to read it one character at a time.
+_SECRET_NAME_RE = re.compile(r'secret|hash|token|password|encrypted|api_key|private_key',
+                             re.IGNORECASE)
+
+
 def _column(model, field):
+    """The column to filter or sort by. ``$select`` does not come through here:
+    it only names fields, and to_dict decides what each one shows."""
     field = (field or '').strip()
     cols = _columns(model)
-    if field not in cols:
+    if field not in cols or _SECRET_NAME_RE.search(field):
         raise QueryParseError(f"Unknown field '{field}' for '{model.__tablename__}'.")
     return cols[field]
 
