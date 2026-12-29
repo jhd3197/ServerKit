@@ -10,6 +10,9 @@ from flask_jwt_extended import (
 )
 from app import db, limiter
 from app.models import User, AuditLog, SystemSettings
+from app.middleware.demo import (
+    DEMO_EMAIL, is_demo_account, is_demo_mode_active, is_retired_demo_account,
+)
 # Aliased: this module already has a `get_current_user` route handler.
 from app.middleware.rbac import admin_required, get_current_user as get_request_user, require_admin_user
 from app.middleware.session_auth import session_required, issue_session_tokens
@@ -277,27 +280,28 @@ def login():
     login_id = data.get('email')  # Can be email or username
     password = data.get('password')
 
-    if not all([login_id, password]):
+    if not all(isinstance(value, str) and value for value in (login_id, password)):
         raise ValidationError('Missing email/username or password', code='auth.missing_credentials')
 
-    # Try to find user by email (case-insensitive) or username
-    user = User.query.filter(
-        (func.lower(User.email) == func.lower(login_id)) | (User.username == login_id)
-    ).first()
+    user = auth_account_service.find_for_sign_in(login_id)
+    if user and is_retired_demo_account(user):
+        user = None
 
-    # Check if account is locked
-    if user and user.is_locked:
-        remaining = int((user.locked_until - datetime.utcnow()).total_seconds() / 60)
+    # A name nobody has locks the same way, so the answer says nothing about
+    # which accounts exist.
+    account = user or auth_throttle_service.unknown_account(login_id)
+    if account.is_locked:
+        remaining = int((account.locked_until - datetime.utcnow()).total_seconds() / 60)
         return jsonify({
             'error': f'Account is locked. Try again in {remaining} minute(s).'
         }), 429
 
-    if not user or not user.check_password(password):
+    if not auth_account_service.password_matches(user, password):
         # Record the failure against BOTH throttles: per-user (targeted guessing)
         # and per-IP (spraying across accounts). Per-IP counts even bad usernames.
         auth_throttle_service.register_failure(client_ip)
+        account.record_failed_login()
         if user:
-            user.record_failed_login()
             AuditService.log_login(user.id, success=False, details={'reason': 'invalid_password'})
             db.session.commit()
         raise AuthenticationError('Invalid username/email or password', code='auth.invalid_credentials')
@@ -506,8 +510,6 @@ def demo_info():
     user exists (stable random password stored in settings) and returns
     its credentials. Otherwise reveals nothing.
     """
-    from app.middleware.demo import is_demo_mode_active
-
     if not is_demo_mode_active():
         return jsonify({'enabled': False}), 200
 
@@ -515,6 +517,9 @@ def demo_info():
 
     password = SettingsService.get('demo_password')
     user = User.query.filter_by(username='demo').first()
+    if user and not is_demo_account(user):
+        # Somebody's own account: never reset or publish its password.
+        return jsonify({'enabled': True}), 200
 
     if not password:
         password = _secrets.token_urlsafe(12)
@@ -522,7 +527,7 @@ def demo_info():
 
     if not user:
         user = User(
-            email='demo@demo.local',
+            email=DEMO_EMAIL,
             username='demo',
             role=User.ROLE_VIEWER,
         )
@@ -729,14 +734,11 @@ def passkey_delete(passkey_id):
 
 
 @auth_bp.route('/passkeys/options/authenticate', methods=['POST'])
+@limiter.limit("10 per minute")
 def passkey_auth_options():
     """Begin WebAuthn authentication (public, challenge only)."""
     from app.services.passkey_service import PasskeyService
-    data = json_object()
-    user_id = data.get('user_id')
-    user = User.query.get(user_id) if user_id else None
-    options = PasskeyService.begin_authentication(user)
-    return jsonify(options), 200
+    return jsonify(PasskeyService.begin_authentication()), 200
 
 
 @auth_bp.route('/passkeys/authenticate', methods=['POST'])
@@ -745,14 +747,16 @@ def passkey_authenticate():
     """Verify a WebAuthn assertion and issue JWT tokens."""
     from app.services.passkey_service import PasskeyService
     from app.services import sso_service
+    # SSO-only mode leaves the identity provider as the single way in.
+    if not sso_service.is_password_login_allowed():
+        raise PermissionDeniedError('Passkey login is disabled. Please use SSO.',
+                                    code='auth.passkey_login_disabled')
     data = json_object()
     credential = data.get('credential')
-    user_id = data.get('user_id')
     if not credential:
         return jsonify({'error': 'No credential provided'}), 400
 
-    user = User.query.get(user_id) if user_id else None
-    result = PasskeyService.verify_authentication(credential, user)
+    result = PasskeyService.verify_authentication(credential)
     if not result['success']:
         return jsonify(result), 401
 

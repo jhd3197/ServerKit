@@ -44,6 +44,9 @@ def validate_session_claims(claims, *, allow_pending=False, token_type='access',
     if (not user or not user.is_active or not claims.get('auth_version')
             or claims['auth_version'] != user.auth_version):
         return None
+    from app.middleware.demo import is_retired_demo_account
+    if is_retired_demo_account(user):
+        return None
     return user
 
 

@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 436
+    "persistence": 429
   },
   "owners": {
     "api/admin.py": {
@@ -320,15 +320,12 @@
     "api/auth.py::demo_info::persistence::db.session.commit()::1",
     "api/auth.py::demo_info::persistence::db.session.commit()::2",
     "api/auth.py::get_current_user::persistence::User.query.get(current_user_id)::1",
-    "api/auth.py::login::persistence::User.query.filter((func.lower(User.email) == func.lower(login_id)) | (User.username == login_id)).first()::1",
     "api/auth.py::login::persistence::db.session.commit()::1",
     "api/auth.py::login::persistence::db.session.commit()::2",
     "api/auth.py::login::persistence::db.session.commit()::3",
     "api/auth.py::login::persistence::db.session.commit()::4",
     "api/auth.py::logout::persistence::db.session.add(RevokedSession(session_id=get_jwt()['session_id'], user_id=g.session_user.id))::1",
     "api/auth.py::logout::persistence::db.session.commit()::1",
-    "api/auth.py::passkey_auth_options::persistence::User.query.get(user_id)::1",
-    "api/auth.py::passkey_authenticate::persistence::User.query.get(user_id)::1",
     "api/auth.py::passkey_authenticate::persistence::db.session.commit()::1",
     "api/auth.py::passkey_authenticate::persistence::db.session.commit()::2",
     "api/auth.py::passkey_register::persistence::User.query.get(user_id)::1",

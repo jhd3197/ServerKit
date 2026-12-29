@@ -3,6 +3,8 @@ import base64
 import json
 import logging
 import os
+import threading
+import time
 from datetime import datetime
 from typing import Dict, List, Optional
 
@@ -13,8 +15,6 @@ from webauthn.helpers.structs import (
     AttestationConveyancePreference,
     AuthenticatorAttachment,
     AuthenticatorSelectionCriteria,
-    AuthenticatorTransport,
-    PublicKeyCredentialDescriptor,
     ResidentKeyRequirement,
     UserVerificationRequirement,
 )
@@ -52,43 +52,43 @@ def _b64decode_url(value: str) -> bytes:
     return base64.urlsafe_b64decode(value)
 
 
+# Challenges handed out and not used yet: (challenge, purpose, user id) -> expiry.
+# One entry per attempt, so nobody can cancel another person's by starting
+# their own. In memory is enough: the panel runs a single worker, and a restart
+# only means pressing the button again.
+_challenges = {}
+_challenges_lock = threading.Lock()
+_CHALLENGE_SECONDS = 300
+
+
+def _remember_challenge(challenge: bytes, purpose: str, user_id: Optional[int] = None) -> None:
+    now = time.monotonic()
+    with _challenges_lock:
+        for key in [k for k, expires in _challenges.items() if expires <= now]:
+            del _challenges[key]
+        _challenges[(challenge, purpose, user_id)] = now + _CHALLENGE_SECONDS
+
+
+def _open_challenge(credential: Dict, purpose: str, user_id: Optional[int] = None) -> Optional[bytes]:
+    """The challenge this response answers, if it is one of ours and still open."""
+    try:
+        client_data = json.loads(_b64decode_url(credential['response']['clientDataJSON']))
+        challenge = _b64decode_url(client_data['challenge'])
+    except (KeyError, TypeError, ValueError):
+        return None
+    with _challenges_lock:
+        expires = _challenges.get((challenge, purpose, user_id), 0)
+    return challenge if expires > time.monotonic() else None
+
+
+def _spend_challenge(challenge: bytes, purpose: str, user_id: Optional[int] = None) -> bool:
+    """Close a challenge; False when another request already used it."""
+    with _challenges_lock:
+        return _challenges.pop((challenge, purpose, user_id), None) is not None
+
+
 class PasskeyService:
     """Manage WebAuthn registration and authentication."""
-
-    @classmethod
-    def _challenge_key(cls, user_id: int, suffix: str) -> str:
-        return f'passkey_{suffix}_challenge_{user_id}'
-
-    @classmethod
-    def _get_challenge(cls, user_id: int, suffix: str) -> Optional[bytes]:
-        # Use SystemSettings as a simple server-side challenge store.
-        # Challenges expire naturally because they are overwritten on each request.
-        from app.models import SystemSettings
-        setting = SystemSettings.query.filter_by(key=cls._challenge_key(user_id, suffix)).first()
-        if not setting or not setting.value:
-            return None
-        try:
-            return _b64decode_url(setting.value)
-        except Exception:
-            return None
-
-    @classmethod
-    def _set_challenge(cls, user_id: int, suffix: str, challenge: bytes) -> None:
-        from app.models import SystemSettings
-        key = cls._challenge_key(user_id, suffix)
-        setting = SystemSettings.query.filter_by(key=key).first()
-        if not setting:
-            setting = SystemSettings(key=key, value_type='string')
-            db.session.add(setting)
-        setting.value = _b64encode_url(challenge)
-        db.session.commit()
-
-    @classmethod
-    def _clear_challenge(cls, user_id: int, suffix: str) -> None:
-        from app.models import SystemSettings
-        key = cls._challenge_key(user_id, suffix)
-        SystemSettings.query.filter_by(key=key).delete(synchronize_session=False)
-        db.session.commit()
 
     @classmethod
     def get_user_passkeys(cls, user_id: int) -> List[Dict]:
@@ -112,13 +112,13 @@ class PasskeyService:
                 authenticator_attachment=AuthenticatorAttachment.PLATFORM,
             ),
         )
-        cls._set_challenge(user.id, 'register', options.challenge)
+        _remember_challenge(options.challenge, 'register', user.id)
         return json.loads(options_to_json(options))
 
     @classmethod
     def verify_registration(cls, user: User, credential: Dict, device_name: str = '') -> Dict:
         """Verify and store a new WebAuthn credential."""
-        challenge = cls._get_challenge(user.id, 'register')
+        challenge = _open_challenge(credential, 'register', user.id)
         if not challenge:
             return {'success': False, 'error': 'Registration challenge expired or missing'}
 
@@ -136,7 +136,8 @@ class PasskeyService:
             logger.exception('Passkey registration verification failed')
             return {'success': False, 'error': str(e)}
 
-        cls._clear_challenge(user.id, 'register')
+        if not _spend_challenge(challenge, 'register', user.id):
+            return {'success': False, 'error': 'Registration challenge expired or missing'}
 
         passkey = PasskeyCredential(
             user_id=user.id,
@@ -155,37 +156,25 @@ class PasskeyService:
         return {'success': True, 'passkey': passkey.to_dict()}
 
     @classmethod
-    def begin_authentication(cls, user: Optional[User] = None) -> Dict:
-        """Generate authentication options. If user is known, filter by their credentials."""
-        allow_credentials = None
-        if user:
-            creds = PasskeyCredential.query.filter_by(user_id=user.id, is_active=True).all()
-            allow_credentials = [
-                PublicKeyCredentialDescriptor(
-                    id=_b64decode_url(c.credential_id),
-                    transports=[AuthenticatorTransport(t) for t in c.get_transports()
-                                if t in {item.value for item in AuthenticatorTransport}],
-                )
-                for c in creds
-            ]
+    def begin_authentication(cls) -> Dict:
+        """Generate authentication options for somebody who is not signed in.
 
+        They name no account: the browser offers the passkeys it holds. Listing
+        an account's credentials here would tell anyone who has one.
+        """
         options = generate_authentication_options(
             rp_id=_get_rp_id(),
             challenge=os.urandom(32),
             timeout=60000,
-            allow_credentials=allow_credentials,
             user_verification=UserVerificationRequirement.REQUIRED,
         )
-        # Store challenge globally or per-user. We store per-user if known.
-        challenge_user_id = user.id if user else 0
-        cls._set_challenge(challenge_user_id, 'auth', options.challenge)
+        _remember_challenge(options.challenge, 'auth')
         return json.loads(options_to_json(options))
 
     @classmethod
-    def verify_authentication(cls, credential: Dict, user: Optional[User] = None) -> Dict:
+    def verify_authentication(cls, credential: Dict) -> Dict:
         """Verify a WebAuthn assertion and return the authenticated user."""
-        challenge_user_id = user.id if user else 0
-        challenge = cls._get_challenge(challenge_user_id, 'auth')
+        challenge = _open_challenge(credential, 'auth')
         if not challenge:
             return {'success': False, 'error': 'Authentication challenge expired or missing'}
 
@@ -194,7 +183,7 @@ class PasskeyService:
             return {'success': False, 'error': 'Missing credential id'}
 
         passkey = PasskeyCredential.query.filter_by(credential_id=credential_id_b64, is_active=True).first()
-        if not passkey or (user is not None and passkey.user_id != user.id):
+        if not passkey:
             return {'success': False, 'error': 'Unknown passkey'}
 
         try:
@@ -213,7 +202,8 @@ class PasskeyService:
             logger.exception('Passkey authentication verification failed')
             return {'success': False, 'error': str(e)}
 
-        cls._clear_challenge(challenge_user_id, 'auth')
+        if not _spend_challenge(challenge, 'auth'):
+            return {'success': False, 'error': 'Authentication challenge expired or missing'}
 
         passkey.sign_count = result.new_sign_count
         passkey.last_used_at = datetime.utcnow()

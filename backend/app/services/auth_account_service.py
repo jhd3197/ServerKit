@@ -1,12 +1,16 @@
 """Account rules shared by sign-in, the profile page and user administration."""
+import secrets
 from datetime import datetime
+from functools import lru_cache
 
 from sqlalchemy import func
+from werkzeug.security import check_password_hash, generate_password_hash
 
 from app import db
 from app.models import OAuthIdentity, PasskeyCredential, User
 from app.models.api_key import ApiKey
 from app.models.login_link import LoginLink
+from app.services import auth_throttle_service
 from app.services.invitation_service import InvitationService
 
 
@@ -14,6 +18,26 @@ def find_for_sign_in(login_id):
     """The account a typed sign-in name means: an email first, then a username."""
     return (User.query.filter(func.lower(User.email) == func.lower(login_id)).first()
             or User.query.filter_by(username=login_id).first())
+
+
+@lru_cache(maxsize=1)
+def _unusable_hash():
+    return generate_password_hash(secrets.token_hex(16))
+
+
+def password_matches(user, password):
+    """Check a password in the same time whether or not there is one to check."""
+    if user is not None and user.has_password:
+        return user.check_password(password)
+    check_password_hash(_unusable_hash(), password)
+    return False
+
+
+def record_wrong_guess(user, client_ip):
+    """Count a wrong password or code against the address and the account."""
+    auth_throttle_service.register_failure(client_ip)
+    user.record_failed_login()
+    db.session.commit()
 
 
 def identity_error(username=None, email=None):

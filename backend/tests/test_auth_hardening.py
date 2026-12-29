@@ -280,3 +280,77 @@ def test_the_oidc_discovery_document_is_cached(app, monkeypatch):
     sso_service._fetch_oidc_discovery(url, fresh=True)
     assert len(calls) == 2
     sso_service._oidc_discovery.clear()
+
+
+# ------------------------------------------------------- sign-in and passwords
+
+def _login(client, name, password='x'):
+    return client.post('/api/v1/auth/login', json={'email': name, 'password': password})
+
+
+def test_an_email_wins_over_a_username_that_copies_it(client, db_session):
+    make_user(db_session, username='boss@corp.com')
+    boss = make_user(db_session, username='boss', role='admin', email='boss@corp.com', password='right')
+    signed_in = _login(client, 'boss@corp.com', 'right')
+    assert signed_in.status_code == 200
+    assert signed_in.get_json()['user']['id'] == boss.id
+
+
+# ---------------------------------------------------------- second factor codes
+
+@pytest.fixture
+def mfa(db_session):
+    import pyotp
+    from app.api import two_factor
+    two_factor._spent.clear()
+    secret = pyotp.random_base32()
+    user = make_user(db_session, totp_enabled=True, totp_secret=secret)
+    yield user, pyotp.TOTP(secret)
+    two_factor._spent.clear()
+
+
+@pytest.mark.parametrize('route', ['disable', 'backup-codes/regenerate'])
+def test_guessing_a_code_to_change_2fa_locks_the_account(client, mfa, route):
+    user, totp = mfa
+    url = f'/api/v1/auth/2fa/{route}'
+    for _ in range(5):
+        assert client.post(url, headers=headers_for(user), json={'code': 'nope'}).status_code == 400
+    limiter.reset()
+    assert user.is_locked
+    assert client.post(url, headers=headers_for(user), json={'code': totp.now()}).status_code == 429
+    assert user.totp_enabled
+
+
+def test_a_code_is_spent_in_any_spelling_and_on_every_route(client, mfa):
+    user, totp = mfa
+    pending = [_login(client, user.email).get_json()['temp_token'] for _ in range(2)]
+    code = totp.now()
+    verify = '/api/v1/auth/2fa/verify'
+    assert client.post(verify, json={'temp_token': pending[0], 'code': code}).status_code == 200
+    wide = code.translate({ord('0') + n: chr(0xFF10 + n) for n in range(10)})
+    assert client.post(verify, json={'temp_token': pending[1], 'code': wide}).status_code == 401
+    assert client.post('/api/v1/auth/2fa/disable', headers=headers_for(user),
+                       json={'code': code}).status_code == 400
+    assert user.totp_enabled
+
+
+# ------------------------------------------------------------------- demo mode
+
+def test_demo_mode_never_touches_a_real_account_called_demo(client, db_session, monkeypatch):
+    monkeypatch.setenv('SERVERKIT_DEMO_MODE', '1')
+    owner = make_user(db_session, username='demo', role='admin', password='mine')
+    assert client.get('/api/v1/auth/demo-info').get_json() == {'enabled': True}
+    db_session.session.refresh(owner)
+    assert owner.check_password('mine')
+
+
+def test_the_demo_account_ends_with_demo_mode(client, db_session, monkeypatch):
+    make_user(db_session, role='admin')
+    monkeypatch.setenv('SERVERKIT_DEMO_MODE', '1')
+    demo = client.get('/api/v1/auth/demo-info').get_json()
+    session = _login(client, demo['username'], demo['password']).get_json()
+    me = {'Authorization': f"Bearer {session['access_token']}"}
+    assert client.get('/api/v1/auth/me', headers=me).status_code == 200
+    monkeypatch.setenv('SERVERKIT_DEMO_MODE', '0')
+    assert client.get('/api/v1/auth/me', headers=me).status_code == 401
+    assert _login(client, demo['username'], demo['password']).status_code == 401

@@ -10,6 +10,7 @@ from flask_jwt_extended import decode_token
 
 from app import db
 from app.models import PasskeyCredential
+from app.services import passkey_service
 from app.services.passkey_service import PasskeyService, _b64decode_url, _b64encode_url
 from factories import make_user
 
@@ -62,16 +63,9 @@ def test_pinned_webauthn_generates_browser_options_and_requires_uv(app):
         assert registration['authenticatorSelection']['userVerification'] == 'required'
         assert registration['attestation'] == 'none'
         assert len(_b64decode_url(registration['challenge'])) == 32
-        _, cose = _key_material()
-        saved = PasskeyCredential(user_id=user.id, credential_id=_b64encode_url(b'test'),
-                                 public_key=_b64encode_url(cose))
-        saved.set_transports(['internal', 'unknown-future-transport'])
-        db.session.add(saved)
-        db.session.commit()
-        authentication = PasskeyService.begin_authentication(user)
+        authentication = PasskeyService.begin_authentication()
         assert authentication['userVerification'] == 'required'
-        assert authentication['allowCredentials'][0]['transports'] == ['internal']
-        assert authentication['allowCredentials'][0]['id'] == saved.credential_id
+        assert not authentication.get('allowCredentials')
 
 
 def test_registration_enforces_uv_with_real_attestation_verifier(app):
@@ -87,11 +81,11 @@ def test_registration_enforces_uv_with_real_attestation_verifier(app):
         accepted = PasskeyService.verify_registration(user, credential)
         assert accepted['success']
         assert accepted['passkey']['transports'] == ['internal']
-        assert PasskeyService._get_challenge(user.id, 'register') is None
+        again = PasskeyService.verify_registration(user, credential)
+        assert 'challenge' in again['error'], 'a used challenge must not register twice'
 
 
-@pytest.mark.parametrize('discoverable', [False, True])
-def test_uvless_passkey_cannot_skip_mfa_but_verified_passkey_mints_revocable_pair(app, client, discoverable):
+def test_uvless_passkey_cannot_skip_mfa_but_verified_passkey_mints_revocable_pair(app, client):
     with app.app_context():
         user = make_user(db, role='admin', totp_enabled=True, password_hash=None)
         key, cose = _key_material()
@@ -99,36 +93,80 @@ def test_uvless_passkey_cannot_skip_mfa_but_verified_passkey_mints_revocable_pai
         saved = PasskeyCredential(user_id=user.id, credential_id=_b64encode_url(cid), public_key=_b64encode_url(cose))
         db.session.add(saved)
         db.session.commit()
-        identity = {} if discoverable else {'user_id': user.id}
-        options_response = client.post('/api/v1/auth/passkeys/options/authenticate', json=identity)
+        options_response = client.post('/api/v1/auth/passkeys/options/authenticate')
         assert options_response.status_code == 200
         challenge = options_response.json['challenge']
         response = client.post('/api/v1/auth/passkeys/authenticate', json={
-            **identity, 'credential': _assertion(challenge, cid, key, False),
+            'credential': _assertion(challenge, cid, key, False),
         })
         assert response.status_code == 401
         assert 'access_token' not in response.json
         response = client.post('/api/v1/auth/passkeys/authenticate', json={
-            **identity, 'credential': _assertion(challenge, cid, key, True),
+            'credential': _assertion(challenge, cid, key, True),
         })
         assert response.status_code == 200, response.json
         access, refresh = response.json['access_token'], response.json['refresh_token']
         assert decode_token(access)['session_id'] == decode_token(refresh)['session_id']
         assert decode_token(access)['auth_version'] == user.auth_version
-        assert PasskeyService._get_challenge(0 if discoverable else user.id, 'auth') is None
+        replay = client.post('/api/v1/auth/passkeys/authenticate', json={
+            'credential': _assertion(challenge, cid, key, True, counter=2)})
+        assert replay.status_code == 401
         assert client.post('/api/v1/auth/logout', headers={'Authorization': f'Bearer {access}'}).status_code == 200
         assert client.post('/api/v1/auth/refresh', headers={'Authorization': f'Bearer {refresh}'}).status_code == 401
 
 
-def test_named_user_authentication_rejects_another_users_credential(app):
-    with app.app_context():
-        expected = make_user(db)
-        foreign = make_user(db)
-        key, cose = _key_material()
-        cid = b'foreign-passkey'
-        db.session.add(PasskeyCredential(user_id=foreign.id, credential_id=_b64encode_url(cid),
-                                        public_key=_b64encode_url(cose)))
-        db.session.commit()
-        options = PasskeyService.begin_authentication(expected)
-        assertion = _assertion(options['challenge'], cid, key, True)
-        assert not PasskeyService.verify_authentication(assertion, expected)['success']
+@pytest.fixture
+def passkey_user(app, db_session):
+    """An account with one passkey, and a way to answer a challenge with it."""
+    from app import limiter
+    limiter.reset()
+    user = make_user(db_session)
+    key, cose = _key_material()
+    cid = b'attempts-test'
+    db.session.add(PasskeyCredential(user_id=user.id, credential_id=_b64encode_url(cid),
+                                     public_key=_b64encode_url(cose)))
+    db.session.commit()
+    yield user, lambda challenge: {'credential': _assertion(challenge, cid, key, True)}
+    limiter.reset()
+
+
+OPTIONS = '/api/v1/auth/passkeys/options/authenticate'
+SIGN_IN = '/api/v1/auth/passkeys/authenticate'
+
+
+def test_an_outsider_learns_nothing_and_cancels_nobody(client, passkey_user):
+    user, answer = passkey_user
+    mine = client.post(OPTIONS).get_json()['challenge']
+    theirs = client.post(OPTIONS, json={'user_id': user.id}).get_json()
+    assert not theirs.get('allowCredentials')
+    assert client.post(SIGN_IN, json=answer(mine)).status_code == 200
+    # Asking for challenges is public, so it is limited.
+    assert [client.post(OPTIONS).status_code for _ in range(9)][-1] == 429
+
+
+def test_a_challenge_expires(client, passkey_user, monkeypatch):
+    _, answer = passkey_user
+    challenge = client.post(OPTIONS).get_json()['challenge']
+    later = passkey_service.time.monotonic() + 301
+    monkeypatch.setattr(passkey_service.time, 'monotonic', lambda: later)
+    assert client.post(SIGN_IN, json=answer(challenge)).status_code == 401
+
+
+def test_a_registration_challenge_is_no_use_to_another_account(app, passkey_user, db_session):
+    user, _ = passkey_user
+    options = PasskeyService.begin_registration(user)
+    _, cose = _key_material()
+    credential = _registration(options['challenge'], b'other', cose, True)
+    refused = PasskeyService.verify_registration(make_user(db_session), credential)
+    assert not refused['success'] and 'challenge' in refused['error']
+
+
+def test_sso_only_mode_covers_passkeys(client, passkey_user):
+    from app.services.settings_service import SettingsService
+    _, answer = passkey_user
+    challenge = client.post(OPTIONS).get_json()['challenge']
+    SettingsService.set('sso_force_sso', True)
+    try:
+        assert client.post(SIGN_IN, json=answer(challenge)).status_code == 403
+    finally:
+        SettingsService.set('sso_force_sso', False)

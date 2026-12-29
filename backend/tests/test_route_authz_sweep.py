@@ -231,7 +231,8 @@ VIEWER_WRITABLE = {
 
 
 def test_passkey_enrollment_options_are_self_scoped(client, db_session):
-    from app.services.passkey_service import PasskeyService, _b64decode_url
+    from app.services import passkey_service
+    from app.services.passkey_service import _b64decode_url
     viewer = make_user(db_session, role='viewer')
     foreign = make_user(db_session, role='admin')
     assert client.post('/api/v1/auth/passkeys/options/register', json={}).status_code == 401
@@ -239,8 +240,9 @@ def test_passkey_enrollment_options_are_self_scoped(client, db_session):
                            headers=headers_for(viewer), json={'user_id': foreign.id})
     assert response.status_code == 200
     assert _b64decode_url(response.json['user']['id']) == str(viewer.id).encode()
-    assert PasskeyService._get_challenge(viewer.id, 'register') is not None
-    assert PasskeyService._get_challenge(foreign.id, 'register') is None
+    challenge = _b64decode_url(response.json['challenge'])
+    assert passkey_service._spend_challenge(challenge, 'register', foreign.id) is False
+    assert passkey_service._spend_challenge(challenge, 'register', viewer.id) is True
 
 
 def test_public_passkey_options_issue_only_a_challenge(client, db_session):
