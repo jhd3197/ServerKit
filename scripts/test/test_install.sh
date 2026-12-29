@@ -1080,15 +1080,41 @@ res="$( set -Eeuo pipefail; PATH="$t/bin:$PATH"
         SERVERKIT_OFFLINE_TARBALL=""; SERVERKIT_VERSION="v9.9.9"; INSTALL_FROM_RELEASE=1
         SERVERKIT_MIRROR_URL="http://mirror.invalid"; DL_ARCH=amd64
         resolve_release_tag() { echo v9.9.9; }
+        mkdir -p "$t/tmp"; export TMPDIR="$t/tmp"
         rc=0; fetch_release >"$t/fetch.out" 2>&1 || rc=$?
-        left=no; [ -e /tmp/serverkit-v9.9.9-linux-amd64.tar.gz ] && left=yes
+        left=no; [ -z "$(ls -A "$t/tmp")" ] || left=yes
         printf '%s|%s|%s' "$rc" "$INSTALL_FROM_RELEASE" "$left" )"
 if [ "$res" = "1|0|no" ] && grep -q 'not installing an unverified release' "$t/fetch.out"; then
     ok "fetch_release falls back to source when checksums.txt is missing (no unverified install)"
 else
     bad "fetch_release with no checksums.txt: state [$res]: $(tr '\n' ';' < "$t/fetch.out" 2>/dev/null)"
 fi
-rm -f /tmp/serverkit-v9.9.9-linux-amd64.tar.gz
+
+# T31c: root must not download to a name another user can create first, and a
+# Python tarball that is not the one python.org published must not be built.
+if grep -nE '(-o|cd|src=|tarball=|dget=|>+) *"?/tmp' "$INSTALL_SH" | grep -vE '^[0-9]+:[[:space:]]*#'; then
+    bad "install.sh still uses a fixed name in /tmp (listed above)"
+else
+    ok "install.sh keeps its downloads in private temp folders"
+fi
+mkdir -p "$t/pybin" "$t/tmp"
+cat > "$t/pybin/wget" <<'EOF'
+#!/usr/bin/env bash
+printf 'not the real sources' > "Python-3.12.8.tgz"
+EOF
+cat > "$t/pybin/tar" <<EOF
+#!/usr/bin/env bash
+touch "$t/unpacked"
+EOF
+chmod +x "$t/pybin/wget" "$t/pybin/tar"
+rc=0
+( set -Eeuo pipefail; export PATH="$t/pybin:$PATH" TMPDIR="$t/tmp"
+  if ! build_python_from_source; then exit 1; fi ) >"$t/python.out" 2>&1 || rc=$?
+if [ "$rc" -eq 1 ] && [ ! -e "$t/unpacked" ] && grep -q 'does not match the checksum' "$t/python.out"; then
+    ok "build_python_from_source refuses a tarball with the wrong checksum"
+else
+    bad "a tampered Python tarball: rc=$rc, $(tr '\n' ';' < "$t/python.out")"
+fi
 
 # --------------------------------------------------------------------------
 # T32 — I16: failures inside fetch_release's unpack/copy (corrupt download,
@@ -2174,6 +2200,26 @@ if printf '%s' "$out" | grep -q '^TRUST_PROXY_HEADERS=true' \
     ok "a stock install trusts its own nginx and derives the real client IP (1 hop)"
 else
     bad "stock install produced: [$(printf '%s' "$out" | grep -i proxy | tr '\n' ' ')]"
+fi
+
+# -- the keys must not be readable by others, even before the final chmod.
+: > "$t44/probe"; chmod 600 "$t44/probe"
+if [ "$(stat -c %a "$t44/probe" 2>/dev/null)" = "600" ]; then
+    mode="$( set -Eeuo pipefail
+             source "$INSTALL_SH" >/dev/null 2>&1
+             _t44_stub_keygen
+             chmod() { :; }
+             umask 022
+             mkdir -p "$t44/mode"; INSTALL_DIR="$t44/mode"; SSL_MODE=insecure; PROFILE=standard
+             write_config >/dev/null 2>&1
+             stat -c %a "$t44/mode/.env" )"
+    if [ "$mode" = "600" ]; then
+        ok "write_config creates .env closed to other users"
+    else
+        bad "write_config created .env with mode [$mode]"
+    fi
+else
+    skip "write_config file mode: this filesystem has no POSIX modes"
 fi
 
 # -- exposing the raw backend port must turn it OFF: X-Forwarded-For is then
