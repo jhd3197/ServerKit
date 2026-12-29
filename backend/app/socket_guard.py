@@ -7,6 +7,7 @@ without an account.
 """
 import ipaddress
 import logging
+import socket
 import threading
 from urllib.parse import parse_qs
 
@@ -69,7 +70,7 @@ class SocketGuard:
         self._close_websockets_at_once()
 
     def _close_websockets_at_once(self):
-        """Closing a websocket marks it closed but leaves the thread that reads it
+        """Closing a websocket marks it closed but leaves the threads that read it
         asleep until the other side answers, which a hostile client never does."""
         websocket = self._eio._async.get('websocket')
         if websocket is None:
@@ -78,7 +79,12 @@ class SocketGuard:
         class PromptlyClosed(websocket):
             def close(self):
                 super().close()
-                self.ws.event.set()
+                self.ws.event.set()  # the request thread
+                try:
+                    # The library's own reader. What was sent before still arrives.
+                    self.ws.sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass  # already gone
 
         self._eio._async = dict(self._eio._async, websocket=PromptlyClosed)
 

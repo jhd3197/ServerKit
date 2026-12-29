@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 import pytest
 import requests
+import simple_websocket
 from simple_websocket import Client, ConnectionClosed
 from werkzeug.serving import BaseWSGIServer
 
@@ -96,6 +97,13 @@ def _wait_for_close(client, seconds=6):
     return False
 
 
+def _readers():
+    """The websocket library starts one thread per connection to read it."""
+    return [t for t in threading.enumerate()
+            if getattr(getattr(t, '_target', None), '__qualname__', '') == 'Base._thread'
+            and isinstance(t._target.__self__, simple_websocket.Server)]
+
+
 def _idle(guard, seconds=6):
     deadline = time.time() + seconds
     while time.time() < deadline:
@@ -128,6 +136,10 @@ def test_a_client_that_ignores_the_goodbye_does_not_keep_the_thread(panel):
         raw.append(sock)
     assert _idle(socket_guard._guard)
     assert _answers(panel) == 200  # with every thread taken this would time out
+    deadline = time.time() + 3
+    while time.time() < deadline and _readers():
+        time.sleep(0.05)
+    assert not _readers()
     for sock in raw:
         sock.close()
 
