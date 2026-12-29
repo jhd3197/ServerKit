@@ -354,3 +354,54 @@ def test_the_demo_account_ends_with_demo_mode(client, db_session, monkeypatch):
     monkeypatch.setenv('SERVERKIT_DEMO_MODE', '0')
     assert client.get('/api/v1/auth/me', headers=me).status_code == 401
     assert _login(client, demo['username'], demo['password']).status_code == 401
+
+
+# -------------------------------------------- who hears about what happens here
+
+def _subscriber(user):
+    from app import db
+    from app.models.event_subscription import EventSubscription
+    sub = EventSubscription(user_id=user.id, name='all', url='https://hooks.example.test/')
+    sub.set_events(['*'])
+    db.session.add(sub)
+    db.session.commit()
+    return sub
+
+
+def _heard(sub):
+    from app.models.event_subscription import EventDelivery
+    return [d.event_type for d in EventDelivery.query.filter_by(subscription_id=sub.id)
+            .order_by(EventDelivery.id)]
+
+
+def test_a_webhook_hears_only_what_its_owner_may_see(app, db_session, monkeypatch):
+    from app.services import event_service
+    from app.services.event_service import EventService
+    monkeypatch.setattr(event_service, 'enqueue_webhook_delivery', lambda _id: None)
+    dev, admin = make_user(db_session, role='developer'), make_user(db_session, role='admin')
+    left = make_user(db_session, role='developer')
+    subs = [_subscriber(user) for user in (dev, admin, left)]
+    left.is_active = False
+    db_session.session.commit()
+    mine = make_application(db_session, user_id=dev.id)
+    theirs = make_application(db_session, user_id=admin.id, name='other')
+
+    EventService.emit_for_audit('user.create', 'user', admin.id, {'role': 'admin'}, admin.id)
+    EventService.emit_for_audit('api_key.create', 'api_key', 1, {}, admin.id)
+    EventService.emit_for_audit('app.stop', 'app', theirs.id, {}, admin.id)
+    EventService.emit_for_audit('app.start', 'app', mine.id, {}, admin.id)
+    EventService.emit('app.deployed', {'app_id': theirs.id})
+    EventService.emit('health.check_failed', {'site_id': 999})
+    EventService.emit('monitor.high_cpu', {'percent': 99})
+
+    assert _heard(subs[0]) == ['app.started', 'monitor.high_cpu']
+    assert len(_heard(subs[1])) == 7
+    assert _heard(subs[2]) == []
+
+
+def test_notifications_skip_switched_off_accounts(app, db_session):
+    from app.notifications.service import NotificationBusService
+    here = make_user(db_session, role='admin')
+    make_user(db_session, role='admin', is_active=False)
+    for audience in ('admins', 'all'):
+        assert [r['user'].id for r in NotificationBusService._resolve_recipients(audience)] == [here.id]
