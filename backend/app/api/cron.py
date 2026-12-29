@@ -8,8 +8,11 @@ Endpoints for managing scheduled tasks and cron jobs.
 
 from flask import Blueprint, request, jsonify
 
-from app.middleware.rbac import admin_required, viewer_required, require_app_member
+from app.middleware.rbac import (
+    admin_required, get_current_user, viewer_required, require_app_member,
+)
 from app.services.cron_service import CronService
+from app.api._access import visible_app_ids
 from app.api._request import json_object
 
 cron_bp = Blueprint('cron', __name__)
@@ -76,6 +79,26 @@ def _attach_attribution(jobs):
     return jobs
 
 
+def _jobs_visible_to(user, jobs):
+    allowed = visible_app_ids(user)
+    return [{**_member_view(j), 'application_id': j['application_id']} for j in jobs
+            if j.get('application_id') not in (None, '') and int(j['application_id']) in allowed]
+
+
+def _member_view(job):
+    """What someone without the host crontab sees of a job: not its command."""
+    return {
+        'id': job['id'],
+        'name': job.get('name'),
+        'schedule': job.get('schedule'),
+        'schedule_human': job.get('schedule_human'),
+        'next_run': job.get('next_run'),
+        'enabled': job.get('enabled', True),
+        'last_run': job.get('last_run'),
+        'last_status': job.get('last_status'),
+    }
+
+
 @cron_bp.route('/status', methods=['GET'])
 @viewer_required
 def get_status():
@@ -87,8 +110,18 @@ def get_status():
 @cron_bp.route('/jobs', methods=['GET'])
 @viewer_required
 def list_jobs():
-    """List all cron jobs (admin surface), with live app/workspace attribution."""
+    """Cron jobs with live app/workspace attribution: all of them for an admin,
+    only the jobs of their own services for anyone else.
+
+    A crontab command often carries a password or a token, so another tenant's
+    jobs and the System ones stay out of a member's list, and the command of
+    their own is left out too, as in jobs_for_app."""
     result = CronService.list_jobs()
+    user = get_current_user()
+    if result.get('jobs') and not user.is_admin:
+        result['jobs'] = _jobs_visible_to(user, result['jobs'])
+        if 'count' in result:
+            result['count'] = len(result['jobs'])
     if result.get('jobs'):
         _attach_attribution(result['jobs'])
     return jsonify(result)
@@ -212,16 +245,7 @@ def jobs_for_app(app_id):
     and the raw host command is intentionally omitted.
     """
     jobs = CronService.jobs_for_application(app_id)
-    visible = [{
-        'id': j['id'],
-        'name': j.get('name'),
-        'schedule': j.get('schedule'),
-        'schedule_human': j.get('schedule_human'),
-        'next_run': j.get('next_run'),
-        'enabled': j.get('enabled', True),
-        'last_run': j.get('last_run'),
-        'last_status': j.get('last_status'),
-    } for j in jobs]
+    visible = [_member_view(j) for j in jobs]
     return jsonify({'success': True, 'jobs': visible, 'count': len(visible)})
 
 

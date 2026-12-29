@@ -4,14 +4,27 @@ from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app.models import User, Application
 from app.services.docker_service import DockerService
-from app.middleware.rbac import admin_required
+from app.services.docker_visibility_service import is_container_ref, own_docker_objects
+from app.exceptions import NotFoundError, PermissionDeniedError, ValidationError
+from app.middleware.rbac import admin_required, get_current_user, require_admin_user
 from app import db, paths
 from app.error_reporting import unexpected_response
 from app.api._request import json_object
 
 logger = logging.getLogger(__name__)
 
+# One stats call per open Docker page, so far more than any page shows.
+MAX_STATS_CONTAINERS = 500
+
 docker_bp = Blueprint('docker', __name__)
+
+
+def _require_docker_read():
+    """The caller, if their role may look at Docker at all."""
+    user = get_current_user()
+    if not user or not user.has_permission('docker', 'read'):
+        raise PermissionDeniedError('You do not have access to Docker')
+    return user
 
 
 # ==================== DOCKER STATUS ====================
@@ -20,6 +33,7 @@ docker_bp = Blueprint('docker', __name__)
 @jwt_required()
 def get_docker_status():
     """Check if Docker is installed and running."""
+    _require_docker_read()
     status = DockerService.is_docker_installed()
     return jsonify(status), 200
 
@@ -27,7 +41,8 @@ def get_docker_status():
 @docker_bp.route('/info', methods=['GET'])
 @jwt_required()
 def get_docker_info():
-    """Get Docker system information."""
+    """Get Docker system information: the host's name, kernel and registries."""
+    require_admin_user()
     info = DockerService.get_docker_info()
     if info:
         return jsonify({'info': info}), 200
@@ -38,6 +53,7 @@ def get_docker_info():
 @jwt_required()
 def get_disk_usage():
     """Get Docker disk usage."""
+    require_admin_user()
     usage = DockerService.get_disk_usage()
     return jsonify({'usage': usage}), 200
 
@@ -47,9 +63,13 @@ def get_disk_usage():
 @docker_bp.route('/containers', methods=['GET'])
 @jwt_required()
 def list_containers():
-    """List all containers."""
+    """List containers: all of them for an admin, the ones behind their own
+    services for anyone else."""
+    user = _require_docker_read()
     all_containers = request.args.get('all', 'true').lower() == 'true'
     containers = DockerService.list_containers(all_containers)
+    if not user.is_admin:
+        containers = own_docker_objects(user).containers(containers)
     return jsonify({'containers': containers}), 200
 
 
@@ -192,11 +212,17 @@ def get_container_logs(container_id):
 @jwt_required()
 def get_containers_stats():
     """Get resource stats for multiple containers."""
+    user = _require_docker_read()
     data = json_object()
     container_ids = data.get('ids') or data.get('container_ids') or []
 
     if not isinstance(container_ids, list):
         return jsonify({'error': 'ids must be a list'}), 400
+    if len(container_ids) > MAX_STATS_CONTAINERS or not all(map(is_container_ref, container_ids)):
+        raise ValidationError('ids must be container names or ids')
+    if container_ids and not user.is_admin:
+        own = own_docker_objects(user)
+        container_ids = [ref for ref in container_ids if own.owns(ref)]
 
     stats = DockerService.get_containers_stats(container_ids)
     return jsonify({'stats': stats}), 200
@@ -206,6 +232,11 @@ def get_containers_stats():
 @jwt_required()
 def get_container_stats(container_id):
     """Get container resource stats."""
+    user = _require_docker_read()
+    if not is_container_ref(container_id):
+        raise ValidationError('Not a container name or id')
+    if not user.is_admin and not own_docker_objects(user).owns(container_id):
+        raise NotFoundError('Container not found')
     stats = DockerService.get_container_stats(container_id)
     if stats:
         return jsonify({'stats': stats}), 200
@@ -230,8 +261,11 @@ def exec_container(container_id):
 @docker_bp.route('/images', methods=['GET'])
 @jwt_required()
 def list_images():
-    """List all images."""
+    """List images; without admin, the ones the caller's own services run."""
+    user = _require_docker_read()
     images = DockerService.list_images()
+    if not user.is_admin:
+        images = own_docker_objects(user).images(images, DockerService.list_containers())
     return jsonify({'images': images}), 200
 
 
@@ -297,8 +331,11 @@ def tag_image():
 @docker_bp.route('/networks', methods=['GET'])
 @jwt_required()
 def list_networks():
-    """List all networks."""
+    """List networks; without admin, the ones of the caller's own services."""
+    user = _require_docker_read()
     networks = DockerService.list_networks()
+    if not user.is_admin:
+        networks = own_docker_objects(user).networks(networks)
     return jsonify({'networks': networks}), 200
 
 
@@ -331,8 +368,11 @@ def remove_network(network_id):
 @docker_bp.route('/volumes', methods=['GET'])
 @jwt_required()
 def list_volumes():
-    """List all volumes."""
+    """List volumes; without admin, the ones of the caller's own services."""
+    user = _require_docker_read()
     volumes = DockerService.list_volumes()
+    if not user.is_admin:
+        volumes = own_docker_objects(user).volumes(volumes)
     return jsonify({'volumes': volumes}), 200
 
 
@@ -367,8 +407,11 @@ def remove_volume(volume_name):
 @docker_bp.route('/compose/list', methods=['GET'])
 @jwt_required()
 def compose_list():
-    """List Docker Compose projects."""
+    """List Compose projects; without admin, the caller's own."""
+    user = _require_docker_read()
     projects = DockerService.compose_list()
+    if not user.is_admin:
+        projects = own_docker_objects(user).compose_projects(projects)
     return jsonify({'projects': projects}), 200
 
 

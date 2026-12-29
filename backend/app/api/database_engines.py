@@ -1,7 +1,7 @@
 # Bucket: PER-APP. The per-app extension routes
 # (/<app_id>/extensions) address one installed engine, so they gate on
-# can_access_app; the catalog reads above them are system-level and carry no
-# app linkage, and every mutation is admin-only.
+# can_access_app; the catalog reads above them list only the installed engines
+# the caller can open, and every mutation is admin-only.
 """Database engine catalog + install, prefix ``/api/v1/databases/engines``.
 
 Deliberately thin. There is no engine model and no engine install mechanism
@@ -23,12 +23,12 @@ import logging
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
 
-from app.middleware.rbac import admin_required
+from app.middleware.rbac import admin_required, get_current_user
 from app.services import database_engine_extension_service as extensions
 from app.services import database_engine_service as engines
 from app.services.deployment_job_service import DeploymentJobService
 from app.services.template_service import TemplateService
-from app.api._access import require_app
+from app.api._access import require_app, visible_app_ids
 from app.api._request import json_object
 
 logger = logging.getLogger(__name__)
@@ -36,10 +36,20 @@ logger = logging.getLogger(__name__)
 database_engines_bp = Blueprint('database_engines', __name__)
 
 
+def _visible_instances(catalog, allowed):
+    """The extension catalog, naming only the installed engines in *allowed*
+    (None: all of them)."""
+    if allowed is None:
+        return catalog
+    keys = ('compatible_instances', 'incompatible_instances')
+    return [{**item, **{k: [i for i in item[k] if i in allowed] for k in keys if k in item}}
+            for item in catalog]
+
+
 @database_engines_bp.route('', methods=['GET'])
 @jwt_required()
 def list_database_engines():
-    """The installable engine catalog plus every engine already installed.
+    """The installable engine catalog plus the installed engines the caller can open.
 
     ``catalog`` is every available template declaring an ``engine:`` block --
     bundled, operator-authored, or pulled in by a synced template repository.
@@ -48,10 +58,13 @@ def list_database_engines():
     """
     live = request.args.get('live', 'true').lower() != 'false'
     catalog = engines.engine_catalog()
-    extension_catalog = extensions.extension_catalog()
+    allowed = visible_app_ids(get_current_user())
+    extension_catalog = _visible_instances(extensions.extension_catalog(), allowed)
+    installed = [row for row in engines.installed_engines(live_status=live)
+                 if allowed is None or row['app_id'] in allowed]
     return jsonify({
         'catalog': catalog,
-        'installed': engines.installed_engines(live_status=live),
+        'installed': installed,
         # The drawer renders engines and extensions together; one round trip.
         # Every entry carries family 'Extension' -- deliberately NOT merged into
         # `families`, which stays the engine-family filter it has always been.
@@ -122,7 +135,8 @@ def list_engine_extensions():
     image actually ships it) and the installed instance ids split into
     ``compatible_instances`` / ``incompatible_instances``.
     """
-    return jsonify({'extensions': extensions.extension_catalog(),
+    allowed = visible_app_ids(get_current_user())
+    return jsonify({'extensions': _visible_instances(extensions.extension_catalog(), allowed),
                     'family': TemplateService.EXTENSION_FAMILY}), 200
 
 

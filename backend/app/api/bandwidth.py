@@ -1,5 +1,5 @@
 # Bucket: PER-APP read. Per-app bandwidth is scoped to callers who
-# can access the app (can_access_app); the cross-app overview stays panel-wide.
+# can access the app (can_access_app); the cross-app overview covers only those.
 """REST surface for per-domain bandwidth accounting.
 
 Mounted at /api/v1/bandwidth (registered in app/__init__.py).
@@ -15,6 +15,7 @@ from ..services.bandwidth_service import BandwidthService
 from ..services.request_metrics_service import RequestMetricsService
 from ..services import deploy_settings
 from ..services.resource_grant_service import ResourceGrantService
+from app.api._access import visible_app_ids
 from app.api._request import json_object
 
 bandwidth_bp = Blueprint('bandwidth', __name__)
@@ -23,9 +24,12 @@ bandwidth_bp = Blueprint('bandwidth', __name__)
 @bandwidth_bp.route('/apps', methods=['GET'])
 @viewer_required
 def get_apps_bandwidth():
-    """Month totals + 30-day sparkline series for every app with traffic —
-    one call for the Services list."""
+    """Month totals + 30-day sparkline series for every app with traffic that
+    the caller can open, in one call for the Services list."""
     data = BandwidthService.overview(days=30)
+    allowed = visible_app_ids(get_current_user())
+    if allowed is not None:
+        data = {k: v for k, v in data.items() if k in allowed}
     # JSON object keys must be strings.
     return jsonify({'apps': {str(k): v for k, v in data.items()}})
 

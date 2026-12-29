@@ -46,19 +46,28 @@ def get_system_metrics() -> dict:
     Returns:
         A dict of current system metrics (cpu, memory, disk, network, uptime).
     """
+    if not _caller().is_admin:
+        # The full set names the host, its addresses and its mounts, which
+        # /system/metrics keeps to admins.
+        from app.services.monitoring_service import MonitoringService
+        return MonitoringService.get_current_metrics()
     from app.services.system_service import SystemService
     return SystemService.get_all_metrics()
 
 
 def list_docker_containers(include_stopped: bool = True) -> list:
-    """List Docker containers on the host.
+    """List Docker containers: all of the host's for an admin, the ones behind
+    their own services for anyone else.
 
     Args:
         include_stopped: If true, include stopped containers; otherwise only running ones.
     """
     from app.services.docker_service import DockerService
-    _caller()
+    user = _caller()
     rows = DockerService.list_containers(all_containers=include_stopped)
+    if not user.is_admin:
+        from app.services.docker_visibility_service import own_docker_objects
+        rows = own_docker_objects(user).containers(rows)
     fields = ('id', 'name', 'image', 'status', 'state', 'ports', 'protected')
     return [{key: row.get(key) for key in fields if key in row} for row in rows]
 
@@ -66,7 +75,7 @@ def list_docker_containers(include_stopped: bool = True) -> list:
 def get_docker_info() -> dict:
     """Get Docker engine status and summary info (version, container/image counts)."""
     from app.services.docker_service import DockerService
-    _caller()
+    _caller(admin=True)
     info = DockerService.get_docker_info() or {}
     fields = ('ServerVersion', 'Containers', 'ContainersRunning', 'ContainersPaused',
               'ContainersStopped', 'Images', 'NCPU', 'MemTotal', 'OperatingSystem',
@@ -170,7 +179,7 @@ def register_builtin_tools() -> None:
     )
     ai_tool_registry.register(
         name="get_docker_info", func=get_docker_info,
-        rbac_feature="docker", rbac_level="read",
+        rbac_feature="docker", rbac_level="read", admin_only=True,
     )
     ai_tool_registry.register(
         name="list_applications", func=list_applications,
