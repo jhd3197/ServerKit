@@ -19,6 +19,8 @@ import os
 from datetime import datetime
 from typing import Callable, Dict, List, Optional, Tuple
 
+from app.utils.secret_files import open_inside
+
 logger = logging.getLogger(__name__)
 
 RELEASE_TIMEOUT = 1800
@@ -46,7 +48,8 @@ def resolve_release_command(app) -> Tuple[Optional[str], Optional[str]]:
     if not root:
         return None, None
     try:
-        with open(os.path.join(root, 'Procfile'), encoding='utf-8') as fh:
+        # The command is written to the deploy log, so a linked file would be too.
+        with open_inside(root, 'Procfile') as fh:
             command = parse_procfile(fh.read()).get('release')
         if command:
             return command, 'Procfile'
@@ -55,7 +58,7 @@ def resolve_release_command(app) -> Tuple[Optional[str], Optional[str]]:
     for name in MANIFEST_NAMES:
         try:
             import yaml
-            with open(os.path.join(root, name), encoding='utf-8') as fh:
+            with open_inside(root, name) as fh:
                 data = yaml.safe_load(fh) or {}
         except (OSError, ValueError, Exception):  # noqa: BLE001 - unreadable manifest = none
             continue
@@ -71,13 +74,13 @@ def resolve_release_command(app) -> Tuple[Optional[str], Optional[str]]:
 def run_release(app, image: str, env: Dict, volumes: List[str], command: str,
                 log: Optional[Callable[[str], None]] = None) -> Dict:
     """Run ``command`` once in a throwaway container of ``image``."""
+    from app.services.compose_env_service import env_flags
     from app.services.docker_service import DockerService
     from app.services.service_connection_service import SHARED_NETWORK, ServiceConnectionService
 
     name = f'serverkit-release-{app.id}'
-    args = ['run', '--rm', '--name', name]
-    for key, value in (env or {}).items():
-        args.extend(['-e', f'{key}={value}'])
+    variables, docker_env = env_flags('-e', env)
+    args = ['run', '--rm', '--name', name, *variables]
     for volume in volumes or []:
         args.extend(['-v', volume])
     try:
@@ -90,7 +93,7 @@ def run_release(app, image: str, env: Dict, volumes: List[str], command: str,
     _log(log, f'Running release command in a one-off container: {command}')
     # A leftover from a killed run would make `--name` collide.
     DockerService.run(['rm', '-f', name], timeout=30)
-    result = DockerService.run(args, timeout=RELEASE_TIMEOUT)
+    result = DockerService.run(args, timeout=RELEASE_TIMEOUT, env=docker_env)
     for line in (result.get('output') or '').splitlines()[-40:]:
         _log(log, line)
     if not result.get('success'):
