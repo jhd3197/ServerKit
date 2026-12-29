@@ -2877,7 +2877,8 @@
             "viewOptions": "View options",
             "volumes": "Volumes",
             "webConfig": "Web config",
-            "willBeCreatedIn": "Will be created in:"
+            "willBeCreatedIn": "Will be created in:",
+            "yourServices": "Your services"
         },
         "fileRow": {
             "rename": "Rename",
@@ -3201,6 +3202,15 @@
             "openMicroCache": "Open micro-cache settings",
             "title": "Where it is slow",
             "window": "Last 24 hours"
+        },
+        "hostAccess": {
+            "allow": "Allow this access",
+            "allowed": "Access allowed. Start or deploy the service again.",
+            "allowing": "Allowing…",
+            "couldntAllow": "Couldn't allow the access.",
+            "hint": "It was not started. A panel admin has to allow this first, or you can remove it from the compose file.",
+            "hintAdmin": "People who are not admins can change this service. Whoever can change it can use this access, so allow it only if you trust them with the server.",
+            "title": "This service asks for access to the server"
         },
         "htaccessConverter": {
             "conversionFailed": "Couldn't convert the file.",
