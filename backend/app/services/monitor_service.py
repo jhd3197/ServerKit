@@ -15,6 +15,7 @@ recomputed uptime, and the incident open/resolve edges.
 """
 import logging
 import os
+import re
 import socket
 import ssl
 import time
@@ -130,6 +131,18 @@ class MonitorService:
                 '(is the WordPress extension installed?)')
 
     @staticmethod
+    def _validate_target(check_type, target, site_id=None):
+        """Refuse a target that cannot be probed, or that `ping` would read as an
+        option. A monitor bound to a site is not probed, so any label will do."""
+        target = str(target or '').strip()
+        if target.startswith('-'):
+            raise ValidationError('The target cannot start with a dash')
+        if target and not site_id and check_type in ('http', 'keyword'):
+            if not re.match(r'https?://[^/\s]', target, re.IGNORECASE):
+                raise ValidationError('An HTTP check needs a full address, starting with '
+                                      'http:// or https://')
+
+    @staticmethod
     def create(data):
         if not data.get('name'):
             raise ValidationError('Monitor name is required')
@@ -143,6 +156,8 @@ class MonitorService:
         if not data.get('check_target') and not data.get('wordpress_site_id'):
             raise ValidationError('Monitor needs a check target or a bound site')
         MonitorService._validate_site_binding(data.get('wordpress_site_id'))
+        MonitorService._validate_target(check_type, data.get('check_target'),
+                                        data.get('wordpress_site_id'))
 
         monitor = StatusComponent(
             page_id=data.get('page_id'),
@@ -175,6 +190,11 @@ class MonitorService:
             raise ValidationError(f"Unknown check type: {data['check_type']}")
         if data.get('wordpress_site_id') is not None:
             MonitorService._validate_site_binding(data['wordpress_site_id'])
+        if 'check_target' in data or 'check_type' in data:
+            MonitorService._validate_target(
+                data.get('check_type', monitor.check_type),
+                data.get('check_target', monitor.check_target),
+                data.get('wordpress_site_id', monitor.wordpress_site_id))
         for field in MonitorService.WRITABLE_FIELDS:
             if field in data:
                 setattr(monitor, field, data[field])
@@ -308,7 +328,7 @@ class MonitorService:
         # through an intermediate degraded poll (a common path) never leaves the
         # incident stuck open. Degraded itself never opens a full incident.
         if monitor.status == StatusComponent.STATUS_MAJOR and prev_status != StatusComponent.STATUS_MAJOR:
-            MonitorService._open_incident_for_component(monitor, result.get('error'))
+            MonitorService._open_incident_for_component(monitor)
         elif monitor.status != StatusComponent.STATUS_MAJOR and prev_status == StatusComponent.STATUS_MAJOR:
             MonitorService._resolve_incident_for_component(monitor)
         return hc
@@ -412,6 +432,8 @@ class MonitorService:
         """One ICMP echo. The previous implementation ignored the return code
         entirely, so a ping check could only ever report 'up'."""
         from app.utils.system import run_unprivileged
+        if (monitor.check_target or '').startswith('-'):
+            return {'status': 'down', 'error': 'The target cannot start with a dash'}
         timeout = monitor.check_timeout or 10
         if os.name == 'nt':
             cmd = ['ping', '-n', '1', '-w', str(int(timeout) * 1000), monitor.check_target]
@@ -715,7 +737,7 @@ class MonitorService:
         return True
 
     @staticmethod
-    def _open_incident_for_component(monitor, error=None):
+    def _open_incident_for_component(monitor):
         """Open a major-impact incident for a monitor if one is not already open."""
         existing = StatusIncident.query.filter(
             StatusIncident.component_id == monitor.id,
@@ -726,10 +748,13 @@ class MonitorService:
         # page_id may be None — a monitor that belongs to no status page still
         # gets an incident, it just isn't published anywhere.
         return MonitorService.create_incident(monitor.page_id, {
-            'title': f'{monitor.name} is experiencing an outage',
+            'title': f'{monitor.name}{StatusIncident.AUTO_TITLE_SUFFIX}',
             'status': 'investigating',
             'impact': 'major',
-            'body': error or 'Automated health check detected an outage.',
+            # The incident goes on the public status page, so the probe's own
+            # error (internal hosts, addresses, keys in them) stays in the
+            # recorded HealthCheck.
+            'body': StatusIncident.AUTO_BODY,
             'component_id': monitor.id,
         })
 

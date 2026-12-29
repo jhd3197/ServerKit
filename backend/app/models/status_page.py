@@ -184,6 +184,10 @@ class StatusIncident(TimestampMixin, db.Model):
     """An incident on the status page."""
     __tablename__ = 'status_incidents'
 
+    # How an incident opened by a failing check reads.
+    AUTO_TITLE_SUFFIX = ' is experiencing an outage'
+    AUTO_BODY = 'Automated health check detected an outage.'
+
     id = db.Column(db.Integer, primary_key=True)
     # Nullable: an incident auto-opened for a monitor that belongs to no status
     # page has no page either (migration 081).
@@ -206,6 +210,22 @@ class StatusIncident(TimestampMixin, db.Model):
     updates = db.relationship('StatusIncidentUpdate', backref='incident', lazy='dynamic',
                               order_by='StatusIncidentUpdate.created_at.desc()', cascade='all, delete-orphan')
 
+    @property
+    def shown_body(self):
+        """The body without the probe error that automatic incidents used to
+        carry. Those rows still exist, and a public page prints this field."""
+        if not self.component_id or not self.body or self.body == self.AUTO_BODY:
+            return self.body
+        checks = HealthCheck.query.filter_by(component_id=self.component_id)
+        if checks.filter_by(error=self.body).first():
+            return self.AUTO_BODY
+        if (self.title or '').endswith(self.AUTO_TITLE_SUFFIX) and self.created_at:
+            # Not the text of a recorded check: someone rewrote it, unless the
+            # check that opened the incident has been cleaned up since.
+            if not checks.filter(HealthCheck.checked_at <= self.created_at).first():
+                return self.AUTO_BODY
+        return self.body
+
     def to_dict(self):
         return {
             'id': self.id,
@@ -214,7 +234,7 @@ class StatusIncident(TimestampMixin, db.Model):
             'title': self.title,
             'status': self.status,
             'impact': self.impact,
-            'body': self.body,
+            'body': self.shown_body,
             'is_maintenance': self.is_maintenance,
             'scheduled_start': self.scheduled_start.isoformat() if self.scheduled_start else None,
             'scheduled_end': self.scheduled_end.isoformat() if self.scheduled_end else None,
