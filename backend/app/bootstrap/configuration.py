@@ -1,6 +1,13 @@
 """Flask extensions, database connections, and request middleware."""
 from flask_cors import CORS
 
+def report_configuration_problems(app, settings):
+    """Log what is unsafe about a production configuration, and start anyway."""
+    find = getattr(settings, 'problems', None)
+    for problem in find(app.config) if find else []:
+        app.logger.error('INSECURE CONFIGURATION: %s', problem)
+
+
 def configure_application(app, db, migrate, jwt, limiter):
     # Trust the reverse proxy's forwarding headers to derive the real client IP
     # (config-gated; default off). ProxyFix rewrites request.remote_addr from the

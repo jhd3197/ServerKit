@@ -2,6 +2,7 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 
+from app.exceptions import PermissionDeniedError
 from app.queue_bus.service import QueueBusService, QueueBusError
 from app.middleware.rbac import get_current_user, require_admin_user
 from app.api._request import json_object
@@ -87,7 +88,7 @@ def create_group():
 
     user = get_current_user()
     if not user.is_developer:
-        return jsonify({'error': 'Developer access required'}), 403
+        raise PermissionDeniedError('Developer access required')
     if not _is_admin(user):
         # Non-admins create under their own user ownership.
         owner_type = 'user'

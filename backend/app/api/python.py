@@ -3,7 +3,7 @@
 # host-level interpreter management stays admin-only.
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
-from app.middleware.rbac import admin_required
+from app.middleware.rbac import admin_required, get_current_user
 from app.models import User, Application
 from app.services.python_service import PythonService
 from app import db
@@ -13,9 +13,9 @@ from app.api._request import json_object
 python_bp = Blueprint('python', __name__)
 
 
-def _can_edit(app, current_user_id):
+def _can_edit(app):
     from app.services.resource_grant_service import ResourceGrantService
-    return ResourceGrantService.can_edit_app(User.query.get(current_user_id), app)
+    return ResourceGrantService.can_edit_app(get_current_user(), app)
 
 
 def get_app_or_404(app_id, current_user_id):
@@ -243,7 +243,7 @@ def get_env_vars(app_id):
     # Mask sensitive values. This file has no mark for which ones are secret,
     # and a URL can hold a password, so a read-only grant sees names only.
     masked_vars = {}
-    can_edit = _can_edit(app, current_user_id)
+    can_edit = _can_edit(app)
     sensitive_keys = ['SECRET', 'PASSWORD', 'KEY', 'TOKEN', 'PRIVATE']
     for key, value in env_vars.items():
         if not can_edit or any(s in key.upper() for s in sensitive_keys):
@@ -360,7 +360,7 @@ def get_gunicorn_config(app_id):
         return jsonify(error[0]), error[1]
 
     # raw_env and the like put credentials in this file.
-    if not _can_edit(app, current_user_id):
+    if not _can_edit(app):
         raise permission_denied()
 
     try:
