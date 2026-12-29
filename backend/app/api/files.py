@@ -3,7 +3,7 @@
 from flask import Blueprint, request, jsonify, send_file
 from app.error_reporting import unexpected_response
 from app.exceptions import NotFoundError, PermissionDeniedError, ValidationError, permission_denied
-from ..middleware.rbac import permission_required
+from ..middleware.rbac import admin_required, permission_required
 from ..services.file_service import FileService
 from ..services.storage_provider_service import StorageProviderService
 from app.api._request import json_object
@@ -363,9 +363,13 @@ def upload_file():
 
 
 # ── S3 / object-storage browser (reuses the configured backup storage creds) ──
+#
+# Admin only, like the Backups API: these credentials open the whole bucket, so a
+# files permission here would hand every backup to viewers and let developers
+# overwrite or delete them.
 
 @files_bp.route('/s3/browse', methods=['GET'])
-@permission_required('files', 'read')
+@admin_required
 def s3_browse():
     """List a bucket prefix in the same entry shape as the local browser."""
     path = request.args.get('path', '/')
@@ -374,7 +378,7 @@ def s3_browse():
 
 
 @files_bp.route('/s3/read', methods=['GET'])
-@permission_required('files', 'read')
+@admin_required
 def s3_read():
     """Read a text object for in-app editing."""
     path = request.args.get('path')
@@ -385,7 +389,7 @@ def s3_read():
 
 
 @files_bp.route('/s3/write', methods=['POST'])
-@permission_required('files', 'write')
+@admin_required
 def s3_write():
     """Write (create or overwrite) an object from text content."""
     data = json_object()
@@ -400,7 +404,7 @@ def s3_write():
 
 
 @files_bp.route('/s3/delete', methods=['DELETE'])
-@permission_required('files', 'write')
+@admin_required
 def s3_delete():
     """Delete an object (or every object beneath a prefix)."""
     path = request.args.get('path')
@@ -411,7 +415,7 @@ def s3_delete():
 
 
 @files_bp.route('/s3/download-url', methods=['GET'])
-@permission_required('files', 'read')
+@admin_required
 def s3_download_url():
     """Return a short-lived presigned URL the browser can download directly."""
     path = request.args.get('path')
@@ -422,7 +426,7 @@ def s3_download_url():
 
 
 @files_bp.route('/s3/upload', methods=['POST'])
-@permission_required('files', 'write')
+@admin_required
 def s3_upload():
     """Upload a file into the bucket at the given prefix."""
     if 'file' not in request.files:
