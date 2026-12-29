@@ -9,6 +9,7 @@ from app.middleware.rbac import (
     admin_required, get_current_user, require_workspace_access, require_workspace_role,
 )
 from app.api._request import json_object
+from app.api._access import require_known_user
 
 workspaces_bp = Blueprint('workspaces', __name__)
 
@@ -149,6 +150,9 @@ def add_member(workspace_id):
     user_id = data.get('user_id')
     if not user_id:
         return jsonify({'error': 'user_id required'}), 400
+    # The answer carries the member's name and email, so adding ids one by one
+    # would read the whole user list.
+    require_known_user(user, user_id)
 
     try:
         member = WorkspaceService.add_member(workspace_id, user_id, role)

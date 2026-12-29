@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 429
+    "persistence": 428
   },
   "owners": {
     "api/admin.py": {
@@ -261,7 +261,6 @@
     "api/apps.py::get_linked_apps::persistence::User.query.get(current_user_id)::1",
     "api/apps.py::get_sleep_policy::persistence::Application.query_active().filter_by(id=app_id).first()::1",
     "api/apps.py::grant_app_access::persistence::Application.query_active().filter_by(id=app_id).first()::1",
-    "api/apps.py::grant_app_access::persistence::User.query.get(grantee_id)::1",
     "api/apps.py::link_apps::persistence::Application.query_active().filter_by(id=app_id).first()::1",
     "api/apps.py::link_apps::persistence::Application.query_active().filter_by(id=target_app_id).first()::1",
     "api/apps.py::link_apps::persistence::User.query.get(current_user_id)::1",

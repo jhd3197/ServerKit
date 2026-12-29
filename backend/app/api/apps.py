@@ -51,7 +51,7 @@ from app.error_reporting import unexpected_response
 from app.exceptions import (
     ConflictError, PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
 )
-from app.api._access import require_app
+from app.api._access import require_app, require_known_user
 from app.api._request import json_object
 
 apps_bp = Blueprint('apps', __name__)
@@ -689,9 +689,7 @@ def grant_app_access(app_id):
     grantee_id = data.get('user_id')
     if not grantee_id:
         raise field_required('user_id')
-    grantee = User.query.get(grantee_id)
-    if not grantee:
-        raise not_found('user')
+    grantee = require_known_user(user, grantee_id)
     if grantee.id == app.user_id:
         return jsonify({'error': 'The owner already has access'}), 400
     role = data.get('role') or 'editor'

@@ -11,6 +11,18 @@ def _mk_user(db, username, role='developer'):
     return u
 
 
+def _same_workspace(db, *users):
+    """People can share a service with someone they already work with."""
+    from app.models import Workspace
+    from app.models.workspace import WorkspaceMember
+    ws = Workspace(name='team', slug='team', created_by=users[0].id)
+    db.session.add(ws)
+    db.session.flush()
+    for user in users:
+        db.session.add(WorkspaceMember(workspace_id=ws.id, user_id=user.id, role='member'))
+    db.session.commit()
+
+
 def _token(user_id):
     from flask_jwt_extended import create_access_token
     return {'Authorization': f'Bearer {create_access_token(identity=user_id)}'}
@@ -22,6 +34,7 @@ def test_grant_makes_app_visible_and_accessible(app, client):
 
     owner = _mk_user(db, 'g_owner')
     grantee = _mk_user(db, 'g_grantee')
+    _same_workspace(db, owner, grantee)
     a = Application(name='shared-app', app_type='php', user_id=owner.id)
     db.session.add(a)
     db.session.commit()
@@ -56,6 +69,7 @@ def test_grant_management_permissions(app, client):
     owner = _mk_user(db, 'm_owner')
     grantee = _mk_user(db, 'm_grantee')
     stranger = _mk_user(db, 'm_stranger')
+    _same_workspace(db, owner, grantee)
     a = Application(name='m-app', app_type='php', user_id=owner.id)
     db.session.add(a)
     db.session.commit()
@@ -90,6 +104,7 @@ def test_grant_is_idempotent(app, client):
 
     owner = _mk_user(db, 'i_owner')
     grantee = _mk_user(db, 'i_grantee')
+    _same_workspace(db, owner, grantee)
     a = Application(name='i-app', app_type='php', user_id=owner.id)
     db.session.add(a)
     db.session.commit()
@@ -146,6 +161,7 @@ def test_grant_role_validation_and_default(app, client):
     owner = _mk_user(db, 'rv_owner')
     g1 = _mk_user(db, 'rv_g1')
     g2 = _mk_user(db, 'rv_g2')
+    _same_workspace(db, owner, g1, g2)
     a = Application(name='rv-app', app_type='php', user_id=owner.id)
     db.session.add(a)
     db.session.commit()

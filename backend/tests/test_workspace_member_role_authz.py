@@ -13,7 +13,8 @@ from factories import headers_for, make_user
 @pytest.fixture
 def team(app):
     """A workspace whose only owner is alice; bob and dave are admins, carol a
-    member. The panel admin who created it has left."""
+    member. The panel admin who created it has left. Erin is not in it, but
+    alice and bob know them from another one."""
     from app import db
     from app.models.workspace import WorkspaceMember
     from app.services.workspace_service import WorkspaceService
@@ -24,6 +25,9 @@ def team(app):
     for name, role in (('alice', 'owner'), ('bob', 'admin'),
                        ('carol', 'member'), ('dave', 'admin')):
         WorkspaceService.add_member(ws.id, users[name].id, role=role)
+    other = WorkspaceService.create_workspace({'name': 'VCV8 other'}, root.id)
+    for name in ('alice', 'bob', 'erin'):
+        WorkspaceService.add_member(other.id, users[name].id, role='member')
     creator = WorkspaceMember.query.filter_by(workspace_id=ws.id, user_id=root.id).one()
     WorkspaceService.remove_member(creator.id)
     members = {name: WorkspaceMember.query.filter_by(
