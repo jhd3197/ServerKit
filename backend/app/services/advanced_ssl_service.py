@@ -5,6 +5,7 @@ import subprocess
 import tempfile
 from contextlib import contextmanager
 from datetime import datetime
+from app.utils.secret_files import write_secret_file
 from app.utils.system import PackageManager, run_privileged, run_unprivileged
 from app.services.nginx_service import _validate_domain
 from app.services.ssl_service import resolve_certbot_bin
@@ -23,10 +24,11 @@ def _dns_auth(dns_provider, credentials):
 
     Yields ``(env_prefix, extra_args)`` to put around the certbot argv. certbot
     writes /etc/letsencrypt as root, so it runs through run_privileged and the
-    credentials must survive sudo. cloudflare gets an unpredictable owner-only
-    file that is always deleted afterwards; route53 goes through
-    ``sudo env A=B …`` because sudo's env_reset would silently strip a plain
-    env= kwarg.
+    credentials must survive sudo. Both providers get an unpredictable
+    owner-only file that is always deleted afterwards; only its path is on the
+    command line, which every local account can read. route53 is told about it
+    through ``sudo env A=B …`` because sudo's env_reset would silently strip a
+    plain env= kwarg.
     """
     # Best-effort: ensure the DNS plugin matching the system certbot exists.
     if PackageManager.is_available():
@@ -35,19 +37,25 @@ def _dns_auth(dns_provider, credentials):
         except Exception:
             pass  # certbot reports a clear error if the plugin is truly missing
 
-    if dns_provider == 'route53':
-        yield ['env',
-               f"AWS_ACCESS_KEY_ID={credentials.get('api_key', '')}",
-               f"AWS_SECRET_ACCESS_KEY={credentials.get('api_secret', '')}"], []
-        return
-
-    fd, cred_file = tempfile.mkstemp(prefix='certbot-cloudflare-', suffix='.ini')
+    aws = dns_provider == 'route53'
+    content = (
+        '[default]\n'
+        f"aws_access_key_id = {credentials.get('api_key', '')}\n"
+        f"aws_secret_access_key = {credentials.get('api_secret', '')}\n"
+    ) if aws else f"dns_cloudflare_api_token = {credentials.get('api_token', '')}\n"
+    fd, cred_file = tempfile.mkstemp(prefix=f'certbot-{dns_provider}-', suffix='.ini')
     try:
         with os.fdopen(fd, 'w') as f:
-            f.write(f"dns_cloudflare_api_token = {credentials.get('api_token', '')}\n")
+            f.write(content)
         if os.name != 'nt':
             os.chmod(cred_file, 0o600)
-        yield [], ['--dns-cloudflare-credentials', cred_file]
+        if aws:
+            # Keys already in the environment would win over the file.
+            yield ['env', '-u', 'AWS_ACCESS_KEY_ID', '-u', 'AWS_SECRET_ACCESS_KEY',
+                   '-u', 'AWS_SESSION_TOKEN', '-u', 'AWS_PROFILE',
+                   f'AWS_SHARED_CREDENTIALS_FILE={cred_file}'], []
+        else:
+            yield [], ['--dns-cloudflare-credentials', cred_file]
     finally:
         try:
             os.remove(cred_file)
@@ -199,10 +207,7 @@ class AdvancedSSLService:
 
         with open(cert_path, 'w') as f:
             f.write(cert_pem)
-        with open(key_path, 'w') as f:
-            f.write(key_pem)
-        if os.name != 'nt':
-            os.chmod(key_path, 0o600)
+        write_secret_file(key_path, key_pem)
         if chain_pem:
             with open(chain_path, 'w') as f:
                 f.write(chain_pem)
