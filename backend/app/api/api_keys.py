@@ -7,10 +7,25 @@ from app.middleware.api_scope_middleware import SCOPES, require_scope
 from app.services.api_key_service import ApiKeyService
 from app.services.audit_service import AuditService
 from app.models.audit_log import AuditLog
-from app.exceptions import not_found
+from app.exceptions import ValidationError, not_found
 from app.api._request import json_object
 
 api_keys_bp = Blueprint('api_keys', __name__)
+
+
+def _requested_scopes(data):
+    """The scopes in the body, or None when it names none.
+
+    A key stored without scopes has full access, so an empty list would turn
+    "nothing ticked" into "everything". Full access has to be asked for: '*'.
+    """
+    scopes = data.get('scopes')
+    if scopes is None:
+        return None
+    if (not isinstance(scopes, list) or not scopes
+            or not all(isinstance(scope, str) and scope for scope in scopes)):
+        raise ValidationError('Choose at least one scope, or full access')
+    return scopes
 
 
 @api_keys_bp.route('/scopes', methods=['GET'])
@@ -46,7 +61,7 @@ def create_key():
     if not name:
         return jsonify({'error': 'Name is required'}), 400
 
-    scopes = data.get('scopes')
+    scopes = _requested_scopes(data)
     tier = data.get('tier', 'standard')
     expires_at = None
     if data.get('expires_at'):
@@ -106,7 +121,7 @@ def update_key(key_id):
         key_id=key_id,
         user_id=user.id,
         name=data.get('name'),
-        scopes=data.get('scopes'),
+        scopes=_requested_scopes(data),
         tier=data.get('tier'),
     )
     if not api_key:
@@ -143,8 +158,8 @@ def revoke_key(key_id):
 def rotate_key(key_id):
     """Rotate an API key (revoke + recreate with same config)."""
     user = get_current_user()
-    if not user:
-        raise not_found('user')
+    if not user or not user.is_developer:
+        return jsonify({'error': 'Developer access required'}), 403
 
     new_key, raw_key = ApiKeyService.rotate_key(key_id, user.id)
     if not new_key:
