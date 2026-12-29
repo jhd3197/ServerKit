@@ -194,3 +194,89 @@ def test_a_username_and_an_email_never_look_alike(client, db_session, fields):
     assert client.post('/api/v1/admin/users', headers=headers_for(admin), json=body).status_code == 400
     assert client.put(f'/api/v1/admin/users/{admin.id}', headers=headers_for(admin),
                       json=fields).status_code == 400
+
+
+# ------------------------------------------------------------- single sign-on
+
+def _enable(provider, on=True):
+    from app.services.settings_service import SettingsService
+    SettingsService.set(f'sso_{provider}_enabled', on)
+
+
+@pytest.fixture
+def google(monkeypatch, db_session):
+    """Google sign-in with the provider's HTTP side stubbed."""
+    from app.services import sso_service
+    user = make_user(db_session, role='admin')
+    profile = {'sub': 'g-1', 'email': user.email, 'email_verified': True}
+
+    class Reply:
+        raise_for_status = staticmethod(lambda: None)
+        json = staticmethod(lambda: profile)
+
+    class Session:
+        def __init__(self, **_):
+            pass
+
+        def fetch_token(self, *_, **__):
+            return {'access_token': 'at'}
+    monkeypatch.setattr(sso_service, 'OAuth2Session', Session)
+    monkeypatch.setattr(sso_service.http_requests, 'get', lambda *_, **__: Reply)
+    _enable('google')
+    yield user
+    _enable('google', False)
+
+
+def _google_callback(client, state):
+    return client.post('/api/v1/sso/callback/google', json={
+        'code': 'c', 'state': state, 'redirect_uri': 'http://localhost/cb'})
+
+
+def test_a_provider_that_is_switched_off_signs_nobody_in(client, google):
+    start = '/api/v1/sso/authorize/google?redirect_uri=http://localhost/cb'
+    state = client.get(start).get_json()['state']
+    assert _google_callback(client, state).get_json()['access_token']
+
+    state = client.get(start).get_json()['state']
+    _enable('google', False)
+    refused = _google_callback(client, state)
+    assert refused.status_code == 403 and 'access_token' not in refused.get_json()
+    assert client.get(start).status_code == 403
+    link = client.post('/api/v1/sso/link/google', headers=headers_for(google),
+                       json={'code': 'c', 'state': state})
+    assert link.status_code == 400
+
+
+def test_anonymous_callbacks_write_no_rows(client, google):
+    from app.models import AuditLog
+    before = AuditLog.query.count()
+    assert _google_callback(client, 'made-up').status_code == 403
+    # SAML is off, then on with nothing configured: an answer, not a crash.
+    assert client.post('/api/v1/sso/saml/callback').status_code == 403
+    _enable('saml')
+    try:
+        assert client.post('/api/v1/sso/saml/callback').status_code == 403
+    finally:
+        _enable('saml', False)
+    assert AuditLog.query.count() == before
+    for _ in range(10):
+        last = _google_callback(client, 'made-up')
+    assert last.status_code == 429
+
+
+def test_the_oidc_discovery_document_is_cached(app, monkeypatch):
+    from app.services import sso_service
+    calls = []
+
+    class Reply:
+        raise_for_status = staticmethod(lambda: None)
+        json = staticmethod(lambda: {'authorization_endpoint': 'https://idp.test/auth'})
+    monkeypatch.setattr(sso_service.http_requests, 'get', lambda url, **_: calls.append(url) or Reply)
+    sso_service._oidc_discovery.clear()
+    url = 'https://idp.test/.well-known/openid-configuration'
+    for _ in range(3):
+        sso_service._fetch_oidc_discovery(url)
+    assert calls == [url]
+    sso_service._fetch_oidc_discovery(url, fresh=True)
+    assert len(calls) == 2
+    sso_service._oidc_discovery.clear()
