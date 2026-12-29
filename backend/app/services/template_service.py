@@ -628,26 +628,38 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         Returns:
             Dict with 'success' and optional 'error' or 'warning' message
         """
+        import ipaddress
         import socket
 
+        # The same answer whether a port is closed or speaks something else, so
+        # this cannot be used to map what listens on the network.
+        failed = {'success': False,
+                  'error': f'Could not connect to a MySQL database at {host}:{port}'}
         try:
             # First check if host:port is reachable
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(5)
-            result = sock.connect_ex((host, int(port)))
-            sock.close()
-
-            if result != 0:
+            address = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_STREAM)[0][4]
+            ip = ipaddress.ip_address(address[0])
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
                 return {
                     'success': False,
-                    'error': f'Cannot connect to {host}:{port} - host unreachable'
+                    'error': 'Use an address the new service can reach. This one only '
+                             'works on the panel host itself.'
                 }
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(5)
+                if sock.connect_ex(address) != 0:
+                    return failed
+                # A MySQL server speaks first: packet number 0, protocol 10, or
+                # an error packet when it refuses this host.
+                greeting = sock.recv(5)
+            if len(greeting) < 5 or greeting[3] != 0 or greeting[4] not in (0x0a, 0xff):
+                return failed
 
             # Try MySQL connection if pymysql available
             try:
                 import pymysql
                 conn = pymysql.connect(
-                    host=host,
+                    host=address[0],
                     port=int(port),
                     user=user,
                     password=password,
@@ -657,22 +669,22 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 conn.close()
                 return {'success': True}
             except ImportError:
-                # pymysql not available, just check port was reachable
+                # pymysql not available: a MySQL server is there, and no more.
                 return {
                     'success': True,
-                    'warning': 'MySQL library not available, only port check performed'
+                    'warning': 'A MySQL server answered. The user and password were not checked.'
                 }
-            except Exception as e:
-                return {
-                    'success': False,
-                    'error': f'Database connection failed: {str(e)}'
-                }
+            except pymysql.err.OperationalError as e:
+                # A MySQL server answered and said why (access denied, no such
+                # database). Client-side codes start at 2000 and mean it did not.
+                if e.args and isinstance(e.args[0], int) and e.args[0] < 2000:
+                    return {'success': False, 'error': f'Database connection failed: {e.args[1]}'}
+                return failed
+            except Exception:
+                return failed
 
-        except Exception as e:
-            return {
-                'success': False,
-                'error': f'Connection check failed: {str(e)}'
-            }
+        except Exception:
+            return failed
 
 
     @classmethod
