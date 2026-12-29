@@ -15,6 +15,7 @@ from app.middleware.rbac import admin_required, get_current_user as get_request_
 from app.middleware.session_auth import session_required, issue_session_tokens
 from app.services.settings_service import SettingsService
 from app.services.audit_service import AuditService
+from app.services import auth_account_service
 from app.services import login_link_service
 from app.services import auth_throttle_service
 from app.utils.client_ip import get_client_ip
@@ -107,6 +108,14 @@ def register():
     if not all([email, username, password]):
         raise ValidationError('Missing required fields', code='auth.missing_fields')
 
+    identity_error = auth_account_service.identity_error(username=username, email=email)
+    if identity_error:
+        raise ValidationError(identity_error)
+
+    if invitation and invitation.email and invitation.email.lower() != email.lower():
+        raise PermissionDeniedError('This invitation is for a different email address',
+                                    code='auth.invitation_email_mismatch')
+
     # The first account becomes the administrator: reaching a fresh panel
     # first must not be enough to own it (setup_code_service).
     from app.services import setup_code_service
@@ -131,7 +140,8 @@ def register():
     elif invitation:
         role = invitation.role
     else:
-        role = User.ROLE_DEVELOPER
+        # Open registration lets in people nobody has vouched for.
+        role = User.ROLE_VIEWER
 
     user = User(
         email=email,
@@ -144,16 +154,12 @@ def register():
     if invitation and invitation.get_permissions():
         user.set_permissions(invitation.get_permissions())
 
-    db.session.add(user)
-    db.session.commit()
+    if not auth_account_service.create_account(user, invitation):
+        raise ValidationError('Invalid or expired invitation', code='auth.invitation_invalid')
     if is_first_user:
         setup_code_service.consume()
 
-    # Mark invitation accepted
     if invitation:
-        from app.services.invitation_service import InvitationService
-        InvitationService.accept_invitation(invite_token, user.id)
-
         AuditService.log(
             action=AuditLog.ACTION_INVITATION_ACCEPT,
             user_id=user.id,
