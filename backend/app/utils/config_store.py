@@ -28,6 +28,8 @@ import tempfile
 import threading
 import time
 
+from app.utils.secret_files import tighten
+
 logger = logging.getLogger(__name__)
 
 # One writer per file at a time within the (single) panel process.
@@ -53,6 +55,7 @@ def load_json_config(path, default):
     call.
     """
     if os.path.exists(path):
+        tighten(path)
         try:
             with open(path, 'r') as f:
                 return json.load(f)
@@ -95,10 +98,8 @@ def _save(path, config):
                                    suffix='.tmp')
         with os.fdopen(fd, 'w') as f:
             json.dump(config, f, indent=2)
-        if os.name != 'nt':
-            # mkstemp creates 0600; keep the mode the file had (or the
-            # 0644 a plain open() gave it) so other readers are unaffected.
-            os.chmod(tmp, os.stat(path).st_mode & 0o777 if os.path.exists(path) else 0o644)
+        # mkstemp made it 0600 and it stays that way: these files hold storage
+        # keys and mail passwords, and only the panel reads them.
         os.replace(tmp, path)
         return {'success': True, 'message': 'Configuration saved'}
     except Exception as e:  # noqa: BLE001

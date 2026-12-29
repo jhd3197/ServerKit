@@ -28,6 +28,8 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
+from app.utils.secret_files import write_secret_file
+
 logger = logging.getLogger(__name__)
 
 SLOT_DIR = '.serverkit-slots'
@@ -265,10 +267,10 @@ def render_data(app, config: dict, web: str) -> dict:
 
 def write(path: str, rendered: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as fh:
-        fh.write('# Rendered by ServerKit for A/B slot deploys. Do not edit:\n'
-                 '# it is regenerated from the app\'s compose file on every deploy.\n')
-        yaml.safe_dump(rendered, fh, sort_keys=False, default_flow_style=False)
+    # Rendered with every variable filled in, passwords included.
+    write_secret_file(path, '# Rendered by ServerKit for A/B slot deploys. Do not edit:\n'
+                            '# it is regenerated from the app\'s compose file on every deploy.\n'
+                      + yaml.safe_dump(rendered, sort_keys=False, default_flow_style=False))
 
 
 # ── running slot projects ────────────────────────────────────────────────────

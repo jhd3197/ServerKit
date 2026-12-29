@@ -9,6 +9,8 @@ from collections import deque
 from datetime import datetime
 
 from app.exceptions import DependencyUnavailableError
+from app.services.compose_env_service import env_flags
+from app.utils.secret_files import write_secret_file
 from app.utils.system import run_checked
 
 logger = logging.getLogger(__name__)
@@ -285,9 +287,8 @@ class DockerService:
                 for volume in volumes:
                     cmd.extend(['-v', volume])
 
-            if env:
-                for key, value in env.items():
-                    cmd.extend(['-e', f'{key}={value}'])
+            env_args, process_env = env_flags('-e', env)
+            cmd.extend(env_args)
 
             if network:
                 cmd.extend(['--network', network])
@@ -301,7 +302,7 @@ class DockerService:
                 cmd.extend(shlex.split(command))
 
             # LONG: `docker create`/`run` pulls the image when it is absent.
-            result = DockerService.run(cmd, timeout=None)
+            result = DockerService.run(cmd, timeout=None, env=process_env)
             if result['success']:
                 return {'success': True, 'container_id': result['output'].strip()}
             return {'success': False, 'error': result['error']}
@@ -329,9 +330,8 @@ class DockerService:
                 for volume in volumes:
                     cmd.extend(['-v', volume])
 
-            if env:
-                for key, value in env.items():
-                    cmd.extend(['-e', f'{key}={value}'])
+            env_args, process_env = env_flags('-e', env)
+            cmd.extend(env_args)
 
             for key, value in (labels or {}).items():
                 cmd.extend(['--label', f'{key}={value}'])
@@ -348,7 +348,7 @@ class DockerService:
                 cmd.extend(shlex.split(command))
 
             # LONG: `docker create`/`run` pulls the image when it is absent.
-            result = DockerService.run(cmd, timeout=None)
+            result = DockerService.run(cmd, timeout=None, env=process_env)
             if result['success']:
                 return {'success': True, 'container_id': result['output'].strip()}
             return {'success': False, 'error': result['error']}
@@ -695,8 +695,8 @@ class DockerService:
         """Get container resource usage stats."""
         try:
             result = DockerService.run(
-                ['stats', '--no-stream', '--format', '{{json .}}', container_id],
-                timeout=None)
+                ['stats', '--no-stream', '--format', '{{json .}}', '--', container_id],
+                timeout=QUICK_TIMEOUT)
             if result['success'] and result['output'].strip():
                 return json.loads(result['output'].strip())
             return None
@@ -716,8 +716,8 @@ class DockerService:
                 return {}
 
             result = DockerService.run(
-                ['stats', '--no-stream', '--format', '{{json .}}', *cleaned_ids],
-                timeout=None)
+                ['stats', '--no-stream', '--format', '{{json .}}', '--', *cleaned_ids],
+                timeout=QUICK_TIMEOUT)
             if not result['success']:
                 logger.error(f"Failed to get container stats: {result['error']}")
                 return {}
@@ -1562,15 +1562,12 @@ class DockerService:
                 compose['networks'] = {net: {'external': True} for net in networks}
 
             compose_path = os.path.join(app_path, 'docker-compose.yml')
-            with open(compose_path, 'w') as f:
-                yaml.dump(compose, f, default_flow_style=False)
+            write_secret_file(compose_path, yaml.dump(compose, default_flow_style=False))
 
             # Create .env file
             if env:
-                env_path = os.path.join(app_path, '.env')
-                with open(env_path, 'w') as f:
-                    for key, value in env.items():
-                        f.write(f'{key}={value}\n')
+                write_secret_file(os.path.join(app_path, '.env'),
+                                  ''.join(f'{key}={value}\n' for key, value in env.items()))
 
             return {
                 'success': True,

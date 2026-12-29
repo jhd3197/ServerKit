@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Any
 
 from app import paths
+from app.utils.secret_files import write_secret_file
 from app.utils.system import app_process_env, run_checked
 from app.services.deploy_lock import with_deploy_lock
 from app.services.template_catalog import TemplateCatalogMixin
@@ -1103,8 +1104,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             # Generate docker-compose.yml
             compose_content = cls.generate_compose(template, variables)
             compose_path = os.path.join(app_path, 'docker-compose.yml')
-            with open(compose_path, 'w') as f:
-                f.write(compose_content)
+            write_secret_file(compose_path, compose_content)
 
             # Save installation info
             install_info = {
@@ -1118,17 +1118,11 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 'user_id': user_id
             }
             info_path = os.path.join(app_path, '.serverkit-template.json')
-            with open(info_path, 'w') as f:
-                json.dump(install_info, f, indent=2)
+            write_secret_file(info_path, json.dumps(install_info, indent=2))
 
             # Save .env file with variables
-            env_path = os.path.join(app_path, '.env')
-            with open(env_path, 'w') as f:
-                for key, value in variables.items():
-                    f.write(f"{key}={value}\n")
-            if os.name != 'nt':
-                os.chmod(info_path, 0o600)
-                os.chmod(env_path, 0o600)
+            write_secret_file(os.path.join(app_path, '.env'),
+                              ''.join(f"{key}={value}\n" for key, value in variables.items()))
 
             # Process template files section - create files and update compose for bind mounts
             if 'files' in template:
@@ -1357,8 +1351,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 del compose['volumes']
 
         # Write updated compose file
-        with open(compose_path, 'w') as f:
-            yaml.dump(compose, f, default_flow_style=False, sort_keys=False)
+        write_secret_file(compose_path, yaml.dump(
+            compose, default_flow_style=False, sort_keys=False))
 
     @classmethod
     def _run_script(cls, script: str, cwd: str, variables: Dict) -> Dict:
@@ -1630,9 +1624,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             target_env['WORDPRESS_TABLE_PREFIX'] = target_prefix
 
             # Write updated .env
-            with open(target_env_path, 'w') as f:
-                for key, value in target_env.items():
-                    f.write(f"{key}={value}\n")
+            write_secret_file(target_env_path,
+                              ''.join(f"{key}={value}\n" for key, value in target_env.items()))
 
             # Also update docker-compose.yml if it exists
             compose_path = os.path.join(target_app.root_path, 'docker-compose.yml')
@@ -1657,8 +1650,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                                     new_env.append(env_item)
                             service['environment'] = new_env
 
-                    with open(compose_path, 'w') as f:
-                        yaml.dump(compose, f, default_flow_style=False)
+                    write_secret_file(compose_path, yaml.dump(compose, default_flow_style=False))
                 except Exception as e:
                     # Non-fatal, continue
                     pass
