@@ -85,14 +85,14 @@ def register_http_handlers(app):
     # Expected application failures. Services raise these typed errors and the
     # HTTP boundary owns their public shape and status-code mapping.
     from app.exceptions import ApplicationError
-    from app.middleware.request_id import get_request_id
+    from app.middleware.request_id import get_request_id, loggable_path
 
     @app.errorhandler(ApplicationError)
     def application_error(e):
         request_id = get_request_id(create=True)
         app.logger.info(
             'Application error %s on %s %s [request_id=%s]: %s',
-            e.code, request.method, request.path, request_id, e.message,
+            e.code, request.method, loggable_path(), request_id, e.message,
         )
         return e.to_dict(request_id=request_id), e.status_code
 
@@ -125,7 +125,7 @@ def register_http_handlers(app):
             request_id = get_request_id(create=True)
             app.logger.warning(
                 'HTTP %s on %s %s [request_id=%s]: %s',
-                e.code, request.method, request.path, request_id, e.description,
+                e.code, request.method, loggable_path(), request_id, e.description,
             )
             return {
                 'error': e.description or e.name,

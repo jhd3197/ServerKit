@@ -6,6 +6,7 @@ from datetime import datetime
 from flask import g, request
 
 from app import db
+from app.middleware.request_id import loggable_path
 from app.models.audit_log import AuditLog
 
 logger = logging.getLogger(__name__)
@@ -96,7 +97,7 @@ def _get_user_id():
 def _build_details(response):
     details = {
         'method': request.method,
-        'path': request.path,
+        'path': loggable_path(),
         'endpoint': request.endpoint,
         'status_code': response.status_code,
         'success': 200 <= response.status_code < 400,
