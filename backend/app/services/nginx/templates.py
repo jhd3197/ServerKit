@@ -289,6 +289,10 @@ location = /wordpress {{
 }}
 '''
 
+# A private link is served from the panel's own address. Without the sandbox the
+# service's scripts would count as the panel's and could use the sign-in of
+# whoever opens the link. "null" is what a sandboxed page sends as its origin;
+# without the answer its own module scripts and fonts would not load.
 PRIVATE_URL_LOCATION_TEMPLATE = '''    # Private URL: /p/{slug}
     location /p/{slug}/ {{
         proxy_pass http://127.0.0.1:{port}/;
@@ -302,6 +306,11 @@ PRIVATE_URL_LOCATION_TEMPLATE = '''    # Private URL: /p/{slug}
         proxy_set_header X-Private-URL {slug};
         proxy_cache_bypass $http_upgrade;
         proxy_read_timeout 86400;
+        proxy_hide_header Access-Control-Allow-Origin;
+        proxy_hide_header Service-Worker-Allowed;
+        add_header Access-Control-Allow-Origin "null" always;
+        add_header Content-Security-Policy "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads" always;
+        add_header X-Content-Type-Options "nosniff" always;
     }}
 
     # Also handle without trailing slash

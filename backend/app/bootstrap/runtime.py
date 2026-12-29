@@ -37,6 +37,13 @@ def start_runtime(app):
         if not app.config.get('TESTING'):
             from app.services.compose_access_service import start_first_run
             start_first_run(app)
+            from app.services.nginx_service import NginxService
+            try:
+                with app.app_context():
+                    NginxService.refresh_private_urls()
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Private links were not refreshed')
 
         # Start metrics history collection in background
         from app.services.metrics_history_service import MetricsHistoryService

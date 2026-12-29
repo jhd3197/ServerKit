@@ -1026,6 +1026,16 @@ location /p/ {{
             return {'success': False, 'error': str(e)}
 
     @classmethod
+    def refresh_private_urls(cls) -> None:
+        """Rewrite the private links at startup when the file on disk comes from
+        a version that served them without the sandbox."""
+        current = cls.get_private_url_config()
+        if current.get('exists') and 'location /p/' in (current.get('content') or '') \
+                and 'sandbox' not in current['content'] \
+                and 'proxy_pass' in current['content']:
+            cls.regenerate_all_private_urls()
+
+    @classmethod
     def get_private_url_config(cls) -> Dict:
         """Get the current private URL configuration.
 
