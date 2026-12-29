@@ -1202,6 +1202,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             if saved and not saved.get('success'):
                 raise RuntimeError(saved.get('error') or 'Failed to save template installation')
             db.session.commit()
+            from app.services.compose_access_service import ComposeAccessService
+            ComposeAccessService.remember_install(app, user_id)
 
             result = {
                 'success': True,

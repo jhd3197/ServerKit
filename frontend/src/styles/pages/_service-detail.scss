@@ -1101,3 +1101,41 @@ h3.svc-eyebrow {
 
 // Semantic layouts and controls; declarations preserved from the legacy compatibility layer.
 .svc-title-link-icon { margin-inline-start: 0.25rem; }
+
+// What the service asks for on the server, waiting for an admin.
+// Component: service-detail/HostAccessCard.
+.host-access {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: $space-2;
+    padding: $space-3 $space-4;
+    margin-bottom: $space-4;
+    background: $warning-bg;
+    border: 1px solid $warning-border;
+    border-radius: $radius-control;
+
+    &__title {
+        display: flex;
+        align-items: center;
+        gap: $space-2;
+        margin: 0;
+        font-size: $text-sm;
+        font-weight: $font-weight-semibold;
+
+        > svg { flex-shrink: 0; color: $warning; }
+    }
+
+    &__hint {
+        margin: 0;
+        font-size: $text-sm;
+        color: var(--text-dim);
+    }
+
+    &__list {
+        margin: 0;
+        padding-inline-start: $space-4;
+        font-size: $text-sm;
+        overflow-wrap: anywhere;
+    }
+}

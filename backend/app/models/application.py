@@ -92,6 +92,9 @@ class Application(JsonColumnMixin, TimestampMixin, SoftDeleteMixin, db.Model):
 
     # Manual / local service configuration
     compose_file = db.Column(db.String(200), nullable=True)
+    # JSON: what its compose project asks for on the server, allowed by an admin
+    # or waiting for one. See compose_access_service. NULL = from before the check.
+    host_access = db.Column(db.Text, nullable=True, default='{}')
     systemd_unit = db.Column(db.String(100), nullable=True)
     managed_by = db.Column(db.String(20), nullable=True)  # 'docker_compose', 'systemd', 'host'
 
@@ -129,6 +132,11 @@ class Application(JsonColumnMixin, TimestampMixin, SoftDeleteMixin, db.Model):
     pooler_enabled = db.Column(db.Boolean, nullable=True)
     # Long-cache fingerprinted assets in the vhost.
     immutable_assets = db.Column(db.Boolean, nullable=True)
+
+    def host_access_state(self):
+        """``{'allowed': {item: digest}, 'requested': {item: digest}}``."""
+        state = self._json_read('host_access', None) or {}
+        return {key: state.get(key) or {} for key in ('allowed', 'requested')}
 
     @validates('port')
     def _check_port(self, _key, value):
@@ -283,6 +291,7 @@ class Application(JsonColumnMixin, TimestampMixin, SoftDeleteMixin, db.Model):
             'buildpack_overrides': self._json_read('buildpack_overrides', None),
             'source': self.source,
             'compose_file': self.compose_file,
+            'host_access_requested': list(self.host_access_state()['requested']),
             'systemd_unit': self.systemd_unit,
             'managed_by': self.managed_by,
             'version': self.version,

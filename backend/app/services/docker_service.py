@@ -1048,6 +1048,15 @@ class DockerService:
         return cls._compose_base_cmd(compose_file)
 
     @classmethod
+    def _compose_start_cmd(cls, project_path, compose_file=None):
+        """The compose command for everything that creates containers or builds
+        images. Raises when the project asks for access to the server that no
+        admin has allowed."""
+        from app.services.compose_access_service import ComposeAccessService
+        return ComposeAccessService.checked(
+            cls._compose_cmd_with_overlay(project_path, compose_file), project_path)
+
+    @classmethod
     def run_compose(cls, cmd, *, cwd=None, timeout=None):
         """Run an already-built compose argv; the shared result shape.
 
@@ -1165,17 +1174,17 @@ class DockerService:
         takes effect on the next deploy.
         """
         try:
-            cmd = cls._compose_cmd_with_overlay(project_path, compose_file) + ['up']
-            if detach:
-                cmd.append('-d')
-            if build:
-                cmd.append('--build')
+            options = ['up'] + (['-d'] if detach else []) + (['--build'] if build else [])
 
-            result = cls.run_compose(cmd, cwd=project_path)
+            def _run():
+                return cls.run_compose(
+                    cls._compose_start_cmd(project_path, compose_file) + options, cwd=project_path)
+
+            result = _run()
             if not result['success'] and cls._pin_subnets_on_pool_error(
                     project_path, compose_file,
                     ' '.join(str(result.get(k) or '') for k in ('error', 'stderr', 'output'))):
-                result = cls.run_compose(cmd, cwd=project_path)
+                result = _run()
             if result['success']:
                 return {'success': True, 'output': result['output']}
             return {'success': False, 'error': result['error'], 'output': result['output']}
@@ -1225,7 +1234,6 @@ class DockerService:
         remains for callers without a callback.
         """
         try:
-            cmd = cls._compose_cmd_with_overlay(project_path, compose_file)
             # Global compose flags before the subcommand: no ANSI colors, plain
             # (non-TTY) progress so the transcript greps/reads cleanly. The
             # stream also strips residual ANSI/\r as a backstop.
@@ -1235,18 +1243,19 @@ class DockerService:
             # failed at "Start Docker Compose stack" with a wall of help text
             # and no hint that the argument was the problem. `--ansi` is
             # understood by both.
-            cmd = cmd + ['--ansi', 'never']
+            options = ['--ansi', 'never']
             if cls._is_compose_v2():
-                cmd += ['--progress', 'plain']
-            cmd.append('up')
+                options += ['--progress', 'plain']
+            options.append('up')
             if detach:
-                cmd.append('-d')
+                options.append('-d')
             if build:
-                cmd.append('--build')
+                options.append('--build')
 
             def _run():
                 proc = subprocess.Popen(
-                    cmd, cwd=project_path, env=cls._compose_env(project_path),
+                    cls._compose_start_cmd(project_path, compose_file) + options,
+                    cwd=project_path, env=cls._compose_env(project_path),
                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                     text=True, bufsize=1,
                 )
@@ -1358,7 +1367,7 @@ class DockerService:
     def compose_restart(cls, project_path, service=None, compose_file=None):
         """Restart Docker Compose services."""
         try:
-            cmd = cls._compose_base_cmd(compose_file) + ['restart']
+            cmd = cls._compose_start_cmd(project_path, compose_file) + ['restart']
             if service:
                 cmd.append(service)
 
@@ -1393,7 +1402,7 @@ class DockerService:
         down: the subsequent ``up --build`` re-uses the layer cache.
         """
         try:
-            cmd = cls._compose_base_cmd(compose_file) + ['build']
+            cmd = cls._compose_start_cmd(project_path, compose_file) + ['build']
             if no_cache:
                 cmd.append('--no-cache')
             if service:
