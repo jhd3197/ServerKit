@@ -924,6 +924,48 @@ def create_app_from_repository():
 _HOST_BINDING_FIELDS = ('root_path', 'compose_file', 'systemd_unit', 'managed_by')
 
 
+def _require_free_host_name(user, name):
+    """Refuse a service name that would take over something already on the host.
+
+    The name is the nginx site file, the folder under APPS_DIR and the log files
+    a service reads, and none of those need a row in the services table: a site
+    set up by hand, the panel's own vhost, a leftover folder. An admin may reuse
+    such a name on purpose; anyone else gets to pick another one."""
+    if user.is_admin:
+        return
+    from app.services.nginx_service import NginxService
+    if any(os.path.lexists(os.path.join(base, name))
+           for base in (NginxService.SITES_AVAILABLE, paths.APPS_DIR, '/var/www')):
+        raise ValidationError(f"'{name}' is already used by a site or folder on this server. "
+                              'Choose another name.')
+
+
+def _require_own_port(user, port, app=None):
+    """Refuse a port that is someone else's; see port_service."""
+    if user.is_admin or port in (None, ''):
+        return
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        raise ValidationError('The port must be a number from 1 to 65535') from None
+    from app.services.port_service import foreign_port_reason
+    reason = foreign_port_reason(port, user, app)
+    if reason:
+        raise ValidationError(reason)
+
+
+def _usable_registry_id(user, raw):
+    """The registry id to store. Deploys log in with that registry's saved
+    credentials, so it must be one the caller is offered in the picker."""
+    if raw in (None, ''):
+        return None
+    from app.services.workspace_service import WorkspaceService
+    offered = ContainerRegistryService.list_registries(WorkspaceService.list_scope(user))
+    if str(raw) not in {str(r.id) for r in offered}:
+        raise ValidationError('Registry not found')
+    return int(raw)
+
+
 @apps_bp.route('', methods=['POST'])
 @jwt_required()
 def create_app():
@@ -940,6 +982,10 @@ def create_app():
         return jsonify({'error': 'No data provided'}), 400
 
     host_fields = [f for f in _HOST_BINDING_FIELDS if data.get(f)]
+    # `source` picks which runtime code handles the service: 'manual' reads the
+    # host fields above, 'upload' accepts new files.
+    if data.get('source') not in (None, '', 'github'):
+        host_fields.append('source')
     if host_fields and not user.is_admin:
         raise PermissionDeniedError(f"Only an admin can set {', '.join(host_fields)}")
 
@@ -957,6 +1003,9 @@ def create_app():
     clash = Application.name_clash_error(name)
     if clash:
         raise ValidationError(clash)
+    _require_free_host_name(user, name)
+    _require_own_port(user, data.get('port'))
+    registry_id = _usable_registry_id(user, data.get('registry_id'))
 
     # Stamp the workspace (#33): the requested one (membership-checked) or the default.
     from app.services.workspace_service import WorkspaceService
@@ -981,7 +1030,7 @@ def create_app():
         port=data.get('port'),
         root_path=data.get('root_path'),
         docker_image=data.get('docker_image'),
-        registry_id=data.get('registry_id'),
+        registry_id=registry_id,
         source=data.get('source') or 'github',
         compose_file=data.get('compose_file'),
         systemd_unit=data.get('systemd_unit'),
@@ -1344,6 +1393,8 @@ def update_app(app_id):
     # Validate before anything is assigned, so a bad setting leaves the app
     # untouched rather than half-updated in the session.
     host_fields = [f for f in _HOST_BINDING_FIELDS if f in data]
+    if 'source' in data and data['source'] != app.source:
+        host_fields.append('source')
     if host_fields and not user.is_admin:
         raise PermissionDeniedError(f"Only an admin can change {', '.join(host_fields)}")
     if 'name' in data and data['name'] != app.name:
@@ -1352,6 +1403,11 @@ def update_app(app_id):
         clash = Application.name_clash_error(data['name'])
         if clash:
             raise ValidationError(clash)
+        _require_free_host_name(user, data['name'])
+    if 'port' in data and str(data['port']) != str(app.port):
+        _require_own_port(user, data['port'], app)
+    if 'registry_id' in data and str(data['registry_id']) != str(app.registry_id):
+        data['registry_id'] = _usable_registry_id(user, data['registry_id'])
     if 'deploy_settings' in data:
         from app.services import deploy_settings
         _, error = deploy_settings.validate(data['deploy_settings'])
