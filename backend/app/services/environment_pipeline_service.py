@@ -33,6 +33,7 @@ from app.services.docker_service import DockerService
 from app.services.environment_docker_service import EnvironmentDockerService
 from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.db_sync_service import DatabaseSyncService
+from app.services.site_domain_service import SiteDomainService
 from app.services import promotion_files
 from app.services.backup_artifacts import require_readable_dump
 from app.utils.secret_files import tighten
@@ -145,9 +146,23 @@ class EnvironmentPipelineService:
             else:
                 env_type_dir = env_type
 
-            cls._emit_progress(progress_callback, 1, 10, 'Generating Docker Compose configuration...')
+            cls._emit_progress(progress_callback, 1, 10, 'Generating domain...')
 
-            # Step 1: Generate Docker Compose stack
+            # Step 1: Generate domain
+            prod_domain = cls._get_primary_domain(prod_site)
+            domain = config.get('domain') or EnvironmentDomainService.generate_domain(
+                production_domain=prod_domain or '',
+                env_type=env_type,
+                branch_name=branch_name
+            )
+            if SiteDomainService.hostname_taken(domain):
+                error = f'{domain} is already in use on this server. Choose another domain.'
+                cls._finish_activity(activity, 'failed', error, start_time)
+                return {'success': False, 'error': error}
+
+            cls._emit_progress(progress_callback, 2, 10, 'Generating Docker Compose configuration...')
+
+            # Step 2: Generate Docker Compose stack
             compose_config = {
                 'db_name': f'wp_{project_name}_{env_type_dir}'.replace('-', '_')[:64],
                 'db_user': f'wp_{project_name}'[:32],
@@ -172,21 +187,6 @@ class EnvironmentPipelineService:
             env_dir = compose_result['env_dir']
             wp_port = compose_result['wp_port']
             env_vars = compose_result['env_vars']
-
-            cls._emit_progress(progress_callback, 2, 10, 'Generating domain...')
-
-            # Step 2: Generate domain
-            prod_domain = None
-            if prod_app.domains:
-                prod_domains = list(prod_app.domains)
-                if prod_domains:
-                    prod_domain = prod_domains[0].domain
-
-            domain = config.get('domain') or EnvironmentDomainService.generate_domain(
-                production_domain=prod_domain or '',
-                env_type=env_type,
-                branch_name=branch_name
-            )
 
             # Step 3: Create Application record
             env_name = config.get('name', f"{prod_app.name} ({env_type.title()})")
@@ -276,13 +276,10 @@ class EnvironmentPipelineService:
                         ]),
                     }
 
-                    # Add search-replace for domain
+                    # The host alone, once. Replacing the URLs first would hit
+                    # shop.com inside the new staging.shop.com again.
                     if prod_domain and domain:
-                        clone_options['search_replace'] = {
-                            f'https://{prod_domain}': f'https://{domain}',
-                            f'http://{prod_domain}': f'http://{domain}',
-                            prod_domain: domain,
-                        }
+                        clone_options['search_replace'] = {prod_domain: domain}
 
                     clone_result = DatabaseSyncService.clone_between_containers(
                         **prod_database,
@@ -303,11 +300,7 @@ class EnvironmentPipelineService:
                     }
 
                     if prod_domain and domain:
-                        clone_options['search_replace'] = {
-                            f'https://{prod_domain}': f'https://{domain}',
-                            f'http://{prod_domain}': f'http://{domain}',
-                            prod_domain: domain,
-                        }
+                        clone_options['search_replace'] = {prod_domain: domain}
 
                     # Export from host MySQL
                     export_result = DatabaseSyncService.create_snapshot(
@@ -501,11 +494,7 @@ class EnvironmentPipelineService:
                 prod_domain = cls._get_primary_domain(prod_site)
                 env_domain = cls._get_primary_domain(env_site)
                 if prod_domain and env_domain and prod_domain != env_domain:
-                    clone_options['search_replace'].update({
-                        f'https://{prod_domain}': f'https://{env_domain}',
-                        f'http://{prod_domain}': f'http://{env_domain}',
-                        prod_domain: env_domain,
-                    })
+                    clone_options['search_replace'][prod_domain] = env_domain
 
                 cls._emit_progress(progress_callback, 3, 5, 'Syncing database...')
 
@@ -889,11 +878,7 @@ class EnvironmentPipelineService:
             source_domain = cls._get_primary_domain(source_site)
             target_domain = cls._get_primary_domain(target_site)
             if source_domain and target_domain and source_domain != target_domain:
-                clone_options['search_replace'].update({
-                    f'https://{source_domain}': f'https://{target_domain}',
-                    f'http://{source_domain}': f'http://{target_domain}',
-                    source_domain: target_domain,
-                })
+                clone_options['search_replace'][source_domain] = target_domain
 
             if source_compose and target_compose:
                 clone_result = DatabaseSyncService.clone_between_containers(
@@ -1715,12 +1700,9 @@ class EnvironmentPipelineService:
     @classmethod
     def _get_primary_domain(cls, site: WordPressSite) -> Optional[str]:
         """Get the primary domain for a site."""
-        if not site.application:
-            return None
-        domains = list(site.application.domains)
-        if domains:
-            return domains[0].domain
-        return None
+        domains = site.application.live_domains if site.application else []
+        primary = next((d for d in domains if d.is_primary), domains[0] if domains else None)
+        return primary.name if primary else None
 
     @classmethod
     def _lock_environment(cls, site: WordPressSite, reason: str,

@@ -153,6 +153,60 @@ def _create(site, env_type='staging', **config):
     return Pipeline.create_project_environment(site.id, env_type, config, site.application.user_id)
 
 
+# --- the site's domain -----------------------------------------------------
+
+@pytest.mark.parametrize('env_type,config,host', [
+    ('staging', {}, 'staging.shop.example'),
+    ('development', {}, 'dev.shop.example'),
+    ('multidev', {'branch': 'new-cart'}, 'new-cart.shop.example'),
+    ('staging', {'domain': 'try.test'}, 'try.test'),
+])
+def test_environment_of_a_site_with_a_domain(container_site, clones, tmp_path, env_type, config, host):
+    result = _create(container_site([('shop.example', True)]), env_type, **config)
+    assert result['success'], result.get('error')
+    assert result['domain'] == host
+
+    # The new host contains the old one, so replacing twice would double it.
+    dump, changed = tmp_path / 'dump.sql', tmp_path / 'changed.sql'
+    dump.write_text("('siteurl','https://shop.example'),('home','http://shop.example/a')\n")
+    (clone,) = clones['containers']
+    DatabaseSyncService._transform_dump(str(dump), str(changed), clone['options'])
+    assert changed.read_text() == f"('siteurl','https://{host}'),('home','http://{host}/a')\n"
+
+
+def test_the_domain_is_the_one_wordpress_uses(container_site, clones):
+    site = container_site([('old.example', False), ('shop.apps.example', False), ('shop.example', True)])
+    site.application.domains[0].soft_delete()
+    db.session.commit()
+    assert Pipeline._get_primary_domain(site) == 'shop.example'
+    assert _create(site)['domain'] == 'staging.shop.example'
+
+
+def test_sync_replaces_the_domain_once(container_site, clones, monkeypatch):
+    site = container_site([('shop.example', True)])
+    environment = _site('unused', [('staging.shop.example', True)], name='shop-staging')
+    environment.is_production, environment.environment_type = False, 'staging'
+    environment.production_site_id = site.id
+    db.session.commit()
+    replaced = []
+    monkeypatch.setattr(DatabaseSyncService, 'clone_database',
+                        lambda **kwargs: replaced.append(kwargs['options']['search_replace'])
+                        or {'success': True})
+    monkeypatch.setattr(Pipeline, '_send_notification', lambda *a, **k: None)
+    result = Pipeline.sync_from_production(environment.id, 'database')
+    assert result['success'], result.get('error')
+    assert replaced == [{'shop.example': 'staging.shop.example'}]
+
+
+def test_a_hostname_of_another_service_is_refused(container_site, clones, daemon):
+    other = make_application(db, name='other')
+    db.session.add(Domain(name='staging.shop.example', application_id=other.id))
+    db.session.commit()
+    result = _create(container_site([('shop.example', True)]))
+    assert not result['success'] and 'staging.shop.example' in result['error']
+    assert daemon.mounted is None
+
+
 # --- the WordPress files ---------------------------------------------------
 
 def test_container_site_files_come_from_its_own_container(container_site, clones, daemon, tmp_path):
