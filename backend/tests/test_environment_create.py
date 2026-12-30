@@ -229,3 +229,29 @@ def test_copy_does_not_follow_links(tmp_path, monkeypatch):
     target.symlink_to(outside)
     assert not Pipeline._copy_wordpress_files(str(source), str(target))['success']
     assert (outside / 'secret').read_text() == 'host file'
+
+
+# --- the database ----------------------------------------------------------
+
+def test_container_site_database_comes_from_its_own_stack(container_site, clones, tmp_path):
+    result = _create(container_site())
+    assert result['success'], result.get('error')
+    (clone,) = clones['containers']
+    assert not clones['host']
+    assert clone['source_compose_path'] == str(tmp_path / 'shop' / 'docker-compose.yml')
+    assert [clone[f'source_{key}'] for key in ('db', 'user', 'password')] == [
+        'wordpress', 'wordpress', 'pa=ss']
+
+
+def test_mysql_is_ready_only_when_it_answers_over_the_network(monkeypatch):
+    """The image first runs a socket-only server to set itself up, then stops
+    it. An import that starts against that one is cut off."""
+    commands = []
+
+    def run(compose_path, service, command):
+        commands.append(command)
+        return {'success': True}
+
+    monkeypatch.setattr(EnvironmentDockerService, 'exec_in_container', run)
+    assert Pipeline._wait_for_mysql('compose.yml', 'wp', 'x')
+    assert '-h 127.0.0.1' in commands[0]

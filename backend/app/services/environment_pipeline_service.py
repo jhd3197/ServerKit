@@ -264,9 +264,9 @@ class EnvironmentPipelineService:
 
             # Step 8: Clone production database if requested
             if config.get('clone_db', True):
-                prod_compose_path = cls._get_compose_path(prod_site)
+                prod_database = cls._get_container_database(prod_site)
 
-                if prod_compose_path:
+                if prod_database:
                     # Container-to-container clone
                     clone_options = {
                         'exclude_tables': config.get('exclude_tables', []),
@@ -285,13 +285,10 @@ class EnvironmentPipelineService:
                         }
 
                     clone_result = DatabaseSyncService.clone_between_containers(
-                        source_compose_path=prod_compose_path,
+                        **prod_database,
                         target_compose_path=compose_path,
-                        source_db=prod_site.db_name,
                         target_db=env_vars['DB_NAME'],
-                        source_user=prod_site.db_user,
                         target_user=env_vars['DB_USER'],
-                        source_password=cls._get_env_password(prod_site),
                         target_password=env_vars['DB_PASSWORD'],
                         options=clone_options
                     )
@@ -1630,6 +1627,33 @@ class EnvironmentPipelineService:
         return None
 
     @classmethod
+    def _get_container_database(cls, site: WordPressSite) -> Optional[Dict]:
+        """Where a site's database is, as the ``source_*`` arguments of
+        ``clone_between_containers``. None when it is not in a container."""
+        compose_path = cls._get_compose_path(site)
+        if compose_path:
+            return {
+                'source_compose_path': compose_path,
+                'source_db': site.db_name,
+                'source_user': site.db_user,
+                'source_password': cls._get_env_password(site),
+            }
+
+        # A site made from a template: the login is what its WordPress uses.
+        compose_path = cls._get_stack_compose_path(site.application)
+        container = compose_path and cls._find_wordpress_container(site.application)
+        details = container and DockerService.get_container(container['id'])
+        if not details:
+            return None
+        env = dict(item.split('=', 1) for item in details['Config']['Env'] if '=' in item)
+        return {
+            'source_compose_path': compose_path,
+            'source_db': env.get('WORDPRESS_DB_NAME'),
+            'source_user': env.get('WORDPRESS_DB_USER'),
+            'source_password': env.get('WORDPRESS_DB_PASSWORD'),
+        }
+
+    @classmethod
     def _get_env_password(cls, site: WordPressSite) -> Optional[str]:
         """Get the DB password from a site's Docker .env file."""
         compose_path = cls._get_compose_path(site)
@@ -1867,7 +1891,9 @@ class EnvironmentPipelineService:
                 compose_path, 'db',
                 # ping exits 0 whenever the server answers, even "Access
                 # denied", so it needs no password on the command line.
-                f'mysqladmin -u {db_user} ping'
+                # Over TCP: while the image sets itself up it runs a server
+                # that only has a socket, and stops it again.
+                f'mysqladmin -h 127.0.0.1 -u {db_user} ping'
             )
             if result.get('success'):
                 return True
