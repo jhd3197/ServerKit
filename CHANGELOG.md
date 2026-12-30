@@ -49,6 +49,7 @@ These changes take something away that worked before. Check them if other people
 - A staging, development or multidev copy of a WordPress site gets the site's files. For a site in containers the compose folder was copied instead, over a folder the new container already used, so WordPress and WP-CLI failed after a restart. If the files cannot be copied, no environment is created. The copy gets its own `wp-config.php`; constants added to production's file are not carried over.
 - Such a copy also gets the content of a site in containers. Its database was looked for on the host, and the copy was reported as created without it.
 - Creating a copy of a WordPress site with a domain no longer fails with an error 500. The copy's address is based on the primary domain, and its links are changed to that address once.
+- Turning on the firewall for an app finds its nginx site file by the app's domains, not only by the file name.
 
 ### Security
 

@@ -318,8 +318,7 @@ class WafService:
         # live_domains, not domains: a tombstoned domain's server_name is no
         # longer in any vhost, and matching on it could land on another app's file.
         for domain in getattr(application, 'live_domains', []) or []:
-            if getattr(domain, 'domain', None):
-                candidates.add(domain.domain)
+            candidates.add(domain.name)
 
         if not os.path.isdir(SITES_AVAILABLE):
             return None
