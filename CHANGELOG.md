@@ -46,6 +46,7 @@ These changes take something away that worked before. Check them if other people
 - Multi-site imports now require an explicit site and database selection. Same-folder aliases stay together. Separate nested sites, unrelated database users and account-wide scheduled jobs stay out of the copy.
 - The wizard shows staged files, checks restored tables and preserves the selected resources on retry. A completed import no longer promises a running service for every domain.
 - The database explorer now lists tables and runs queries in PostgreSQL containers. It reads credentials from both Compose environment formats and the panel. Only admins receive database passwords.
+- A staging, development or multidev copy of a WordPress site gets the site's files. For a site in containers the compose folder was copied instead, over a folder the new container already used, so WordPress and WP-CLI failed after a restart. If the files cannot be copied, no environment is created. The copy gets its own `wp-config.php`; constants added to production's file are not carried over.
 
 ### Security
 

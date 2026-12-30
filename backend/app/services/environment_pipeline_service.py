@@ -29,6 +29,7 @@ from app.models.application import Application
 from app.models.wordpress_site import WordPressSite, DatabaseSnapshot
 from app.models.environment_activity import EnvironmentActivity
 from app.models.promotion_job import PromotionJob
+from app.services.docker_service import DockerService
 from app.services.environment_docker_service import EnvironmentDockerService
 from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.db_sync_service import DatabaseSyncService
@@ -152,7 +153,7 @@ class EnvironmentPipelineService:
                 'db_user': f'wp_{project_name}'[:32],
                 'db_password': cls._generate_password(),
                 'db_root_password': cls._generate_password(),
-                'table_prefix': 'wp_',
+                'table_prefix': prod_site.db_prefix or 'wp_',
             }
             if config.get('resource_limits'):
                 compose_config.update(config['resource_limits'])
@@ -231,9 +232,21 @@ class EnvironmentPipelineService:
             db.session.add(env_site)
             db.session.flush()
 
-            cls._emit_progress(progress_callback, 5, 10, 'Starting Docker containers...')
+            cls._emit_progress(progress_callback, 5, 10, 'Copying WordPress files...')
 
-            # Step 5: Start Docker containers
+            # Step 5: Copy the files before the containers start and mount them.
+            # The image then leaves WordPress as it is and only adds a
+            # wp-config.php for the environment's own database.
+            files_result = cls._copy_production_files(prod_app, os.path.join(env_dir, 'wordpress'))
+            if not files_result['success']:
+                db.session.rollback()
+                cls._finish_activity(activity, 'failed', files_result['error'], start_time)
+                EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
+                return files_result
+
+            cls._emit_progress(progress_callback, 6, 10, 'Starting Docker containers...')
+
+            # Step 6: Start Docker containers
             start_result = EnvironmentDockerService.start_environment(compose_path)
             if not start_result['success']:
                 db.session.rollback()
@@ -242,14 +255,14 @@ class EnvironmentPipelineService:
                 EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
                 return {'success': False, 'error': f"Failed to start containers: {start_result.get('error')}"}
 
-            cls._emit_progress(progress_callback, 6, 10, 'Waiting for MySQL to be ready...')
+            cls._emit_progress(progress_callback, 7, 10, 'Waiting for MySQL to be ready...')
 
-            # Step 6: Wait for MySQL to be ready
+            # Step 7: Wait for MySQL to be ready
             cls._wait_for_mysql(compose_path, env_vars['DB_USER'], env_vars['DB_PASSWORD'])
 
-            cls._emit_progress(progress_callback, 7, 10, 'Cloning production database...')
+            cls._emit_progress(progress_callback, 8, 10, 'Cloning production database...')
 
-            # Step 7: Clone production database if requested
+            # Step 8: Clone production database if requested
             if config.get('clone_db', True):
                 prod_compose_path = cls._get_compose_path(prod_site)
 
@@ -356,14 +369,6 @@ class EnvironmentPipelineService:
                     activity_meta = {'db_cloned': True}
             else:
                 activity_meta = {'db_cloned': False}
-
-            cls._emit_progress(progress_callback, 8, 10, 'Copying WordPress files...')
-
-            # Step 8: Copy WordPress files from production if they exist
-            prod_wp_dir = prod_app.root_path
-            env_wp_dir = os.path.join(env_dir, 'wordpress')
-            if prod_wp_dir and os.path.exists(prod_wp_dir):
-                cls._copy_wordpress_files(prod_wp_dir, env_wp_dir)
 
             cls._emit_progress(progress_callback, 9, 10, 'Creating Nginx configuration...')
 
@@ -1605,6 +1610,26 @@ class EnvironmentPipelineService:
         return None
 
     @classmethod
+    def _get_stack_compose_path(cls, app: Application) -> Optional[str]:
+        """The compose file in a service's own folder. None for a host site."""
+        path = os.path.join(app.root_path or '', 'docker-compose.yml')
+        return path if app.root_path and os.path.exists(path) else None
+
+    @classmethod
+    def _find_wordpress_container(cls, app: Application) -> Optional[Dict]:
+        """The WordPress container that was started from a service's folder.
+
+        Docker is asked, by folder. The site's owner can edit the compose file,
+        so a container or project name in it may be another site's.
+        """
+        folder = os.path.realpath(app.root_path)
+        for container in DockerService.list_compose_containers(all_containers=True):
+            if (container['service'] == 'wordpress' and container['working_dir']
+                    and os.path.realpath(container['working_dir']) == folder):
+                return container
+        return None
+
+    @classmethod
     def _get_env_password(cls, site: WordPressSite) -> Optional[str]:
         """Get the DB password from a site's Docker .env file."""
         compose_path = cls._get_compose_path(site)
@@ -1726,21 +1751,60 @@ class EnvironmentPipelineService:
         db.session.commit()
 
     @classmethod
-    def _copy_wordpress_files(cls, source_dir: str, target_dir: str) -> Dict:
-        """Copy WordPress files from source to target directory."""
+    def _copy_production_files(cls, app: Application, target_dir: str) -> Dict:
+        """Copy a production site's WordPress files into an environment."""
+        if not cls._get_stack_compose_path(app):
+            if not app.root_path or not os.path.exists(app.root_path):
+                return {'success': True}
+            return cls._copy_wordpress_files(app.root_path, target_dir)
+
+        # The folder of a container site holds its compose file. WordPress is
+        # in a volume, so take it from the container that has it.
+        container = cls._find_wordpress_container(app)
+        if not container:
+            return {'success': False,
+                    'error': 'The WordPress container of the production site was not found. '
+                             'Start the site and try again.'}
+        return cls._copy_wordpress_files('/var/www/html', target_dir, container=container['id'])
+
+    @classmethod
+    def _copy_wordpress_files(cls, source_dir: str, target_dir: str, container: str = None) -> Dict:
+        """Copy WordPress files into target_dir, except wp-config.php.
+
+        With ``container``, source_dir is a path inside that container.
+        """
         try:
-            if os.path.exists(target_dir):
-                shutil.rmtree(target_dir)
+            # Empty the folder, never replace it: a running container that has
+            # it mounted would keep the deleted one.
+            if os.path.islink(target_dir):
+                raise ValueError(f'{target_dir} is a link')
+            os.makedirs(target_dir, exist_ok=True)
+            for entry in list(os.scandir(target_dir)):
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                else:
+                    os.remove(entry.path)
 
             # Links stay links. Following them would copy whatever file on
             # the host a site has linked to into a directory it can read.
-            shutil.copytree(source_dir, target_dir, symlinks=True)
+            if container:
+                result = DockerService.run(
+                    ['cp', f'{container}:{source_dir}/.', target_dir], timeout=600)
+                if not result['success']:
+                    return {'success': False, 'error': f"Failed to copy files: {result['error']}"}
+            else:
+                shutil.copytree(source_dir, target_dir, symlinks=True, dirs_exist_ok=True)
 
-            # Set permissions
+            # It holds production's database login. Every environment has its own.
+            config_path = os.path.join(target_dir, 'wp-config.php')
+            if os.path.lexists(config_path):
+                os.remove(config_path)
+
+            # Set permissions. 33 is www-data in the WordPress image; the host
+            # may have no user of that name (RHEL) or another id for it.
             # run_privileged, not a hardcoded sudo: this is escalation, and
             # _needs_sudo() is the one place that decides it.
-            run_privileged(['chown', '-R', 'www-data:www-data', target_dir],
-                           timeout=60)
+            run_privileged(['chown', '-R', '33:33', target_dir], timeout=60)
 
             return {'success': True}
         except Exception as e:

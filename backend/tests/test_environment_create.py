@@ -1,0 +1,231 @@
+"""Creating an environment of a WordPress site, up to what its containers see.
+
+Docker is played by ``Daemon``: it remembers which folder a started container
+has mounted and does what the WordPress image does on first start, so a folder
+that is swapped under the container shows up here as it does on a server.
+"""
+import os
+import shutil
+
+import pytest
+
+from app import db
+from app.models import Domain
+from app.models.wordpress_site import WordPressSite
+from app.services import environment_pipeline_service as module
+from app.services.db_sync_service import DatabaseSyncService
+from app.services.docker_service import DockerService
+from app.services.environment_docker_service import EnvironmentDockerService
+from app.services.environment_domain_service import EnvironmentDomainService
+from factories import make_application, make_user
+
+Pipeline = module.EnvironmentPipelineService
+
+STACK_ENV = ['WORDPRESS_DB_HOST=db', 'WORDPRESS_DB_NAME=wordpress',
+             'WORDPRESS_DB_USER=wordpress', 'WORDPRESS_DB_PASSWORD=pa=ss']
+
+
+def _mount(folder):
+    """The folder's identity. Held open like a mount holds it: a deleted
+    folder's inode number is otherwise free for the next one to reuse."""
+    if os.name != 'nt':
+        os.open(folder, os.O_RDONLY)
+    return os.stat(folder).st_ino
+
+
+class Daemon:
+    def __init__(self):
+        self.containers = []   # rows of `docker ps`
+        self.volumes = {}      # container id -> its /var/www/html on this disk
+        self.mounted = None    # identity of the folder the environment mounted
+        self.folder = None
+
+    def add(self, cid, folder, files, service='wordpress'):
+        self.containers.append({'id': cid, 'name': cid, 'service': service,
+                                'project': os.path.basename(str(folder)),
+                                'working_dir': str(folder), 'state': 'running'})
+        self.volumes[cid] = str(files)
+
+    def list(self, all_containers=False):
+        return list(self.containers)
+
+    def inspect(self, cid):
+        return {'Config': {'Env': STACK_ENV}} if cid in self.volumes else None
+
+    def run(self, args, timeout=60, **kwargs):
+        assert args[0] == 'cp', args
+        cid, path = args[-2].split(':', 1)
+        assert path == '/var/www/html/.'
+        assert not {'-L', '--follow-link'} & set(args)
+        shutil.copytree(self.volumes[cid], args[-1], symlinks=True, dirs_exist_ok=True)
+        return {'success': True, 'output': '', 'error': None}
+
+    def start(self, compose_path):
+        self.folder = os.path.join(os.path.dirname(compose_path), 'wordpress')
+        os.makedirs(self.folder, exist_ok=True)
+        self.mounted = _mount(self.folder)
+        for name, text in (('index.php', 'stock'), ('wp-config.php', 'own config')):
+            path = os.path.join(self.folder, name)
+            if not os.path.exists(path):
+                with open(path, 'w') as f:
+                    f.write(text)
+        return {'success': True}
+
+    def read(self, *parts):
+        """A file as the running container sees it."""
+        assert os.stat(self.folder).st_ino == self.mounted, 'the mounted folder was replaced'
+        with open(os.path.join(self.folder, *parts)) as f:
+            return f.read()
+
+
+@pytest.fixture
+def daemon(app, tmp_path, monkeypatch):
+    daemon = Daemon()
+    monkeypatch.setattr(EnvironmentDockerService, 'APPS_DIR', str(tmp_path / 'apps'))
+    monkeypatch.setattr(EnvironmentDockerService, '_find_available_port', lambda: 8399)
+    monkeypatch.setattr(EnvironmentDockerService, 'start_environment', daemon.start)
+    monkeypatch.setattr(EnvironmentDockerService, 'destroy_environment',
+                        lambda path, remove_volumes=False: shutil.rmtree(os.path.dirname(path)))
+    monkeypatch.setattr(EnvironmentDomainService, 'create_nginx_config',
+                        lambda **kwargs: {'success': True})
+    monkeypatch.setattr(DockerService, 'list_compose_containers', daemon.list)
+    monkeypatch.setattr(DockerService, 'get_container', daemon.inspect)
+    monkeypatch.setattr(DockerService, 'run', daemon.run)
+    monkeypatch.setattr(Pipeline, '_wait_for_mysql', lambda *a, **k: True)
+    monkeypatch.setattr(module, 'run_privileged', lambda *a, **k: None)
+    return daemon
+
+
+@pytest.fixture
+def clones(monkeypatch):
+    """The arguments of every database clone, by the route it took."""
+    calls = {'containers': [], 'host': []}
+
+    def between(**kwargs):
+        calls['containers'].append(kwargs)
+        return {'success': True}
+
+    def host(**kwargs):
+        calls['host'].append(kwargs)
+        return {'success': False, 'error': 'no MySQL on this host'}
+
+    monkeypatch.setattr(DatabaseSyncService, 'clone_between_containers', between)
+    monkeypatch.setattr(DatabaseSyncService, 'create_snapshot', host)
+    return calls
+
+
+def _files(folder, text):
+    (folder / 'wp-content' / 'plugins').mkdir(parents=True)
+    (folder / 'index.php').write_text(text)
+    (folder / 'wp-content' / 'plugins' / 'shop.php').write_text(text)
+    (folder / 'wp-config.php').write_text(f'{text} config')
+
+
+def _site(root, domains=(), name='shop', **fields):
+    application = make_application(db, name=name, app_type='wordpress', root_path=str(root),
+                                   user_id=make_user(db).id)
+    for host, primary in domains:
+        db.session.add(Domain(name=host, is_primary=primary, application_id=application.id))
+    site = WordPressSite(application_id=application.id, environment_type='production',
+                         is_production=True, **fields)
+    db.session.add(site)
+    db.session.commit()
+    return site
+
+
+@pytest.fixture
+def container_site(daemon, tmp_path):
+    """A site as the WordPress template installs it: the folder holds the
+    compose file, the WordPress files are in a volume."""
+    def make(domains=()):
+        root = tmp_path / 'shop'
+        root.mkdir()
+        (root / 'docker-compose.yml').write_text('services: {}')
+        volume = tmp_path / 'volume'
+        _files(volume, 'production')
+        daemon.add('shop-db', root, volume, service='db')
+        daemon.add('shop-wp', root, volume)
+        return _site(root, domains, compose_project_name='shop')
+    return make
+
+
+def _create(site, env_type='staging', **config):
+    return Pipeline.create_project_environment(site.id, env_type, config, site.application.user_id)
+
+
+# --- the WordPress files ---------------------------------------------------
+
+def test_container_site_files_come_from_its_own_container(container_site, clones, daemon, tmp_path):
+    site = container_site()
+    # An owner can put any name in their compose file. Only the folder a
+    # container was started from says whose it is.
+    foreign = tmp_path / 'foreign'
+    _files(foreign, 'other tenant')
+    daemon.containers.insert(0, {**daemon.containers[-1], 'id': 'foreign',
+                                 'working_dir': str(tmp_path / 'elsewhere')})
+    daemon.volumes['foreign'] = str(foreign)
+
+    result = _create(site)
+    assert result['success'], result.get('error')
+    assert daemon.read('index.php') == 'production'
+    assert daemon.read('wp-content', 'plugins', 'shop.php') == 'production'
+    assert not os.path.exists(os.path.join(daemon.folder, 'docker-compose.yml'))
+    # Production's own settings would point the copy at production's database.
+    assert daemon.read('wp-config.php') == 'own config'
+
+
+def test_host_site_files_still_come_from_its_folder(daemon, clones, tmp_path):
+    root = tmp_path / 'shop'
+    _files(root, 'production')
+    result = _create(_site(root, db_name='shop', db_prefix='shop_'))
+    assert result['success'], result.get('error')
+    assert daemon.read('index.php') == 'production'
+    assert daemon.read('wp-config.php') == 'own config'
+    assert (root / 'wp-config.php').read_text() == 'production config'
+    assert len(clones['host']) == 1 and not clones['containers']
+    with open(os.path.join(os.path.dirname(daemon.folder), '.env')) as f:
+        assert 'TABLE_PREFIX=shop_\n' in f.readlines()
+
+
+def test_no_environment_without_the_files(container_site, clones, daemon):
+    site = container_site()
+    daemon.containers.clear()
+    result = _create(site)
+    assert not result['success'] and 'container' in result['error']
+    assert daemon.mounted is None
+    assert WordPressSite.query.count() == 1
+    assert not os.path.exists(EnvironmentDockerService.get_env_directory('shop', 'staging'))
+
+
+def test_copy_keeps_a_folder_that_is_already_mounted(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, 'run_privileged', lambda *a, **k: None)
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    _files(source, 'production')
+    _files(target, 'old')
+    (target / 'wp-content' / 'gone.php').write_text('old')
+    mounted = _mount(target)
+    assert Pipeline._copy_wordpress_files(str(source), str(target))['success']
+    assert os.stat(target).st_ino == mounted
+    assert (target / 'index.php').read_text() == 'production'
+    assert not (target / 'wp-content' / 'gone.php').exists()
+
+
+@pytest.mark.skipif(os.name == 'nt', reason='symlinks need admin rights on Windows')
+def test_copy_does_not_follow_links(tmp_path, monkeypatch):
+    monkeypatch.setattr(module, 'run_privileged', lambda *a, **k: None)
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    (outside / 'secret').write_text('host file')
+    source, target = tmp_path / 'source', tmp_path / 'target'
+    _files(source, 'production')
+    (source / 'link').symlink_to(outside)
+    target.mkdir()
+    (target / 'stale').symlink_to(outside)
+    assert Pipeline._copy_wordpress_files(str(source), str(target))['success']
+    assert (target / 'link').is_symlink()
+    assert not os.path.lexists(target / 'stale')
+
+    shutil.rmtree(target)
+    target.symlink_to(outside)
+    assert not Pipeline._copy_wordpress_files(str(source), str(target))['success']
+    assert (outside / 'secret').read_text() == 'host file'
