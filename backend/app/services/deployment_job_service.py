@@ -446,6 +446,8 @@ class DeploymentJobService:
         if saved and not saved.get('success'):
             raise RuntimeError(saved.get('error') or 'Failed to save template installation')
         db.session.commit()
+        from app.services.compose_access_service import ComposeAccessService
+        ComposeAccessService.remember_install(app, job.requested_by)
 
         result = {
             'success': True,
@@ -482,6 +484,7 @@ class DeploymentJobService:
 
         job.app_id = app.id
         job.set_result({**job.get_result(), **result})
+        job.drop_plan_secrets()
         db.session.commit()
 
         append_log(job, 'info', f'Application record created: {app.name}', result)

@@ -10,11 +10,17 @@ from flask_jwt_extended import (
 )
 from app import db, limiter
 from app.models import User, AuditLog, SystemSettings
+from app.middleware.demo import (
+    DEMO_EMAIL, is_demo_account, is_demo_mode_active, is_retired_demo_account,
+)
 # Aliased: this module already has a `get_current_user` route handler.
 from app.middleware.rbac import admin_required, get_current_user as get_request_user, require_admin_user
-from app.middleware.session_auth import session_required, issue_session_tokens
+from app.middleware.session_auth import (
+    issue_session_tokens, require_reauthentication, session_required, signed_in_recently,
+)
 from app.services.settings_service import SettingsService
 from app.services.audit_service import AuditService
+from app.services import auth_account_service
 from app.services import login_link_service
 from app.services import auth_throttle_service
 from app.utils.client_ip import get_client_ip
@@ -107,6 +113,14 @@ def register():
     if not all([email, username, password]):
         raise ValidationError('Missing required fields', code='auth.missing_fields')
 
+    identity_error = auth_account_service.identity_error(username=username, email=email)
+    if identity_error:
+        raise ValidationError(identity_error)
+
+    if invitation and invitation.email and invitation.email.lower() != email.lower():
+        raise PermissionDeniedError('This invitation is for a different email address',
+                                    code='auth.invitation_email_mismatch')
+
     # The first account becomes the administrator: reaching a fresh panel
     # first must not be enough to own it (setup_code_service).
     from app.services import setup_code_service
@@ -131,7 +145,8 @@ def register():
     elif invitation:
         role = invitation.role
     else:
-        role = User.ROLE_DEVELOPER
+        # Open registration lets in people nobody has vouched for.
+        role = User.ROLE_VIEWER
 
     user = User(
         email=email,
@@ -144,16 +159,12 @@ def register():
     if invitation and invitation.get_permissions():
         user.set_permissions(invitation.get_permissions())
 
-    db.session.add(user)
-    db.session.commit()
+    if not auth_account_service.create_account(user, invitation):
+        raise ValidationError('Invalid or expired invitation', code='auth.invitation_invalid')
     if is_first_user:
         setup_code_service.consume()
 
-    # Mark invitation accepted
     if invitation:
-        from app.services.invitation_service import InvitationService
-        InvitationService.accept_invitation(invite_token, user.id)
-
         AuditService.log(
             action=AuditLog.ACTION_INVITATION_ACCEPT,
             user_id=user.id,
@@ -271,27 +282,28 @@ def login():
     login_id = data.get('email')  # Can be email or username
     password = data.get('password')
 
-    if not all([login_id, password]):
+    if not all(isinstance(value, str) and value for value in (login_id, password)):
         raise ValidationError('Missing email/username or password', code='auth.missing_credentials')
 
-    # Try to find user by email (case-insensitive) or username
-    user = User.query.filter(
-        (func.lower(User.email) == func.lower(login_id)) | (User.username == login_id)
-    ).first()
+    user = auth_account_service.find_for_sign_in(login_id)
+    if user and is_retired_demo_account(user):
+        user = None
 
-    # Check if account is locked
-    if user and user.is_locked:
-        remaining = int((user.locked_until - datetime.utcnow()).total_seconds() / 60)
+    # A name nobody has locks the same way, so the answer says nothing about
+    # which accounts exist.
+    account = user or auth_throttle_service.unknown_account(login_id)
+    if account.is_locked:
+        remaining = int((account.locked_until - datetime.utcnow()).total_seconds() / 60)
         return jsonify({
             'error': f'Account is locked. Try again in {remaining} minute(s).'
         }), 429
 
-    if not user or not user.check_password(password):
+    if not auth_account_service.password_matches(user, password):
         # Record the failure against BOTH throttles: per-user (targeted guessing)
         # and per-IP (spraying across accounts). Per-IP counts even bad usernames.
         auth_throttle_service.register_failure(client_ip)
+        account.record_failed_login()
         if user:
-            user.record_failed_login()
             AuditService.log_login(user.id, success=False, details={'reason': 'invalid_password'})
             db.session.commit()
         raise AuthenticationError('Invalid username/email or password', code='auth.invalid_credentials')
@@ -500,8 +512,6 @@ def demo_info():
     user exists (stable random password stored in settings) and returns
     its credentials. Otherwise reveals nothing.
     """
-    from app.middleware.demo import is_demo_mode_active
-
     if not is_demo_mode_active():
         return jsonify({'enabled': False}), 200
 
@@ -509,6 +519,9 @@ def demo_info():
 
     password = SettingsService.get('demo_password')
     user = User.query.filter_by(username='demo').first()
+    if user and not is_demo_account(user):
+        # Somebody's own account: never reset or publish its password.
+        return jsonify({'enabled': True}), 200
 
     if not password:
         password = _secrets.token_urlsafe(12)
@@ -516,7 +529,7 @@ def demo_info():
 
     if not user:
         user = User(
-            email='demo@demo.local',
+            email=DEMO_EMAIL,
             username='demo',
             role=User.ROLE_VIEWER,
         )
@@ -603,7 +616,6 @@ def update_current_user():
     data = json_object()
 
     if 'password' in data:
-        import time
         if not isinstance(data['password'], str) or len(data['password']) < 8:
             raise ValidationError('Password must be at least 8 characters')
         if user.has_password:
@@ -611,12 +623,20 @@ def update_current_user():
             if (not isinstance(current_password, str)
                     or not user.check_password(current_password)):
                 raise PermissionDeniedError('Current password is required and must be correct')
-        else:
-            # SSO/passkey users without a local password must have completed a
-            # fresh sign-in. Refresh preserves auth_time and cannot renew it.
-            auth_time = get_jwt().get('auth_time', 0)
-            if not isinstance(auth_time, (int, float)) or time.time() - auth_time > 300:
-                raise PermissionDeniedError('Sign in again before setting a password')
+        elif not signed_in_recently():
+            # SSO/passkey users have no current password to ask for.
+            raise PermissionDeniedError('Sign in again before setting a password')
+
+    # The profile form sends both fields every time; only a change counts.
+    email_changes = 'email' in data and str(data['email']).lower() != user.email.lower()
+    username_changes = 'username' in data and data['username'] != user.username
+    identity_error = auth_account_service.identity_error(
+        username=data['username'] if username_changes else None,
+        email=data['email'] if email_changes else None)
+    if identity_error:
+        raise ValidationError(identity_error)
+    if email_changes:
+        require_reauthentication(user, data.get('current_password'))
 
     if 'username' in data:
         existing = User.query.filter_by(username=data['username']).first()
@@ -681,6 +701,8 @@ def passkey_register_options():
     user = User.query.get(user_id)
     if not user:
         raise not_found('user')
+    # The registration below only works with a challenge from here.
+    require_reauthentication(user, json_object(optional=True).get('current_password'))
     options = PasskeyService.begin_registration(user)
     return jsonify(options), 200
 
@@ -723,14 +745,11 @@ def passkey_delete(passkey_id):
 
 
 @auth_bp.route('/passkeys/options/authenticate', methods=['POST'])
+@limiter.limit("10 per minute")
 def passkey_auth_options():
     """Begin WebAuthn authentication (public, challenge only)."""
     from app.services.passkey_service import PasskeyService
-    data = json_object()
-    user_id = data.get('user_id')
-    user = User.query.get(user_id) if user_id else None
-    options = PasskeyService.begin_authentication(user)
-    return jsonify(options), 200
+    return jsonify(PasskeyService.begin_authentication()), 200
 
 
 @auth_bp.route('/passkeys/authenticate', methods=['POST'])
@@ -739,14 +758,16 @@ def passkey_authenticate():
     """Verify a WebAuthn assertion and issue JWT tokens."""
     from app.services.passkey_service import PasskeyService
     from app.services import sso_service
+    # SSO-only mode leaves the identity provider as the single way in.
+    if not sso_service.is_password_login_allowed():
+        raise PermissionDeniedError('Passkey login is disabled. Please use SSO.',
+                                    code='auth.passkey_login_disabled')
     data = json_object()
     credential = data.get('credential')
-    user_id = data.get('user_id')
     if not credential:
         return jsonify({'error': 'No credential provided'}), 400
 
-    user = User.query.get(user_id) if user_id else None
-    result = PasskeyService.verify_authentication(credential, user)
+    result = PasskeyService.verify_authentication(credential)
     if not result['success']:
         return jsonify(result), 401
 

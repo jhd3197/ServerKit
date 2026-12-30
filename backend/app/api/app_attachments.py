@@ -1,5 +1,6 @@
-# Bucket: PER-APP. Reads gate on can_access_app; attach/detach
-# gate on can_edit_app for the app AND can_access_app for the service used.
+# Bucket: PER-APP. Reads gate on can_access_app; attach gates on can_edit_app
+# for the app AND for the service used, because attaching reads that service's
+# password and creates a user and database in it. Detach needs only the app.
 """Attach services an app uses. Mounted under ``/api/v1/apps``.
 
   GET    /<app_id>/attachments                 — this app's attachments
@@ -14,7 +15,8 @@ restart, so responses say ``redeploy_required``.
 """
 from flask import Blueprint, jsonify, request
 
-from app.exceptions import ConflictError, NotFoundError, ValidationError, not_found
+from app.exceptions import (
+    ConflictError, NotFoundError, PermissionDeniedError, ValidationError, not_found)
 from app.middleware.rbac import developer_required, get_current_user, viewer_required
 from app.models.app_attachment import AppAttachment
 from app.services.app_attachment_service import (
@@ -60,7 +62,7 @@ def list_services():
             except AttachmentConflict as exc:
                 raise ConflictError(str(exc)) from exc
     services = [s for s in AppAttachmentService.services_for(kind)
-                if ResourceGrantService.can_access_app(user, s)
+                if ResourceGrantService.can_edit_app(user, s)
                 and (not consumer or (s.id != consumer.id and s.server_id == consumer.server_id))]
     previews = []
     for service in services:
@@ -88,6 +90,8 @@ def attach_service(app_id, kind):
     service = AppAttachmentService.live_app(service_app_id)
     if service is None or not ResourceGrantService.can_access_app(user, service):
         raise not_found('service')
+    if not ResourceGrantService.can_edit_app(user, service):
+        raise PermissionDeniedError('You need edit access to the service you are attaching')
     target = data.get('target_service')
     if target is not None and (not isinstance(target, str) or not target or len(target) > 120):
         raise ValidationError('Invalid target_service')

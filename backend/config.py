@@ -1,5 +1,4 @@
 import os
-import sys
 import warnings
 from datetime import timedelta
 
@@ -11,21 +10,25 @@ INSECURE_SECRET_KEYS = [
     'change-this-to-another-secure-random-string',
 ]
 
+# `python -c "import secrets; print(secrets.token_hex(32))"` gives 64.
+MIN_SECRET_LENGTH = 32
+
 
 def is_insecure_secret(value):
     """True when a key is an obvious dev/placeholder value unfit for production.
 
     Matches the known defaults *plus* any value carrying a dev marker, so a
     variant the exact list doesn't enumerate (e.g. 'dev-jwt-...') can't slip
-    through. A real random/hex secret has none of these markers.
+    through, and anything short enough to guess. A real random/hex secret has
+    none of these markers.
     """
-    if not value:
+    if not value or len(value) < MIN_SECRET_LENGTH:
         return True
     if value in INSECURE_SECRET_KEYS:
         return True
     lowered = value.lower()
     return (
-        lowered.startswith('dev-')
+        lowered.startswith(('dev-', 'your-'))
         or lowered.startswith('jwt-secret-key')
         or 'change-in-production' in lowered
         or 'change-this' in lowered
@@ -61,7 +64,8 @@ def _resolve_ssl_mode():
 
 
 class Config:
-    SECRET_KEY = os.environ.get('SECRET_KEY', 'dev-secret-key-change-in-production')
+    # `or`: .env.example ships both keys empty, and an empty key cannot sign.
+    SECRET_KEY = os.environ.get('SECRET_KEY') or 'dev-secret-key-change-in-production'
 
     # Database - use instance folder for Flask convention
     SQLALCHEMY_DATABASE_URI = os.environ.get('DATABASE_URL', 'sqlite:////app/instance/serverkit.db')
@@ -70,7 +74,7 @@ class Config:
     PROFILE_REQUESTS = _env_bool('SERVERKIT_PROFILE_REQUESTS', False)
 
     # JWT
-    JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY', 'jwt-secret-key-change-in-production')
+    JWT_SECRET_KEY = os.environ.get('JWT_SECRET_KEY') or 'jwt-secret-key-change-in-production'
     JWT_ACCESS_TOKEN_EXPIRES = timedelta(minutes=15)
     JWT_REFRESH_TOKEN_EXPIRES = timedelta(days=30)
 
@@ -206,31 +210,23 @@ class ProductionConfig(Config):
     SESSION_COOKIE_HTTPONLY = True
     SESSION_COOKIE_SAMESITE = 'Lax'
 
-    def __init__(self):
-        # Validate that secret keys are not default/dev values in production
-        if is_insecure_secret(self.SECRET_KEY):
-            print("FATAL: SECRET_KEY is set to an insecure/default value in production mode!", file=sys.stderr)
-            print("Generate a secure key with: python -c \"import secrets; print(secrets.token_hex(32))\"", file=sys.stderr)
-            sys.exit(1)
-
-        if is_insecure_secret(self.JWT_SECRET_KEY):
-            print("FATAL: JWT_SECRET_KEY is set to an insecure/default value in production mode!", file=sys.stderr)
-            print("Generate a secure key with: python -c \"import secrets; print(secrets.token_hex(32))\"", file=sys.stderr)
-            sys.exit(1)
-
     @classmethod
-    def init_app(cls, app):
-        """Validate production configuration."""
-        if is_insecure_secret(app.config['SECRET_KEY']):
-            raise ValueError('CRITICAL: SECRET_KEY must be changed for production deployment')
-        if is_insecure_secret(app.config['JWT_SECRET_KEY']):
-            raise ValueError('CRITICAL: JWT_SECRET_KEY must be changed for production deployment')
-        # Validate CORS origins
-        cors_raw = os.environ.get('CORS_ORIGINS', '')
-        cors_origins = [o.strip() for o in cors_raw.split(',') if o.strip()]
-        if not cors_origins:
-            raise ValueError('CORS_ORIGINS must be explicitly set in production')
-        app.config['CORS_ORIGINS'] = cors_origins
+    def problems(cls, settings):
+        """What is unsafe about this production configuration, one line each.
+
+        create_app logs these and starts anyway: a panel that refuses to boot
+        after an update would be worse than one that says what to fix.
+        """
+        found = [
+            f'{name} is empty, a published default or too short, so anyone can forge what it signs. '
+            'Set it in .env to the output of: '
+            'python -c "import secrets; print(secrets.token_hex(32))"'
+            for name in ('SECRET_KEY', 'JWT_SECRET_KEY') if is_insecure_secret(settings[name])
+        ]
+        if not os.environ.get('CORS_ORIGINS', '').strip():
+            found.append('CORS_ORIGINS is not set, so the local development origins are allowed. '
+                         'Set it in .env to the address this panel is opened at.')
+        return found
 
 
 config = {

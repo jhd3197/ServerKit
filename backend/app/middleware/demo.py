@@ -33,6 +33,21 @@ def is_demo_mode_active():
         return False
 
 
+# The account /auth/demo-info creates and publishes the password of.
+DEMO_EMAIL = 'demo@demo.local'
+
+
+def is_demo_account(user):
+    """True for the published read-only account, never for a real person's
+    account that happens to be called demo."""
+    return user.email == DEMO_EMAIL and user.role == user.ROLE_VIEWER
+
+
+def is_retired_demo_account(user):
+    """The demo password is public, so the account ends with demo mode."""
+    return is_demo_account(user) and not is_demo_mode_active()
+
+
 def init_demo_mode(app):
     """Register the demo-mode guard. Idempotent (safe to call twice)."""
     if app.extensions.get('serverkit_demo_mode'):

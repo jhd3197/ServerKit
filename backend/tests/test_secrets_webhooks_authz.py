@@ -89,11 +89,15 @@ def test_creating_outside_a_workspace_is_for_admins(client, vault_rbac, url, key
     """Only an admin can open a row that is in no workspace, so a member who
     created one got a 201 for something they could never see again."""
     s = vault_rbac.s
-    resp = client.post(url, json={'name': 'nowhere'}, headers=s.member)
+    resp = client.post(url, json={'name': 'nowhere'}, headers=vault_rbac.ws_owner)
     assert resp.status_code == 400 and 'workspace' in resp.get_json()['error']
     in_ws = client.post(url, json={'name': 'somewhere'},
-                        headers={**s.member, 'X-Workspace-Id': str(s.ws_id)})
+                        headers={**vault_rbac.ws_owner, 'X-Workspace-Id': str(s.ws_id)})
     assert in_ws.status_code == 201 and in_ws.get_json()[key]['workspace_id'] == s.ws_id
+    # Creating takes the role that changing and deleting the row takes.
+    for persona in (s.member, s.viewer):
+        assert client.post(url, json={'name': 'not theirs'}, headers={
+            **persona, 'X-Workspace-Id': str(s.ws_id)}).status_code == 403
     assert client.post(url, json={'name': 'anywhere'}, headers=s.admin).status_code == 201
 
 

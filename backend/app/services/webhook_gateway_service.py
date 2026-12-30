@@ -13,9 +13,16 @@ from app import db
 from app.exceptions import ConflictError, NotFoundError, ValidationError
 from app.models import WebhookEndpoint, WebhookDelivery
 from app.utils import safe_http
+from app.utils.sensitive_data_filter import mask_payload
 from app.utils.slug import unique_slug
 
 logger = logging.getLogger(__name__)
+
+# Kept of requests whose signature did not check out, per endpoint.
+MAX_UNVERIFIED_DELIVERIES = 50
+UNVERIFIED_PREVIEW_BYTES = 2000
+# Same limit as app/api/schemas/event_subscriptions.py.
+MAX_RETRY_COUNT = 20
 
 
 class WebhookGatewayService:
@@ -46,6 +53,15 @@ class WebhookGatewayService:
             default='endpoint',
         )
 
+    @staticmethod
+    def _retry_count(value) -> int:
+        """Each retry holds the thread that is receiving the webhook, so the
+        number is kept to what event subscriptions allow."""
+        try:
+            return max(0, min(int(value or 0), MAX_RETRY_COUNT))
+        except (TypeError, ValueError):
+            raise ValidationError('retry_count must be a number')
+
     @classmethod
     def create_endpoint(cls, name: str, secret: str = None, forward_url: str = None,
                         filter_paths: List[str] = None, retry_count: int = 3,
@@ -57,7 +73,7 @@ class WebhookGatewayService:
             slug=cls._unique_slug(name),
             secret=secret or secrets.token_urlsafe(32),
             forward_url=forward_url,
-            retry_count=retry_count,
+            retry_count=cls._retry_count(retry_count),
             created_by=user_id,
             workspace_id=workspace_id,
         )
@@ -84,7 +100,7 @@ class WebhookGatewayService:
         if filter_paths is not None:
             endpoint.set_filter_paths(filter_paths)
         if retry_count is not None:
-            endpoint.retry_count = retry_count
+            endpoint.retry_count = cls._retry_count(retry_count)
         if is_active is not None:
             endpoint.is_active = is_active
         db.session.commit()
@@ -161,16 +177,22 @@ class WebhookGatewayService:
             # pre-empt that event and get the real delivery dropped as a
             # duplicate. The claimed id stays visible in the saved headers.
             event_id = str(uuid.uuid4())
+            cls._drop_old_unverified(endpoint.id)
         elif WebhookDelivery.query.filter_by(event_id=event_id).first():
             return {'success': True, 'message': 'Duplicate delivery ignored', 'event_id': event_id}, 200
+
+        # Anyone who knows the address can send an unsigned request, so only a
+        # start of it is kept: enough to see what a misconfigured sender posts.
+        stored = payload if signature_valid else payload[:UNVERIFIED_PREVIEW_BYTES]
 
         delivery = WebhookDelivery(
             endpoint_id=endpoint.id,
             event_id=event_id,
-            payload=payload.decode('utf-8', errors='replace') if payload else None,
+            payload=stored.decode('utf-8', errors='replace') if stored else None,
             signature_valid=signature_valid,
         )
-        delivery.set_headers(headers)
+        delivery.set_headers(mask_payload(headers) if signature_valid else
+                             {k: v[:200] for k, v in mask_payload(headers).items()})
         db.session.add(delivery)
         db.session.commit()
 
@@ -212,6 +234,18 @@ class WebhookGatewayService:
         return {'success': True, 'event_id': event_id, 'status': delivery.status}, 200
 
     @classmethod
+    def _drop_old_unverified(cls, endpoint_id: int) -> None:
+        """Make room so unsigned requests never grow the table without end."""
+        keep = (db.session.query(WebhookDelivery.id)
+                .filter_by(endpoint_id=endpoint_id, signature_valid=False)
+                .order_by(WebhookDelivery.id.desc())
+                .limit(MAX_UNVERIFIED_DELIVERIES - 1))
+        (WebhookDelivery.query
+         .filter_by(endpoint_id=endpoint_id, signature_valid=False)
+         .filter(WebhookDelivery.id.notin_([row.id for row in keep]))
+         .delete(synchronize_session=False))
+
+    @classmethod
     def _forward(cls, endpoint: WebhookEndpoint, delivery: WebhookDelivery,
                  payload: bytes, headers: Dict) -> Dict:
         forward_headers = {
@@ -219,7 +253,9 @@ class WebhookGatewayService:
             'X-Webhook-Event-ID': delivery.event_id,
             'X-Webhook-Source': 'serverkit-gateway',
         }
-        for attempt in range(max(1, endpoint.retry_count)):
+        # Clamped here too: rows saved before the limit existed can hold any number.
+        attempts = max(1, cls._retry_count(endpoint.retry_count))
+        for attempt in range(attempts):
             try:
                 resp = safe_http.post(
                     endpoint.forward_url,
@@ -233,7 +269,7 @@ class WebhookGatewayService:
                     'body': resp.text[:1000]
                 }
             except Exception as e:
-                if attempt == max(1, endpoint.retry_count) - 1:
+                if attempt == attempts - 1:
                     return {'success': False, 'error': str(e)}
         return {'success': False, 'error': 'Forward failed'}
 
@@ -254,6 +290,8 @@ class WebhookGatewayService:
         delivery = cls.get_delivery(delivery_id)
         if not delivery:
             raise NotFoundError('Delivery not found')
+        if delivery.signature_valid is False:
+            raise ValidationError('This delivery was not signed correctly, so it cannot be replayed')
         endpoint = delivery.endpoint
         if not endpoint or not endpoint.forward_url:
             raise ValidationError('Endpoint has no forward URL')

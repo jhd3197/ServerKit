@@ -17,6 +17,7 @@ import PackagesTab from '../components/service-detail/PackagesTab';
 import GunicornTab from '../components/service-detail/GunicornTab';
 import CommandsTab from '../components/service-detail/CommandsTab';
 import OverviewTab from '../components/service-detail/OverviewTab';
+import HostAccessCard from '../components/service-detail/HostAccessCard';
 // Container Ops / WAF / Build / Deploy (merged in from the retired
 // ApplicationDetail page) now live under the Settings sub-nav, so they're
 // imported by SettingsTab rather than rendered as top-level tabs here.
@@ -549,6 +550,8 @@ const ServiceDetail = () => {
                     )}
                 </div>
             )}
+
+            <HostAccessCard app={service} onChange={reload} />
 
             <DetailTabs
                 items={availableTabs.map((tab) => ({ id: tab, label: TAB_LABELS[tab] || tab, icon: TAB_ICONS[tab] }))}

@@ -14,7 +14,8 @@ from app.exceptions import field_required
 from flask_jwt_extended import get_jwt_identity, jwt_required
 from flask import jsonify, request
 from app.api.servers import (
-    _agent_failure_status, _get_operable_server, _get_server_for_secret_read, servers_bp)
+    _agent_failure_status, _get_operable_server, _get_server_for_secret_read,
+    _hide_from_readers, servers_bp)
 from app.api._request import json_object
 
 
@@ -49,6 +50,14 @@ def create_terminal_session(server_id):
     return jsonify(result)
 
 
+def _require_session_server(session_id):
+    """An open terminal lasts only as long as the access it was opened with. An
+    unknown session is left to TerminalService, which answers for it."""
+    session = TerminalService.get_session(session_id)
+    if session:
+        _get_operable_server(session['server_id'])
+
+
 @servers_bp.route('/terminal/<session_id>/input', methods=['POST'])
 @developer_required
 def terminal_input(session_id):
@@ -57,6 +66,7 @@ def terminal_input(session_id):
     Body:
         data: Base64-encoded input data
     """
+    _require_session_server(session_id)
     user_id = get_jwt_identity()
     data = json_object()
 
@@ -84,6 +94,7 @@ def terminal_resize(session_id):
         cols: New terminal width
         rows: New terminal height
     """
+    _require_session_server(session_id)
     user_id = get_jwt_identity()
     data = json_object()
 
@@ -166,9 +177,11 @@ def remote_cron_status(server_id):
 @servers_bp.route('/<server_id>/cron/jobs', methods=['GET'])
 @jwt_required()
 def remote_cron_list(server_id):
-    _get_operable_server(server_id)
+    server = _get_operable_server(server_id)
     user_id = get_jwt_identity()
     result = RemoteCronService.list_jobs(server_id, user_id=user_id)
+    if result.get('success'):
+        result = {**result, 'data': _hide_from_readers(server, result.get('data'), {'command', 'raw'})}
     return _agent_result(result)
 
 

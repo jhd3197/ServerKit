@@ -24,6 +24,7 @@ const ApiKeyModal = ({ onClose, onSubmit, createdKey }) => {
     const [tier, setTier] = useState('standard');
     const [expiresAt, setExpiresAt] = useState('');
     const [saving, setSaving] = useState(false);
+    const [error, setError] = useState('');
 
     const fe = useFieldErrors({
         name: name.trim() ? null : t('common.validation.required', 'This field is required.'),
@@ -33,6 +34,7 @@ const ApiKeyModal = ({ onClose, onSubmit, createdKey }) => {
         e.preventDefault();
         if (!fe.attempt()) return;
         setSaving(true);
+        setError('');
         try {
             await onSubmit({
                 name: name.trim(),
@@ -40,6 +42,8 @@ const ApiKeyModal = ({ onClose, onSubmit, createdKey }) => {
                 tier,
                 expires_at: expiresAt || null,
             });
+        } catch (err) {
+            setError(err.message);
         } finally {
             setSaving(false);
         }
@@ -65,6 +69,7 @@ const ApiKeyModal = ({ onClose, onSubmit, createdKey }) => {
         <Modal open={true} onClose={onClose} title={t('app.apiKeyModal.createApiKey', 'Create API key')} className="api-key-modal">
                 <form onSubmit={handleSubmit} noValidate>
                     <div className="modal-body">
+                        {error && <div className="error-message" role="alert">{error}</div>}
                         <FormField label={t('common.labels.name', 'Name')} htmlFor={`${fieldId}-name`} required error={fe.error('name')}>
                             <Input
                                 id={`${fieldId}-name`}

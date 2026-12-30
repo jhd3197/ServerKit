@@ -1,5 +1,6 @@
-"""A read-only (viewer) grant on an app must never see secret env values —
-masking used to be opt-in from the client via ?mask=true."""
+"""A read-only (viewer) grant on an app gets the names of its variables and no
+values. Masking used to be opt-in from the client via ?mask=true, and then
+covered only the variables somebody had marked as secret."""
 import pytest
 
 from factories import headers_for, make_application, make_user
@@ -37,11 +38,12 @@ def test_viewer_never_sees_secret_values(client, shared_app):
         assert SECRET not in resp.get_data(as_text=True), url
 
 
-def test_viewer_still_sees_plain_values(client, shared_app):
+def test_viewer_sees_names_but_no_plain_values(client, shared_app):
     resp = client.get(f"/api/v1/apps/{shared_app['id']}/env",
                       headers=headers_for(shared_app['viewer']))
     values = {v['key']: v['value'] for v in resp.get_json()['env_vars']}
-    assert values['LOG_LEVEL'] == 'info'
+    assert set(values) == {'DB_PASSWORD', 'LOG_LEVEL'}
+    assert values['LOG_LEVEL'] != 'info'
 
 
 @pytest.mark.parametrize('who', ['owner', 'editor'])

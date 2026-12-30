@@ -10,6 +10,13 @@ REQUEST_ID_HEADER = 'X-Request-ID'
 _SAFE_REQUEST_ID = re.compile(r'^[A-Za-z0-9._:-]{1,128}$')
 
 
+def loggable_path():
+    """The request path without the token some webhook and invitation links carry."""
+    path = request.path
+    token = (request.view_args or {}).get('token')
+    return path.replace(str(token), '<token>') if token else path
+
+
 def _new_request_id():
     return secrets.token_hex(16)
 

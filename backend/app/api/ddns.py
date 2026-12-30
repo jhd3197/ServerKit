@@ -17,6 +17,8 @@ def _admin():
 @ddns_bp.route('/hosts', methods=['GET'])
 @jwt_required()
 def list_hosts():
+    if not _admin():
+        return jsonify({'error': 'Admin access required'}), 403
     hosts = DdnsService.list_hosts()
     return jsonify({'hosts': [h.to_dict() for h in hosts]})
 

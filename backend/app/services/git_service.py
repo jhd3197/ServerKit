@@ -3,21 +3,34 @@ import subprocess
 import json
 import hmac
 import hashlib
+import logging
 import secrets
+import shutil
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 from pathlib import Path
 
 from app import paths
 from app.utils.config_store import load_json_config, save_json_config
+from app.utils.secret_files import tighten
 from app.utils.system import run_checked
+from app.services import git_credentials
 from app.utils.git_security import (
+    checkout_argv,
     git_argv,
     git_env,
+    login_args,
+    login_env,
+    outside_link,
+    split_url_credentials,
     validate_clone_path,
     validate_ref_name,
     validate_repo_url,
+    without_url_credentials,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 class GitService:
@@ -30,6 +43,7 @@ class GitService:
     @classmethod
     def get_config(cls) -> Dict:
         """Get deployment configuration."""
+        tighten(cls.DEPLOY_CONFIG)
         return load_json_config(cls.DEPLOY_CONFIG, {
             'apps': {},  # app_id -> deployment config
             'webhook_secret': cls._generate_secret()
@@ -38,7 +52,10 @@ class GitService:
     @classmethod
     def save_config(cls, config: Dict) -> Dict:
         """Save deployment configuration."""
-        return save_json_config(cls.DEPLOY_CONFIG, config)
+        result = save_json_config(cls.DEPLOY_CONFIG, config)
+        # Webhook tokens and deploy scripts. The saver keeps the file's mode.
+        tighten(cls.DEPLOY_CONFIG)
+        return result
 
     @staticmethod
     def _generate_secret() -> str:
@@ -64,6 +81,11 @@ class GitService:
         break every webhook URL already registered with the Git provider.
         Disconnecting removes the config, so reconnecting gets a fresh token.
         """
+        # Previews clone from this URL, so a token in it has to stay usable.
+        public_url, login = split_url_credentials(repo_url)
+        if login and git_credentials.remember(app_path, public_url, login):
+            repo_url = public_url
+
         config = cls.get_config()
         existing = config.get('apps', {}).get(str(app_id)) or {}
 
@@ -113,12 +135,77 @@ class GitService:
         ``subprocess.run(...); x = result.stdout.strip() if result.returncode
         == 0 else None``, which is this function written out by hand each time.
         """
-        result = run_checked(['git', '-C', app_path, *args], timeout=timeout)
+        result = run_checked(checkout_argv(app_path, *args), timeout=timeout, env=git_env())
         return result['output'].strip() if result['success'] else None
 
+    @staticmethod
+    def _others_can_change(app_path: str) -> bool:
+        """Whether somebody who is not an admin can change the app in this
+        checkout. Yes when that cannot be told."""
+        try:
+            from app.models.application import Application
+            from app.services.compose_access_service import ComposeAccessService
+            root = os.path.realpath(app_path)
+            apps = [app for app in Application.query_active().filter(
+                        Application.root_path.isnot(None), Application.server_id.is_(None))
+                    if os.path.realpath(app.root_path) == root]
+            return not apps or any(ComposeAccessService.others_can_change(app) for app in apps)
+        except Exception as exc:  # noqa: BLE001 - the safe answer, not an error
+            logger.debug('could not tell who can change %s: %s', app_path, exc)
+            return True
+
+    @staticmethod
+    def _requested_by_admin() -> bool:
+        """Whether an admin is making the current request; no for a job."""
+        try:
+            from app.middleware.rbac import get_current_user
+            user = get_current_user()
+            return bool(user and user.is_admin)
+        except Exception:  # noqa: BLE001 - no request, or nobody signed in
+            return False
+
     @classmethod
-    def clone_repository(cls, app_path: str, repo_url: str, branch: str = 'main') -> Dict:
-        """Clone a Git repository."""
+    def checked_revision(cls, app_path: str, revision: str,
+                         check_links: Optional[bool] = None) -> Tuple[str, Optional[str]]:
+        """``(what to check out, why not)`` for moving a checkout to *revision*.
+
+        Docker follows a link when it mounts a folder of the checkout, and so
+        does every reader in the panel, as root. So where somebody who is not
+        an admin can change the app, a commit with a link that leads out of the
+        checkout is refused before it is written to disk. The answer is the
+        commit that was read: a branch can move between the two steps.
+        """
+        if check_links is None:
+            check_links = cls._others_can_change(app_path)
+        if not check_links:
+            return revision, None
+        try:
+            commit = cls._git_out(app_path, 'rev-parse', '--verify', f'{revision}^{{commit}}')
+            link = outside_link(app_path, commit or revision)
+        except ValueError as exc:
+            return revision, f'Could not read the commit: {exc}'
+        if link:
+            shown = ''.join(c if c.isprintable() else '?' for c in link)
+            return revision, (f'The repository has a link that leads out of its folder: {shown}. '
+                              'Remove it from the repository and deploy again.')
+        return commit or revision, None
+
+    @classmethod
+    def clone_repository(cls, app_path: str, repo_url: str, branch: str = 'main',
+                         remember_login: bool = True,
+                         check_links: Optional[bool] = None) -> Dict:
+        """Clone a Git repository.
+
+        A token in *repo_url* is used for this clone and never written to the
+        checkout. It is stored for later pulls unless *remember_login* is off,
+        which is for a clone that is thrown away.
+
+        *check_links* refuses a commit with a link out of the checkout (see
+        checked_revision). Left out, it is on unless an admin is asking: the
+        app this clone is for usually does not exist yet.
+        """
+        if check_links is None:
+            check_links = not cls._requested_by_admin()
         # GHSA-8vx6-432p-h62q: repo_url and app_path are user-controlled on
         # several routes. Validate both and terminate options with '--' — the
         # terminator is load-bearing: protocol pinning alone does not stop
@@ -138,13 +225,28 @@ class GitService:
             if os.path.exists(app_path):
                 return {'success': False, 'error': 'Directory already exists'}
 
-            cmd = git_argv('clone')
+            public_url, login = split_url_credentials(repo_url)
+            cmd = git_argv(*login_args(public_url, login), 'clone')
+            if check_links:
+                cmd.append('--no-checkout')
             if branch:
                 cmd.extend(['--branch', branch, '--single-branch'])
-            cmd.extend(['--', repo_url, app_path])
-            result = run_checked(cmd, timeout=300, env=git_env())
+            cmd.extend(['--', public_url, app_path])
+            result = run_checked(cmd, timeout=300, env=login_env(login))
+
+            if result['success'] and check_links:
+                commit, refused = cls.checked_revision(app_path, 'HEAD', check_links=True)
+                if not refused:
+                    result = run_checked(checkout_argv(app_path, 'reset', '--hard', commit),
+                                         timeout=300, env=git_env())
+                    refused = result['error']
+                if refused:
+                    shutil.rmtree(app_path, ignore_errors=True)
+                    return {'success': False, 'error': refused, 'refused': True}
 
             if result['success']:
+                if remember_login:
+                    git_credentials.remember(app_path, public_url, login)
                 return {
                     'success': True,
                     'message': f'Repository cloned to {app_path}',
@@ -175,14 +277,18 @@ class GitService:
             # Fetch that branch by explicit refspec: imports clone with
             # --single-branch, so `fetch --all` never brought in a branch the
             # app was switched to later, and the reset below failed.
-            fetch_cmd = git_argv('-C', app_path, 'fetch', 'origin',
-                                 f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
-            fetched = run_checked(fetch_cmd, timeout=60, env=git_env())
+            fetch_cmd, fetch_env = git_credentials.remote_command(
+                app_path, 'fetch', '--no-recurse-submodules', 'origin',
+                f'+refs/heads/{branch}:refs/remotes/origin/{branch}')
+            fetched = run_checked(fetch_cmd, timeout=60, env=fetch_env)
             if not fetched['success']:
                 return {'success': False, 'error': fetched['error'] or f'Could not fetch {branch}'}
 
             # Reset to remote branch (force pull)
-            reset_cmd = git_argv('-C', app_path, 'reset', '--hard', f'origin/{branch}')
+            commit, refused = cls.checked_revision(app_path, f'origin/{branch}')
+            if refused:
+                return {'success': False, 'error': refused}
+            reset_cmd = checkout_argv(app_path, 'reset', '--hard', commit)
             result = run_checked(reset_cmd, timeout=60, env=git_env())
 
             if result['success']:
@@ -338,6 +444,18 @@ class GitService:
             return {'success': False, 'error': str(e)}
 
     @classmethod
+    def webhook_token_matches(cls, app_id: int, token: str) -> bool:
+        """Whether ``token`` is the one in this service's webhook URL."""
+        app_config = cls.get_app_config(app_id)
+        if not app_config:
+            return False
+        # Constant-time, and never a match when either side is missing —
+        # `None != None` let a tokenless request through for a tokenless app.
+        expected = app_config.get('webhook_token')
+        return bool(isinstance(token, str) and isinstance(expected, str) and token and expected
+                    and hmac.compare_digest(token.encode(), expected.encode()))
+
+    @classmethod
     def verify_webhook(cls, app_id: int, token: str,
                       signature: str = None, payload: bytes = None,
                       provider: str = 'github') -> bool:
@@ -345,15 +463,7 @@ class GitService:
 
         Supports GitHub, GitLab, and Bitbucket signature verification.
         """
-        app_config = cls.get_app_config(app_id)
-        if not app_config:
-            return False
-
-        # Constant-time, and never a match when either side is missing —
-        # `None != None` let a tokenless request through for a tokenless app.
-        expected = app_config.get('webhook_token')
-        if not (isinstance(token, str) and isinstance(expected, str) and token and expected
-                and hmac.compare_digest(token.encode(), expected.encode())):
+        if not cls.webhook_token_matches(app_id, token):
             return False
 
         # If signature provided, verify based on provider
@@ -364,16 +474,16 @@ class GitService:
             if provider == 'github':
                 # GitHub: X-Hub-Signature-256 header with sha256=<hex>
                 expected = 'sha256=' + hmac.new(secret, payload, hashlib.sha256).hexdigest()
-                return hmac.compare_digest(signature, expected)
+                return hmac.compare_digest(signature.encode(), expected.encode())
 
             elif provider == 'gitlab':
                 # GitLab: X-Gitlab-Token header contains the secret directly
-                return hmac.compare_digest(signature, config.get('webhook_secret', ''))
+                return hmac.compare_digest(signature.encode(), secret)
 
             elif provider == 'bitbucket':
                 # Bitbucket: X-Hub-Signature header with sha256=<hex> (similar to GitHub)
                 expected = 'sha256=' + hmac.new(secret, payload, hashlib.sha256).hexdigest()
-                return hmac.compare_digest(signature, expected)
+                return hmac.compare_digest(signature.encode(), expected.encode())
 
         return True
 
@@ -385,12 +495,14 @@ class GitService:
 
         try:
             # Fetch latest from remote
-            run_checked(['git', '-C', app_path, 'fetch', '--all', '--prune'], timeout=60)
+            fetch_cmd, fetch_env = git_credentials.remote_command(
+                app_path, 'fetch', '--no-recurse-submodules', '--all', '--prune')
+            run_checked(fetch_cmd, timeout=60, env=fetch_env)
 
             # Get remote branches
             result = run_checked(
-                ['git', '-C', app_path, 'branch', '-r', '--format=%(refname:short)'],
-                timeout=30)
+                checkout_argv(app_path, 'branch', '-r', '--format=%(refname:short)'),
+                timeout=30, env=git_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -428,8 +540,9 @@ class GitService:
             return {'success': False, 'error': url_error}
 
         try:
-            cmd = git_argv('ls-remote', '--heads', '--', repo_url)
-            result = run_checked(cmd, timeout=30, env=git_env())
+            public_url, login = split_url_credentials(repo_url)
+            cmd = git_argv(*login_args(public_url, login), 'ls-remote', '--heads', '--', public_url)
+            result = run_checked(cmd, timeout=30, env=login_env(login))
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -560,8 +673,11 @@ class GitService:
             porcelain = cls._git_out(app_path, 'status', '--porcelain') or ''
             changes = porcelain.split('\n') if porcelain else []
 
-            # Remote URL
+            # Remote URL, after moving a token an older clone left in it.
+            git_credentials.clean_origin(app_path)
             remote_url = cls._git_out(app_path, 'remote', 'get-url', 'origin')
+            if remote_url:
+                remote_url = without_url_credentials(remote_url)
 
             # Behind/ahead of remote
             counts = cls._git_out(app_path, 'rev-list', '--left-right', '--count',

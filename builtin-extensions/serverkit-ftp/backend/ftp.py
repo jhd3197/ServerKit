@@ -37,7 +37,7 @@ def control_service(action):
 
 
 @ftp_bp.route('/config', methods=['GET'])
-@viewer_required
+@admin_required
 def get_config():
     """Get FTP server configuration."""
     service = request.args.get('service')  # Optional
@@ -71,7 +71,7 @@ def update_config():
 
 
 @ftp_bp.route('/users', methods=['GET'])
-@viewer_required
+@admin_required
 def list_users():
     """List FTP users."""
     result = FTPService.list_users()
@@ -153,7 +153,7 @@ def toggle_user(username):
 
 
 @ftp_bp.route('/connections', methods=['GET'])
-@viewer_required
+@admin_required
 def get_connections():
     """Get active FTP connections."""
     result = FTPService.get_connections()
@@ -175,10 +175,10 @@ def disconnect_user(pid):
 
 
 @ftp_bp.route('/logs', methods=['GET'])
-@viewer_required
+@admin_required
 def get_logs():
     """Get FTP server logs."""
-    lines = request.args.get('lines', 100, type=int)
+    lines = max(1, min(request.args.get('lines', 100, type=int), 5000))
 
     result = FTPService.get_logs(lines)
 

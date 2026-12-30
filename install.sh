@@ -756,7 +756,16 @@ locate_python() {
 }
 
 build_python_from_source() {
-    local ver="3.12.8" src="/tmp/Python-3.12.8"
+    # The sum python.org publishes for this exact file, in
+    # https://www.python.org/ftp/python/3.12.8/Python-3.12.8.tgz.spdx.json.
+    # Change both together.
+    local ver="3.12.8"
+    local sum="5978435c479a376648cb02854df3b892ace9ed7d32b1fead652712bee9d03a45"
+    # A private folder: with fixed names in /tmp any local user could swap the
+    # sources while root builds them.
+    local work log
+    work="$(mktemp -d)" || { warn "Could not create a build folder."; return 1; }
+    log="$work/build.log"
 
     # Every step is checked and the real error is shown. The old version piped
     # each command to `tail -1` and ignored the status, so a failed configure
@@ -766,28 +775,35 @@ build_python_from_source() {
     # No --enable-optimizations: PGO triples-to-quadruples the build (20+ min on
     # a small VPS) to buy runtime speed a control panel never notices. This is a
     # last-resort path; finishing matters more than a faster interpreter.
+    #
+    # `|| exit 1` on every step: the caller runs this inside an `if`, where bash
+    # ignores `set -e`.
     (
-        set -e
-        cd /tmp
+        cd "$work" || exit 1
         step "Downloading Python $ver source..."
-        wget -q "https://www.python.org/ftp/python/$ver/Python-$ver.tgz"
-        tar xzf "Python-$ver.tgz"
-        cd "Python-$ver"
+        wget -nv "https://www.python.org/ftp/python/$ver/Python-$ver.tgz" >> "$log" 2>&1 || exit 1
+        if ! printf '%s  %s\n' "$sum" "Python-$ver.tgz" | sha256sum -c - >> "$log" 2>&1; then
+            echo "Python-$ver.tgz does not match the checksum python.org publishes." >> "$log"
+            exit 1
+        fi
+        tar xzf "Python-$ver.tgz" >> "$log" 2>&1 || exit 1
+        cd "Python-$ver" || exit 1
         step "Configuring Python $ver (this takes a few minutes)..."
-        ./configure --prefix=/usr/local > /tmp/python-build.log 2>&1
+        ./configure --prefix=/usr/local >> "$log" 2>&1 || exit 1
         step "Compiling Python $ver..."
-        make -j"$(nproc)" >> /tmp/python-build.log 2>&1
-        make altinstall >> /tmp/python-build.log 2>&1
+        make -j"$(nproc)" >> "$log" 2>&1 || exit 1
+        make altinstall >> "$log" 2>&1 || exit 1
     )
     local rc=$?
-    rm -rf "$src" "/tmp/Python-$ver.tgz"
+    rm -rf "$work/Python-$ver" "$work/Python-$ver.tgz"
 
     if [ "$rc" != "0" ]; then
         warn "Building Python $ver failed. Last 20 lines:"
-        tail -20 /tmp/python-build.log 2>/dev/null | sed 's/^/    /' >&2
-        warn "Full log: /tmp/python-build.log"
+        tail -20 "$log" 2>/dev/null | sed 's/^/    /' >&2
+        warn "Full log: $log"
         return 1
     fi
+    rm -rf "$work"
 
     # A source build silently omits modules whose headers were missing at
     # configure time. No ssl means every HTTPS fetch dies; no sqlite3 means the
@@ -1035,13 +1051,12 @@ provision_docker() {
             # otherwise execute half a script. Warn-and-continue on failure,
             # falling back to the distro package (docker.io on Debian). (I13)
             local dget drc=0
-            dget="$(mktemp 2>/dev/null)" || dget="/tmp/serverkit-get-docker.sh"
-            if curl -fsSL --retry 3 https://get.docker.com -o "$dget"; then
+            if dget="$(mktemp 2>/dev/null)" && curl -fsSL --retry 3 https://get.docker.com -o "$dget"; then
                 sh "$dget" || drc=$?
             else
                 drc=1
             fi
-            rm -f "$dget" 2>/dev/null || true
+            [ -z "$dget" ] || rm -f "$dget" 2>/dev/null || true
             if [ "$drc" -ne 0 ]; then
                 warn "The get.docker.com install script failed — trying the distro package instead."
                 pkg_add docker.io docker-compose-v2
@@ -1223,7 +1238,7 @@ resolve_release_tag() {
 fetch_release() {
     phase "Downloading Pre-built Release"
 
-    local tag tarball tmp_dir unpacked
+    local tag tarball tmp_dir unpacked dl_dir=""
 
     if [ -n "$SERVERKIT_OFFLINE_TARBALL" ]; then
         [ -f "$SERVERKIT_OFFLINE_TARBALL" ] || halt "Offline tarball not found: $SERVERKIT_OFFLINE_TARBALL"
@@ -1250,17 +1265,26 @@ fetch_release() {
             base="https://github.com/${GITHUB_REPO}/releases/download/${tag}"
         fi
 
-        tarball="/tmp/serverkit-${tag}-linux-${DL_ARCH}.tar.gz"
+        # A private folder: with fixed names in /tmp any local user could swap
+        # the tarball between the checksum and the unpacking.
+        if ! dl_dir="$(mktemp -d)"; then
+            warn "Could not create a download folder. Falling back to source."
+            INSTALL_FROM_RELEASE=0
+            return 1
+        fi
+        tarball="$dl_dir/serverkit-${tag}-linux-${DL_ARCH}.tar.gz"
         step "Fetching release tarball (${DL_ARCH})..."
         if ! curl -sfL "${base}/serverkit-${tag}-linux-${DL_ARCH}.tar.gz" -o "$tarball"; then
             warn "No release tarball for this platform — falling back to source."
+            rm -rf "$dl_dir"
             INSTALL_FROM_RELEASE=0
             return 1
         fi
 
         step "Verifying checksum..."
-        if curl -sfL "${base}/checksums.txt" -o "/tmp/serverkit-checksums-${tag}.txt"; then
-            if ! (cd /tmp && sha256sum -c <(grep "serverkit-${tag}-linux-${DL_ARCH}.tar.gz" "serverkit-checksums-${tag}.txt") >/dev/null 2>&1); then
+        if curl -sfL "${base}/checksums.txt" -o "$dl_dir/checksums.txt"; then
+            if ! (cd "$dl_dir" && sha256sum -c <(grep "serverkit-${tag}-linux-${DL_ARCH}.tar.gz" checksums.txt) >/dev/null 2>&1); then
+                rm -rf "$dl_dir"
                 halt "Checksum verification failed for release tarball."
             fi
             good "Checksum verified"
@@ -1270,7 +1294,7 @@ fetch_release() {
             # Every release publishes checksums.txt; without it the tarball
             # cannot be trusted, so build from source instead.
             warn "Could not download checksums.txt — not installing an unverified release; falling back to source."
-            rm -f "$tarball"
+            rm -rf "$dl_dir"
             INSTALL_FROM_RELEASE=0
             return 1
         fi
@@ -1282,10 +1306,12 @@ fetch_release() {
     # source fallback, not "succeed" into a half-written tree. (I16)
     if ! tar xzf "$tarball" -C "$tmp_dir"; then
         warn "Could not unpack the release tarball (corrupt download or disk full) — falling back to source."
-        rm -rf "$tmp_dir"
+        rm -rf "$tmp_dir" ${dl_dir:+"$dl_dir"}
         INSTALL_FROM_RELEASE=0
         return 1
     fi
+
+    [ -z "$dl_dir" ] || rm -rf "$dl_dir"
 
     unpacked="$tmp_dir/serverkit"
     [ ! -d "$unpacked" ] && unpacked="$tmp_dir/opt/serverkit"
@@ -1664,7 +1690,9 @@ PROXYEOF
         warn "Leaving TRUST_PROXY_HEADERS off: X-Forwarded-For would be client-forgeable."
     fi
 
-    cat > "$INSTALL_DIR/.env" <<EOF
+    # The umask, not only the chmod below: the keys must never be readable by
+    # others, not even for the moment between the two.
+    ( umask 077; cat > "$INSTALL_DIR/.env" ) <<EOF
 # ServerKit Configuration
 # Generated on $(date)
 

@@ -124,7 +124,7 @@ def test_overview_and_list_hide_foreign_servers(client, setup):
 def test_update_server_validates_allowed_ips(client, setup):
     resp = client.put(f"/api/v1/servers/{setup['server']}",
                       json={'allowed_ips': ['not-an-ip']},
-                      headers=headers_for(setup['member']))
+                      headers=headers_for(setup['admin']))
     assert resp.status_code == 400
 
 

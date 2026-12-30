@@ -1,8 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from 'react';
 import usePersistentState from '@/hooks/usePersistentState';
 import { STORAGE, parseExpanded, serializeExpanded } from '../preferences';
-import { TREE_ROOTS } from '../fileTypes';
-export default function useFileTree({ fileApi, currentPath }) {
+export default function useFileTree({ fileApi, currentPath, roots }) {
     // ─── folder tree state ───────────────────────────────
     const [treeExpanded, setTreeExpanded] = usePersistentState(
         STORAGE.expanded,
@@ -105,7 +104,7 @@ export default function useFileTree({ fileApi, currentPath }) {
             ancestors.push(acc);
         }
         ancestors.forEach((a) => {
-            const isUnderRoot = TREE_ROOTS.some(
+            const isUnderRoot = roots.some(
                 (r) => a === r.path || a.startsWith(r.path + '/') || r.path.startsWith(a + '/'),
             );
             if (isUnderRoot && !treeExpanded.has(a) && a !== currentPath) {

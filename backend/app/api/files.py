@@ -2,8 +2,8 @@
 
 from flask import Blueprint, request, jsonify, send_file
 from app.error_reporting import unexpected_response
-from app.exceptions import NotFoundError, PermissionDeniedError, ValidationError, permission_denied
-from ..middleware.rbac import permission_required
+from app.exceptions import ApplicationError, NotFoundError, PermissionDeniedError, ValidationError, permission_denied
+from ..middleware.rbac import admin_required, permission_required
 from ..services.file_service import FileService
 from ..services.storage_provider_service import StorageProviderService
 from app.api._request import json_object
@@ -294,11 +294,15 @@ def download_file():
     if os.path.isdir(path):
         return jsonify({'error': 'Cannot download directory'}), 400
 
-    return send_file(
-        path,
+    with FileService.pinned(path, write=False) as real:
+        handle = FileService.open_file(real, 'rb')
+    response = send_file(
+        handle,
         as_attachment=True,
         download_name=os.path.basename(path)
     )
+    response.content_length = os.fstat(handle.fileno()).st_size
+    return response
 
 
 @files_bp.route('/upload', methods=['POST'])
@@ -348,7 +352,8 @@ def upload_file():
             os.makedirs(parent)
 
         # Save file
-        file.save(full_path)
+        with FileService.pinned(full_path) as real, FileService.open_file(real, 'wb') as out:
+            file.save(out)
 
         return jsonify({
             'success': True,
@@ -358,14 +363,20 @@ def upload_file():
 
     except PermissionError:
         return jsonify({'error': 'Permission denied'}), 403
+    except ApplicationError:
+        raise
     except Exception as e:  # noqa: BLE001 - reported, not swallowed
         return unexpected_response(e)
 
 
 # ── S3 / object-storage browser (reuses the configured backup storage creds) ──
+#
+# Admin only, like the Backups API: these credentials open the whole bucket, so a
+# files permission here would hand every backup to viewers and let developers
+# overwrite or delete them.
 
 @files_bp.route('/s3/browse', methods=['GET'])
-@permission_required('files', 'read')
+@admin_required
 def s3_browse():
     """List a bucket prefix in the same entry shape as the local browser."""
     path = request.args.get('path', '/')
@@ -374,7 +385,7 @@ def s3_browse():
 
 
 @files_bp.route('/s3/read', methods=['GET'])
-@permission_required('files', 'read')
+@admin_required
 def s3_read():
     """Read a text object for in-app editing."""
     path = request.args.get('path')
@@ -385,7 +396,7 @@ def s3_read():
 
 
 @files_bp.route('/s3/write', methods=['POST'])
-@permission_required('files', 'write')
+@admin_required
 def s3_write():
     """Write (create or overwrite) an object from text content."""
     data = json_object()
@@ -400,7 +411,7 @@ def s3_write():
 
 
 @files_bp.route('/s3/delete', methods=['DELETE'])
-@permission_required('files', 'write')
+@admin_required
 def s3_delete():
     """Delete an object (or every object beneath a prefix)."""
     path = request.args.get('path')
@@ -411,7 +422,7 @@ def s3_delete():
 
 
 @files_bp.route('/s3/download-url', methods=['GET'])
-@permission_required('files', 'read')
+@admin_required
 def s3_download_url():
     """Return a short-lived presigned URL the browser can download directly."""
     path = request.args.get('path')
@@ -422,7 +433,7 @@ def s3_download_url():
 
 
 @files_bp.route('/s3/upload', methods=['POST'])
-@permission_required('files', 'write')
+@admin_required
 def s3_upload():
     """Upload a file into the bucket at the given prefix."""
     if 'file' not in request.files:

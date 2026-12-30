@@ -333,13 +333,15 @@ def test_synchronous_preview_update_clears_previous_queued_job(host, client, mon
 def test_source_checkout_is_pinned_and_removes_git_credentials(tmp_path, monkeypatch):
     calls = []
     target = tmp_path / 'checkout'
-    def clone(path, url, branch):
+    def clone(path, url, branch, remember_login, check_links):
+        assert remember_login is False and check_links is True
         (target / '.git').mkdir(parents=True)
         (target / '.git' / 'config').write_text('credential')
         calls.append(('clone', path, url, branch))
         return {'success': True}
     monkeypatch.setattr(source.GitService, 'clone_repository', clone)
     monkeypatch.setattr(source, 'run_checked', lambda argv, **kw: calls.append(argv) or {'success': True})
+    monkeypatch.setattr(source.GitService, 'checked_revision', lambda path, sha, check_links: (sha, None))
     source.prepare(None, SimpleNamespace(**PR), target, 'https://example.test/repo.git')
     assert any('--is-ancestor' in call and SHA in call for call in calls)
     assert any('--detach' in call and SHA in call for call in calls)

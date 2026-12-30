@@ -11,10 +11,11 @@ import json
 import shutil
 import subprocess
 
-from app.utils.system import run_checked
+from app.utils.system import app_process_env, run_checked
 from typing import Dict
 from app.services.template_service import TemplateService
 from app import paths
+from app.utils.secret_files import write_secret_file
 
 
 class EnvironmentDockerService:
@@ -139,9 +140,7 @@ networks:
             }
 
             env_path = os.path.join(env_dir, '.env')
-            with open(env_path, 'w') as f:
-                for key, value in env_vars.items():
-                    f.write(f'{key}={value}\n')
+            write_secret_file(env_path, ''.join(f'{key}={value}\n' for key, value in env_vars.items()))
 
             return {
                 'success': True,
@@ -167,7 +166,7 @@ networks:
         """
         try:
             result = run_checked(
-                ['docker', 'compose', '-f', compose_path, 'up', '-d'], timeout=120)
+                ['docker', 'compose', '-f', compose_path, 'up', '-d'], timeout=120, env=app_process_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -191,7 +190,7 @@ networks:
         """
         try:
             result = run_checked(
-                ['docker', 'compose', '-f', compose_path, 'down'], timeout=60)
+                ['docker', 'compose', '-f', compose_path, 'down'], timeout=60, env=app_process_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -235,7 +234,7 @@ networks:
             if remove_volumes:
                 cmd.append('-v')
 
-            result = run_checked(cmd, timeout=60)
+            result = run_checked(cmd, timeout=60, env=app_process_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -265,7 +264,7 @@ networks:
         try:
             result = run_checked(
                 ['docker', 'compose', '-f', compose_path, 'ps', '--format', 'json'],
-                timeout=30)
+                timeout=30, env=app_process_env())
 
             if not result['success']:
                 return {'success': False, 'running': False, 'error': result['error']}
@@ -312,7 +311,7 @@ networks:
         try:
             result = run_checked(
                 ['docker', 'compose', '-f', compose_path, 'logs', '--tail', str(lines),
-                 service], timeout=30)
+                 service], timeout=30, env=app_process_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error']}
@@ -339,7 +338,7 @@ networks:
         try:
             result = run_checked(
                 ['docker', 'compose', '-f', compose_path, 'exec', '-T', service]
-                + command.split(), timeout=120)
+                + command.split(), timeout=120, env=app_process_env())
 
             if not result['success']:
                 return {'success': False, 'error': result['error'],

@@ -4,6 +4,7 @@ from copy import deepcopy
 
 import pytest
 
+from app.utils.sensitive_data_filter import MASK
 from factories import headers_for, make_application, make_server, make_user
 
 
@@ -87,21 +88,25 @@ def test_route_authentication_boundaries(client, db_session, memory_surface):
     ).status_code == 403
 
 
-def test_local_operational_reads_require_developer(
+def test_local_operational_points_require_admin(
         client, db_session, memory_surface):
     point = _capture('test_surface', 'local', {'mode': 'saved'},
                      adapter=memory_surface)
-    viewer = make_user(db_session, role='viewer')
-    headers = headers_for(viewer)
-
-    for path in (
-        '/api/v1/restore-points?scope_type=test_surface&scope_id=local',
-        f'/api/v1/restore-points/{point.id}',
-        f'/api/v1/restore-points/{point.id}/diff',
-    ):
-        response = client.get(path, headers=headers)
-        assert response.status_code == 403, path
-        assert response.get_json()['code'] == 'permission_denied'
+    for role in ('viewer', 'developer'):
+        headers = headers_for(make_user(db_session, role=role))
+        for path in (
+            '/api/v1/restore-points?scope_type=test_surface&scope_id=local',
+            f'/api/v1/restore-points/{point.id}',
+            f'/api/v1/restore-points/{point.id}/diff',
+        ):
+            response = client.get(path, headers=headers)
+            assert response.status_code == 403, path
+            assert response.get_json()['code'] == 'permission_denied'
+        for action in ('preview', 'restore'):
+            assert client.post(f'/api/v1/restore-points/{point.id}/{action}',
+                               headers=headers).status_code == 403
+        listed = client.get('/api/v1/restore-points', headers=headers)
+        assert listed.get_json()['restore_points'] == []
 
 
 def test_list_is_grant_filtered_before_limit_and_detail_includes_payload(
@@ -145,6 +150,12 @@ def test_list_is_grant_filtered_before_limit_and_detail_includes_payload(
     )
     assert response.status_code == 200
     assert response.get_json()['restore_point']['payload'] == {
+        'env': {'VISIBLE': {'value': MASK}},
+    }
+    diff = client.get(f'/api/v1/restore-points/{own_point.id}/diff', headers=headers_for(viewer))
+    assert diff.status_code == 200 and '"yes"' not in diff.get_data(as_text=True)
+    response = client.get(f'/api/v1/restore-points/{own_point.id}', headers=headers_for(owner))
+    assert response.get_json()['restore_point']['payload'] == {
         'env': {'VISIBLE': {'value': 'yes'}},
     }
 
@@ -155,7 +166,7 @@ def test_list_is_grant_filtered_before_limit_and_detail_includes_payload(
     assert denied.status_code == 403
 
 
-def test_broad_and_server_lists_union_ops_with_authorized_env_points(
+def test_broad_and_server_lists_hold_only_authorized_points(
         client, db_session, monkeypatch, memory_surface):
     from app.services import restore_point_service
 
@@ -188,17 +199,22 @@ def test_broad_and_server_lists_union_ops_with_authorized_env_points(
     headers = headers_for(developer)
     broad = client.get('/api/v1/restore-points', headers=headers)
     assert broad.status_code == 200
-    assert {row['id'] for row in broad.get_json()['restore_points']} == {
-        own.id, operational.id,
-    }
+    assert {row['id'] for row in broad.get_json()['restore_points']} == {own.id}
 
     server_list = client.get(
         f'/api/v1/restore-points?server_id={server.id}', headers=headers,
     )
     assert server_list.status_code == 200
     ids = {row['id'] for row in server_list.get_json()['restore_points']}
-    assert ids == {own.id, operational.id}
-    assert foreign.id not in ids
+    assert ids == {own.id}
+
+    admin_list = client.get(
+        f'/api/v1/restore-points?server_id={server.id}',
+        headers=headers_for(make_user(db_session, role='admin')),
+    )
+    assert {row['id'] for row in admin_list.get_json()['restore_points']} == {
+        own.id, foreign.id, operational.id,
+    }
 
 
 def test_manual_env_quicksave_derives_server_and_rejects_client_stamp(
@@ -244,9 +260,9 @@ def test_manual_capture_validation_and_failure_are_typed(
         client, db_session, monkeypatch, memory_surface):
     from app.services import restore_point_service
 
-    developer = make_user(db_session, role='developer')
-    application = make_application(db_session, user_id=developer.id)
-    headers = headers_for(developer)
+    admin = make_user(db_session, role='admin')
+    application = make_application(db_session, user_id=admin.id)
+    headers = headers_for(admin)
 
     unsupported = client.post(
         '/api/v1/restore-points', headers=headers,
@@ -276,8 +292,8 @@ def test_manual_capture_validation_and_failure_are_typed(
 
 def test_diff_contract_default_explicit_and_cross_scope_error(
         client, db_session, memory_surface):
-    developer = make_user(db_session, role='developer')
-    headers = headers_for(developer)
+    admin = make_user(db_session, role='admin')
+    headers = headers_for(admin)
     first = _capture('test_surface', 'one', {'mode': 'one'},
                      adapter=memory_surface)
     second = _capture('test_surface', 'one', {'mode': 'two'},
@@ -320,11 +336,11 @@ def test_preview_and_restore_lifecycle_contract(
         client, db_session, memory_surface):
     from app.models import RestorePoint
 
-    developer = make_user(db_session, role='developer')
+    admin = make_user(db_session, role='admin')
     point = _capture('test_surface', 'local', {'mode': 'saved'},
                      adapter=memory_surface)
     memory_surface.state = {'mode': 'drifted'}
-    headers = headers_for(developer)
+    headers = headers_for(admin)
 
     preview = client.post(
         f'/api/v1/restore-points/{point.id}/preview', headers=headers,
@@ -344,14 +360,14 @@ def test_preview_and_restore_lifecycle_contract(
     assert restored.status_code == 200
     assert restored.get_json() == {'success': True, 'scope_id': 'local'}
     assert memory_surface.state == {'mode': 'saved'}
-    assert memory_surface.restore_calls[-1]['actor_id'] == developer.id
+    assert memory_surface.restore_calls[-1]['actor_id'] == admin.id
     assert RestorePoint.query.count() == count_before + 1
 
 
 def test_restore_refusal_and_adapter_failure_use_typed_errors(
         client, db_session, memory_surface):
-    developer = make_user(db_session, role='developer')
-    headers = headers_for(developer)
+    admin = make_user(db_session, role='admin')
+    headers = headers_for(admin)
     point = _capture('test_surface', 'local', {'mode': 'saved'},
                      adapter=memory_surface)
     memory_surface.state = {'mode': 'drifted'}

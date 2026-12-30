@@ -367,7 +367,7 @@ export default function Monitors() {
                     <span className="mon-ico"><Globe size={15} /></span>
                     <div className="mon-namecell">
                         <div className="mon-namecell__name">{m.name}</div>
-                        <div className="mon-namecell__target">{m.check_target || t('app.monitors.boundSite', 'bound site')}</div>
+                        <div className="mon-namecell__target">{m.check_target || (m.wordpress_site_id ? t('app.monitors.boundSite', 'bound site') : m.check_type)}</div>
                     </div>
                 </div>
             ),

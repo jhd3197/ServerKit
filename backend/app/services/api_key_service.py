@@ -43,6 +43,10 @@ class ApiKeyService:
             return None
         if not api_key.is_valid():
             return None
+        # Turning an account off turns its keys off with it. Routes behind
+        # auth_required() alone never look at the owner again.
+        if not api_key.user or not api_key.user.is_active:
+            return None
 
         return api_key
 
@@ -92,9 +96,13 @@ class ApiKeyService:
 
     @staticmethod
     def rotate_key(key_id, user_id):
-        """Rotate an API key: revoke old, create new with same config."""
+        """Rotate an API key: revoke old, create new with same config.
+
+        Only a live key rotates: the copy of a revoked or expired one would
+        bring its access back.
+        """
         old_key = ApiKey.query.filter_by(id=key_id, user_id=user_id).first()
-        if not old_key:
+        if not old_key or not old_key.is_valid():
             return None, None
 
         # Capture config before revoking

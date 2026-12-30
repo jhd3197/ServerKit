@@ -203,6 +203,13 @@ class User(JsonColumnMixin, db.Model):
         feature_perms = perms.get(feature, {})
         return feature_perms.get(level, False)
 
+    def is_switched_off(self, feature, level='read'):
+        """True when an admin took this away from the person: their role has it
+        and their custom permissions do not."""
+        template = self.ROLE_PERMISSION_TEMPLATES.get(self.role, {})
+        return (template.get(feature, {}).get(level, False)
+                and not self.has_permission(feature, level))
+
     def get_sidebar_config(self):
         """Return sidebar config dict, or default."""
         return self._json_read('sidebar_config',

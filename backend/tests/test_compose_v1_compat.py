@@ -53,7 +53,7 @@ def _capture_cmd(monkeypatch):
         return proc
 
     monkeypatch.setattr('subprocess.Popen', _popen)
-    monkeypatch.setattr(DockerService, '_compose_cmd_with_overlay',
+    monkeypatch.setattr(DockerService, '_compose_start_cmd',
                         classmethod(lambda cls, path, compose_file=None:
                                     cls._get_compose_cmd() + ['-f', 'docker-compose.yml']))
     DockerService.compose_up_streaming('/srv/app', lambda line: None)

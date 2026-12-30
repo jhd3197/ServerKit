@@ -2,7 +2,6 @@ import { useState, useEffect, useMemo } from 'react';
 import { Globe, Boxes, SlidersHorizontal, FileText, Home } from 'lucide-react';
 import { api } from '@/services/api';
 import { useAuth } from '@/contexts/useAuth';
-import { isAdminOnlyRoot } from '../fileTypes';
 // Demo rail shortcuts (Quick access) — one-click jumps to the paths people
 // actually visit on a ServerKit host. "Stack" starts at the default install
 // location and is re-pointed from /system/version's install_dir, so a custom
@@ -116,7 +115,9 @@ export default function useFileTargets({ target, isRemote, t }) {
                 return q;
             });
         }
-        return QUICK_ACCESS.filter((q) => isAdmin || !isAdminOnlyRoot(q)).map((q) =>
+        // All of these are places on the server that only an admin browses.
+        if (!isAdmin) return [];
+        return QUICK_ACCESS.map((q) =>
             q.label === 'Stack' ? { ...q, path: panelInstallDir } : q,
         );
     }, [isAdmin, isRemote, target.os_type, target.agentConfigDir, panelInstallDir]);

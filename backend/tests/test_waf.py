@@ -5,7 +5,7 @@ import uuid
 import pytest
 
 from app import db
-from app.models import Application
+from app.models import Application, Domain
 from app.models.waf_policy import WafPolicy
 from app.services.waf_service import WafService
 from factories import make_application
@@ -156,7 +156,7 @@ SAMPLE_AUDIT_LINES = [
             "client_ip": "203.0.113.7",
             "time": "2026-06-19T12:00:01Z",
         },
-        "request": {"uri": "/login?id=1' OR '1'='1"},
+        "request": {"uri": "/login?id=1' OR '1'='1", "headers": {"Host": "shop.example.com"}},
         "audit_data": {
             "messages": [
                 {
@@ -172,7 +172,7 @@ SAMPLE_AUDIT_LINES = [
             "client_ip": "198.51.100.4",
             "time": "2026-06-19T12:00:05Z",
         },
-        "request": {"uri": "/admin"},
+        "request": {"uri": "/admin", "headers": {"host": "Shop.example.com:443"}},
         "audit_data": {
             "messages": [
                 "ModSecurity: Access denied [id \"920350\"] [severity \"WARNING\"]"
@@ -180,6 +180,14 @@ SAMPLE_AUDIT_LINES = [
         },
     }),
 ]
+
+
+def _site_app(host='shop.example.com'):
+    """An app that owns *host*; the audit log is matched on it."""
+    a = _seed_app()
+    db.session.add(Domain(name=host, application_id=a.id))
+    db.session.commit()
+    return a.id
 
 
 class TestEvents:
@@ -190,13 +198,13 @@ class TestEvents:
 
     def test_parses_expected_count(self, app, tmp_path):
         log = self._write_log(tmp_path)
-        events = WafService.events(application_id=1, log_path=log)
+        events = WafService.events(application_id=_site_app(), log_path=log)
         # Two valid transactions -> two events; malformed line skipped.
         assert len(events) == 2
 
     def test_parses_structured_fields(self, app, tmp_path):
         log = self._write_log(tmp_path)
-        events = WafService.events(application_id=1, log_path=log)
+        events = WafService.events(application_id=_site_app(), log_path=log)
         # Newest first.
         ids = {e['rule_id'] for e in events}
         assert '942100' in ids
@@ -209,15 +217,26 @@ class TestEvents:
 
     def test_parses_string_message_fields(self, app, tmp_path):
         log = self._write_log(tmp_path)
-        events = WafService.events(application_id=1, log_path=log)
+        events = WafService.events(application_id=_site_app(), log_path=log)
         denied = next(e for e in events if e['rule_id'] == '920350')
         assert denied['severity'] == 'WARNING'
         assert denied['client_ip'] == '198.51.100.4'
 
     def test_limit_is_respected(self, app, tmp_path):
         log = self._write_log(tmp_path)
-        events = WafService.events(application_id=1, log_path=log, limit=1)
+        events = WafService.events(application_id=_site_app(), log_path=log, limit=1)
         assert len(events) == 1
+
+    def test_other_sites_events_are_left_out(self, app, tmp_path):
+        log = self._write_log(tmp_path)
+        assert WafService.events(application_id=_site_app('other.example.com'), log_path=log) == []
+
+    def test_entries_without_a_host_are_left_out(self, app, tmp_path):
+        log = tmp_path / 'nohost.log'
+        log.write_text(json.dumps({
+            'transaction': {'client_ip': '203.0.113.9'}, 'request': {'uri': '/x'},
+            'audit_data': {'messages': ['ModSecurity: denied']}}) + '\n')
+        assert WafService.events(application_id=_site_app(), log_path=str(log)) == []
 
     def test_missing_log_returns_empty(self, app):
         assert WafService.events(application_id=1, log_path='/no/such/file.log') == []

@@ -119,7 +119,6 @@ def test_explicit_opt_out_does_not_offer_a_file_rollback(sites):
 
 def test_excluded_store_orders_survive_host_promotion(tmp_path, monkeypatch):
     """Model mysqldump's per-table replacement on a real, in-memory target."""
-    monkeypatch.setattr(Sync, 'TEMP_DIR', str(tmp_path))
     monkeypatch.setattr(Sync, 'SNAPSHOT_DIR', str(tmp_path))
     sql = tmp_path / 'clone.sql'
     sql.write_text('DROP TABLE IF EXISTS wp_pages; CREATE TABLE wp_pages (id INT);'

@@ -16,7 +16,9 @@ ALLOWED_IMPORTS = {
     'validation.py': {'re'},
     'compression.py': {'re', '.templates'},
     'traffic.py': {'re', 'hashlib', 'json', '.templates'},
-    'rendering.py': {'re', 'dataclasses', 'typing', '.templates', '.validation', '.traffic'},
+    'rendering.py': {'re', 'dataclasses', 'typing', '.templates', '.validation', '.traffic',
+                     # Pure checks the Application model shares; see the module.
+                     'app.utils.vhost_values'},
 }
 RENDER_METHODS = {
     'render_site_config', '_with_wordpress_protection', '_with_immutable_assets',

@@ -178,6 +178,7 @@ Regenerate (backend/):
 - `GET /apps/{app_id}/env/{key}`
 - `GET /apps/{app_id}/grants`
 - `GET /apps/{app_id}/hints`
+- `GET /apps/{app_id}/host-access`
 - `GET /apps/{app_id}/linked`
 - `GET /apps/{app_id}/logs`
 - `GET /apps/{app_id}/pooler`
@@ -795,6 +796,7 @@ Regenerate (backend/):
 - `POST /apps/{app_id}/env/bulk`
 - `POST /apps/{app_id}/env/import`
 - `POST /apps/{app_id}/grants`
+- `POST /apps/{app_id}/host-access/allow`
 - `POST /apps/{app_id}/image-update/apply`
 - `POST /apps/{app_id}/link`
 - `POST /apps/{app_id}/micro-cache/purge`

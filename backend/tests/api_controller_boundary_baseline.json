@@ -3,7 +3,7 @@
   "policy": "Exact reviewed inventory of direct persistence, subprocess, and filesystem mutation calls in Flask API controllers. New calls are forbidden; remove entries as controllers delegate to services.",
   "counts": {
     "filesystem": 8,
-    "persistence": 436
+    "persistence": 428
   },
   "owners": {
     "api/admin.py": {
@@ -170,7 +170,6 @@
     "api/admin.py::create_user::persistence::db.session.add(user)::1",
     "api/admin.py::create_user::persistence::db.session.commit()::1",
     "api/admin.py::create_user::persistence::db.session.commit()::2",
-    "api/admin.py::delete_user::persistence::User.query.filter_by(role=User.ROLE_ADMIN).count()::1",
     "api/admin.py::delete_user::persistence::User.query.get(user_id)::1",
     "api/admin.py::delete_user::persistence::db.session.commit()::1",
     "api/admin.py::delete_user::persistence::db.session.commit()::2",
@@ -195,7 +194,6 @@
     "api/admin.py::update_setting::persistence::db.session.commit()::1",
     "api/admin.py::update_settings::persistence::db.session.commit()::1",
     "api/admin.py::update_user::persistence::User.query.filter(func.lower(User.email) == func.lower(data['email'])).first()::1",
-    "api/admin.py::update_user::persistence::User.query.filter_by(role=User.ROLE_ADMIN).count()::1",
     "api/admin.py::update_user::persistence::User.query.filter_by(username=data['username']).first()::1",
     "api/admin.py::update_user::persistence::User.query.get(user_id)::1",
     "api/admin.py::update_user::persistence::db.session.commit()::1",
@@ -263,7 +261,6 @@
     "api/apps.py::get_linked_apps::persistence::User.query.get(current_user_id)::1",
     "api/apps.py::get_sleep_policy::persistence::Application.query_active().filter_by(id=app_id).first()::1",
     "api/apps.py::grant_app_access::persistence::Application.query_active().filter_by(id=app_id).first()::1",
-    "api/apps.py::grant_app_access::persistence::User.query.get(grantee_id)::1",
     "api/apps.py::link_apps::persistence::Application.query_active().filter_by(id=app_id).first()::1",
     "api/apps.py::link_apps::persistence::Application.query_active().filter_by(id=target_app_id).first()::1",
     "api/apps.py::link_apps::persistence::User.query.get(current_user_id)::1",
@@ -322,15 +319,12 @@
     "api/auth.py::demo_info::persistence::db.session.commit()::1",
     "api/auth.py::demo_info::persistence::db.session.commit()::2",
     "api/auth.py::get_current_user::persistence::User.query.get(current_user_id)::1",
-    "api/auth.py::login::persistence::User.query.filter((func.lower(User.email) == func.lower(login_id)) | (User.username == login_id)).first()::1",
     "api/auth.py::login::persistence::db.session.commit()::1",
     "api/auth.py::login::persistence::db.session.commit()::2",
     "api/auth.py::login::persistence::db.session.commit()::3",
     "api/auth.py::login::persistence::db.session.commit()::4",
     "api/auth.py::logout::persistence::db.session.add(RevokedSession(session_id=get_jwt()['session_id'], user_id=g.session_user.id))::1",
     "api/auth.py::logout::persistence::db.session.commit()::1",
-    "api/auth.py::passkey_auth_options::persistence::User.query.get(user_id)::1",
-    "api/auth.py::passkey_authenticate::persistence::User.query.get(user_id)::1",
     "api/auth.py::passkey_authenticate::persistence::db.session.commit()::1",
     "api/auth.py::passkey_authenticate::persistence::db.session.commit()::2",
     "api/auth.py::passkey_register::persistence::User.query.get(user_id)::1",
@@ -341,9 +335,7 @@
     "api/auth.py::register::persistence::User.query.count()::1",
     "api/auth.py::register::persistence::User.query.filter(func.lower(User.email) == func.lower(email)).first()::1",
     "api/auth.py::register::persistence::User.query.filter_by(username=username).first()::1",
-    "api/auth.py::register::persistence::db.session.add(user)::1",
     "api/auth.py::register::persistence::db.session.commit()::1",
-    "api/auth.py::register::persistence::db.session.commit()::2",
     "api/auth.py::revoke_login_link::persistence::LoginLink.query.get(link_id)::1",
     "api/auth.py::revoke_login_link::persistence::db.session.commit()::1",
     "api/auth.py::revoke_login_link::persistence::db.session.delete(link)::1",

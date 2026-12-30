@@ -77,15 +77,12 @@ class DomainAttachService:
                 Domain.query_active().filter_by(application_id=app.id, is_primary=True).update(
                     {'is_primary': False})
             if domain is None:
-                # Guard against the host being claimed by a *different* app —
-                # `name` is globally unique, so we can't silently steal it.
-                # query_active: a tombstone must not count as a clash. Migration
-                # 083 made the unique index partial precisely so deleting a domain
-                # frees its name; checking tombstones here re-imposes the burn.
-                clash = Domain.query_active().filter_by(name=host).first()
-                if clash and clash.application_id != app.id:
+                # Guard against the host being claimed by a *different* app or by
+                # the panel itself: `name` is globally unique, so we can't
+                # silently steal it. A deleted domain does not count.
+                if SiteDomainService.hostname_taken(host, application_id=app.id):
                     return {'success': False,
-                            'error': f'{host} is already attached to another service'}
+                            'error': f'{host} is already in use on this panel'}
                 domain = Domain(name=host, is_primary=bool(make_primary),
                                 application_id=app.id)
                 db.session.add(domain)

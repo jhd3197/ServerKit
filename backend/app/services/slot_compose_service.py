@@ -28,6 +28,8 @@ from typing import Dict, List, Optional, Tuple
 
 import yaml
 
+from app.utils.secret_files import write_secret_file
+
 logger = logging.getLogger(__name__)
 
 SLOT_DIR = '.serverkit-slots'
@@ -62,9 +64,16 @@ def slot_file(app, slot: str) -> str:
 
 def merged_config(app) -> Tuple[Optional[dict], Optional[str]]:
     """The app's compose config as compose resolves it, with the env override."""
+    from app.services.compose_access_service import ComposeAccessError, ComposeAccessService
     from app.services.docker_service import DockerService
-    cmd = DockerService._compose_cmd_with_overlay(app.root_path, app.compose_file) + ['config']
-    result = DockerService.run_compose(cmd, cwd=app.root_path, timeout=120)
+    cmd = DockerService._compose_cmd_with_overlay(app.root_path, app.compose_file)
+    if ComposeAccessService.others_can_change(app):
+        # The slot files are written from what was checked, not from a second read.
+        try:
+            return ComposeAccessService.check(app, cmd, app.root_path)[1], None
+        except ComposeAccessError as exc:
+            return None, str(exc)
+    result = DockerService.run_compose(cmd + ['config'], cwd=app.root_path, timeout=120)
     if not result.get('success'):
         return None, result.get('error') or 'docker compose config failed'
     try:
@@ -258,10 +267,10 @@ def render_data(app, config: dict, web: str) -> dict:
 
 def write(path: str, rendered: dict) -> None:
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, 'w', encoding='utf-8') as fh:
-        fh.write('# Rendered by ServerKit for A/B slot deploys. Do not edit:\n'
-                 '# it is regenerated from the app\'s compose file on every deploy.\n')
-        yaml.safe_dump(rendered, fh, sort_keys=False, default_flow_style=False)
+    # Rendered with every variable filled in, passwords included.
+    write_secret_file(path, '# Rendered by ServerKit for A/B slot deploys. Do not edit:\n'
+                            '# it is regenerated from the app\'s compose file on every deploy.\n'
+                      + yaml.safe_dump(rendered, sort_keys=False, default_flow_style=False))
 
 
 # ── running slot projects ────────────────────────────────────────────────────

@@ -59,21 +59,28 @@ class InvitationService:
         if invitation.status != Invitation.STATUS_PENDING:
             return None
 
+        # An invitation is only as good as the admin behind it: once they are
+        # deactivated or lose the role, the links they handed out stop too.
+        inviter = invitation.inviter
+        if not inviter or not inviter.is_active or not inviter.is_admin:
+            return None
+
         return invitation
 
     @staticmethod
-    def accept_invitation(token, user_id):
-        """Mark an invitation as accepted."""
-        invitation = InvitationService.validate_token(token)
-        if not invitation:
-            return {'success': False, 'error': 'Invalid or expired invitation'}
+    def accept_invitation(invitation_id, user_id):
+        """Take a pending invitation for ``user_id``; False if it is gone.
 
-        invitation.status = Invitation.STATUS_ACCEPTED
-        invitation.accepted_at = datetime.utcnow()
-        invitation.accepted_by = user_id
-        db.session.commit()
-
-        return {'success': True, 'invitation': invitation}
+        One conditional UPDATE, so two sign-ups at the same moment cannot both
+        use it. The caller commits it together with the new account.
+        """
+        return Invitation.query.filter_by(
+            id=invitation_id, status=Invitation.STATUS_PENDING,
+        ).update({
+            'status': Invitation.STATUS_ACCEPTED,
+            'accepted_at': datetime.utcnow(),
+            'accepted_by': user_id,
+        }, synchronize_session=False) == 1
 
     @staticmethod
     def revoke_invitation(invitation_id):

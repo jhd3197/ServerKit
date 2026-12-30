@@ -10,8 +10,19 @@ from alembic.config import Config as AlembicConfig
 from alembic.script import ScriptDirectory
 from alembic.migration import MigrationContext
 from sqlalchemy import inspect as sa_inspect, text
+from sqlalchemy.engine import URL, make_url
+
+from app import paths
+from app.utils.secret_files import tighten, write_secret_file
+from app.utils.system import run_checked, secret_env
 
 logger = logging.getLogger(__name__)
+
+# A dump of the panel's own database holds every password hash and stored
+# secret, so it stays out of SERVERKIT_DIR: the File Manager can open that one.
+DUMP_DIR = os.path.join(paths.SERVERKIT_BACKUP_DIR, 'panel-db')
+OLD_DUMP_DIR = os.path.join(paths.SERVERKIT_DIR, 'backups', 'db')
+DUMP_PREFIX = 'serverkit_pre_migration_'
 
 
 class MigrationService:
@@ -136,6 +147,7 @@ class MigrationService:
         cls._current_revision = cls._head_revision = None
         cls._pending_migrations = []
         cls._orphaned_revision = False
+        cls._collect_old_dumps()
         try:
             # Fix any missing columns before ORM queries can fail
             cls._fix_missing_columns(db)
@@ -254,6 +266,33 @@ class MigrationService:
             'orphaned_revision': cls._orphaned_revision,
         }
 
+    @staticmethod
+    def _dump_dir():
+        os.makedirs(DUMP_DIR, mode=0o700, exist_ok=True)
+        tighten(DUMP_DIR, 0o700)
+        return DUMP_DIR
+
+    @classmethod
+    def _collect_old_dumps(cls):
+        """Move dumps earlier versions left readable under SERVERKIT_DIR."""
+        try:
+            names = [n for n in os.listdir(OLD_DUMP_DIR)
+                     if n.startswith(DUMP_PREFIX) and n.endswith('.sql')]
+        except OSError:
+            return
+        for name in names:
+            old = os.path.join(OLD_DUMP_DIR, name)
+            if os.path.islink(old):
+                continue
+            tighten(old)
+            try:
+                new = os.path.join(cls._dump_dir(), name)
+                if not os.path.exists(new):
+                    shutil.move(old, new)
+                    logger.info('Moved a panel database dump to %s', new)
+            except OSError as exc:
+                logger.warning('Could not move the panel database dump %s: %s', old, exc)
+
     @classmethod
     def create_backup(cls, app):
         """Create a database backup before migration.
@@ -275,23 +314,31 @@ class MigrationService:
 
                 backup_dir = os.path.join(os.path.dirname(db_path), 'backups')
                 os.makedirs(backup_dir, exist_ok=True)
-                backup_name = f'serverkit_pre_migration_{timestamp}.db'
+                backup_name = f'{DUMP_PREFIX}{timestamp}.db'
                 backup_path = os.path.join(backup_dir, backup_name)
 
-                shutil.copy2(db_path, backup_path)
+                write_secret_file(backup_path, '')
+                shutil.copyfile(db_path, backup_path)
                 logger.info(f'Database backup created: {backup_path}')
                 return {'success': True, 'path': backup_path}
 
             elif 'postgresql' in db_url:
-                from app.utils.system import run_checked
-                backup_dir = '/var/serverkit/backups/db'
-                os.makedirs(backup_dir, exist_ok=True)
-                backup_name = f'serverkit_pre_migration_{timestamp}.sql'
-                backup_path = os.path.join(backup_dir, backup_name)
+                cls._collect_old_dumps()
+                backup_name = f'{DUMP_PREFIX}{timestamp}.sql'
+                backup_path = os.path.join(cls._dump_dir(), backup_name)
 
-                result = run_checked(['pg_dump', db_url, '-f', backup_path],
-                                     timeout=300)
+                url = make_url(db_url)
+                target = URL.create(
+                    'postgresql', username=url.username, host=url.host, port=url.port,
+                    database=url.database,
+                    query={k: v for k, v in url.query.items() if k != 'password'})
+                password = url.password or url.query.get('password')
+                write_secret_file(backup_path, '')
+                result = run_checked(
+                    ['pg_dump', target.render_as_string(), '-f', backup_path],
+                    timeout=300, env=secret_env(PGPASSWORD=password))
                 if not result['success']:
+                    os.remove(backup_path)
                     return {'success': False, 'error': result['error']}
 
                 logger.info(f'Database backup created: {backup_path}')

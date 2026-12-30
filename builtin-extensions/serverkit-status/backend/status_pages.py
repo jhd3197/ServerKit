@@ -90,7 +90,12 @@ def get_components(page_id):
     page = StatusPageService.get_page(page_id)
     if not page:
         return jsonify({'error': 'Not found'}), 404
-    return jsonify({'components': [c.to_dict() for c in page.components.all()]})
+    components = [c.to_dict() for c in page.components.all()]
+    user = get_current_user()
+    if not user or not user.is_admin:
+        # What a monitor probes is often an internal address, or carries a key.
+        components = [{**c, 'check_target': None, 'keyword': None} for c in components]
+    return jsonify({'components': components})
 
 
 @status_pages_bp.route('/<int:page_id>/components', methods=['POST'])

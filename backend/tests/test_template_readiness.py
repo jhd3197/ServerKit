@@ -9,6 +9,7 @@ from app import db
 from app.models import Application
 from app.models.deployment_job import DeploymentJob
 from app.services import template_readiness as readiness
+from app.services.compose_access_service import ComposeAccessService
 from app.services.deployment_job_service import DeploymentJobService
 from app.services.deployment_runner import DeploymentPlanRunner
 from app.services.docker_service import DockerService
@@ -182,9 +183,13 @@ def test_verified_start_registers_application_with_correct_port(catalog, monkeyp
                         SimpleNamespace(request=lambda method, path: requested.append((host, port, path)),
                                         getresponse=lambda: SimpleNamespace(status=302),
                                         close=lambda: None))
-    result = DeploymentJobService.install_template(
-        'example', 'demo', user_id=make_user(db, role='admin').id, wait=True)
+    remembered = []
+    monkeypatch.setattr(ComposeAccessService, 'remember_install',
+                        lambda app, user_id: remembered.append((app.name, user_id)))
+    admin = make_user(db, role='admin').id
+    result = DeploymentJobService.install_template('example', 'demo', user_id=admin, wait=True)
     assert result['success'], result
+    assert remembered == [('demo', admin)]
     assert result['job']['result']['readiness'] == 'ready'
     row = Application.query.filter_by(name='demo').one()
     assert row.status == 'running' and row.port == 8100 and row.healthcheck_path == '/ready'

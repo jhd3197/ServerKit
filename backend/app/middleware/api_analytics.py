@@ -4,6 +4,8 @@ import threading
 import logging
 from flask import g, request
 
+from app.middleware.request_id import loggable_path
+
 logger = logging.getLogger(__name__)
 
 # Buffer for batch inserts
@@ -29,6 +31,10 @@ def register_api_analytics(app):
         start_time = getattr(g, 'request_start_time', None)
         if start_time is None:
             return response
+        if request.endpoint in (None, 'static'):
+            # Only the catch-all for the frontend's files matched. Scanners make
+            # these up by the thousand, and each one would become a row.
+            return response
 
         elapsed_ms = (time.time() - start_time) * 1000
 
@@ -53,7 +59,7 @@ def register_api_analytics(app):
             'api_key_id': api_key.id if api_key else None,
             'user_id': user_id,
             'method': request.method,
-            'endpoint': request.path,
+            'endpoint': loggable_path()[:500],
             'blueprint': request.blueprints[0] if request.blueprints else None,
             'status_code': response.status_code,
             'response_time_ms': round(elapsed_ms, 2),

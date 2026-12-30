@@ -12,6 +12,7 @@ from datetime import datetime
 from app import db
 from app.models.mixins import TimestampMixin
 from app.models.json_column_mixin import JsonColumnMixin
+from app.utils.git_security import without_url_credentials
 
 
 # status values
@@ -62,7 +63,7 @@ class ApplicationManifest(TimestampMixin, JsonColumnMixin, db.Model):
             'status': self.status,
             'last_error': self.last_error,
             'source': {
-                'repo': self.source_repo,
+                'repo': without_url_credentials(self.source_repo),
                 'ref': self.source_ref,
                 'commit': self.source_commit,
                 'path': self.source_path,

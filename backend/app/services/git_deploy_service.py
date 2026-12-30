@@ -9,7 +9,10 @@ from datetime import datetime
 from typing import Dict, Optional
 
 from app.utils.system import app_process_env, run_checked
-from app.utils.git_security import git_argv, git_env, validate_ref_name
+from app.services import git_credentials
+from app.services.git_service import GitService
+from app.utils.git_security import checkout_argv, git_env, validate_ref_name
+from app.utils.secret_files import is_inside, write_secret_file
 from app.services.deploy_lock import with_deploy_lock
 
 logger = logging.getLogger(__name__)
@@ -107,7 +110,8 @@ class GitDeployService:
             if not deployment.commit_sha:
                 # A manual deploy names no commit: record what the pull
                 # checked out, never what was live before it.
-                head = run_checked(['git', 'rev-parse', 'HEAD'], cwd=app.root_path, timeout=10)
+                head = run_checked(checkout_argv(app.root_path, 'rev-parse', 'HEAD'),
+                                   timeout=10, env=git_env())
                 if head['success']:
                     deployment.commit_sha = head['output'].strip()[:40] or None
 
@@ -357,15 +361,19 @@ class GitDeployService:
 
         try:
             # Fetch and reset to remote branch
-            commands = [
-                git_argv('fetch', 'origin', '--', branch),
-                git_argv('reset', '--hard', f'origin/{branch}')
-            ]
-
             output = []
-            for cmd in commands:
-                result = run_checked(cmd, cwd=path, timeout=120, env=git_env())
-                output.append(f"$ {' '.join(cmd)}")
+            for step in ('fetch', 'reset'):
+                if step == 'fetch':
+                    shown = ('fetch', '--no-recurse-submodules', 'origin', '--', branch)
+                    cmd, env = git_credentials.remote_command(path, *shown)
+                else:
+                    commit, refused = GitService.checked_revision(path, f'origin/{branch}')
+                    if refused:
+                        return {'success': False, 'error': refused, 'output': '\n'.join(output)}
+                    shown = ('reset', '--hard', commit)
+                    cmd, env = checkout_argv(path, *shown), git_env()
+                result = run_checked(cmd, timeout=120, env=env)
+                output.append(f"$ git {' '.join(shown)}")
                 output.append(result['output'])
                 if result['stderr']:
                     output.append(result['stderr'])
@@ -474,20 +482,20 @@ class GitDeployService:
 
         # Capture docker-compose.yml
         compose_path = os.path.join(app.root_path, 'docker-compose.yml')
-        if os.path.exists(compose_path):
+        if os.path.exists(compose_path) and is_inside(app.root_path, compose_path):
             with open(compose_path, 'r') as f:
                 snapshot['files']['docker-compose.yml'] = f.read()
 
         # Capture .env
         env_path = os.path.join(app.root_path, '.env')
-        if os.path.exists(env_path):
+        if os.path.exists(env_path) and is_inside(app.root_path, env_path):
             with open(env_path, 'r') as f:
                 snapshot['files']['.env'] = f.read()
 
         # Capture current git commit
         try:
-            result = run_checked(['git', 'rev-parse', 'HEAD'],
-                                 cwd=app.root_path, timeout=10)
+            result = run_checked(checkout_argv(app.root_path, 'rev-parse', 'HEAD'),
+                                 timeout=10, env=git_env())
             if result['success']:
                 snapshot['commit_sha'] = result['output'].strip()
         except Exception:
@@ -504,14 +512,14 @@ class GitDeployService:
             # Restore files
             for filename, content in snapshot.get('files', {}).items():
                 filepath = os.path.join(app.root_path, filename)
-                with open(filepath, 'w') as f:
-                    f.write(content)
+                write_secret_file(filepath, content, mode=None)
                 output.append(f"Restored {filename}")
 
             # Checkout specific commit if available
             if snapshot.get('commit_sha'):
-                result = run_checked(['git', 'checkout', snapshot['commit_sha']],
-                                     cwd=app.root_path, timeout=60)
+                commit, refused = GitService.checked_revision(app.root_path, snapshot['commit_sha'])
+                result = {'success': False, 'error': refused} if refused else run_checked(
+                    checkout_argv(app.root_path, 'checkout', commit), timeout=60, env=git_env())
                 if result['success']:
                     output.append(f"Checked out commit {snapshot['commit_sha'][:7]}")
                 else:

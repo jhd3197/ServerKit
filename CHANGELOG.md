@@ -20,6 +20,21 @@ release history; historical `agent-v*` tags are not panel releases.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+These changes take something away that worked before. Check them if other people use your panel.
+
+- A Compose service that people who are not admins can change needs an admin's approval before it can use the server itself: host folders, the Docker socket, privileged mode, host networking. Services that already run keep the access they have. The service page shows what was asked for and an **Allow this access** button.
+- The File Manager shows accounts that are not admins the folders of their own services only.
+- The switches under Settings > Users now apply to every area. If you turned something off for a person, they lose it now. Services you shared with them stay shared.
+- These are for admins only: the reverse proxy settings of a server, restore points of cron, firewall, DNS and Nginx, copying a host folder into a volume, DNS zones and certificates, workspace limits.
+- Pages behind a private link (`/p/<name>`) are kept apart from the panel's address. A service that needs its own cookies or sign-in there should use a domain.
+- Agents behind the bundled Nginx now report their real address. If a server's allowed addresses list only `127.0.0.1`, add the agent's address before you update.
+- Self-registration creates accounts with the `viewer` role. Sign-in through an outside provider creates an account only if the provider confirms the email address.
+- Adding an API key, an email address or two-factor to an account asks for the password again if you signed in more than five minutes ago. Scripts that create API keys must send `current_password`.
+- Database dumps of the panel itself move to `/var/backups/serverkit/panel-db`.
+- The log shows an error at each start while `SECRET_KEY` or `JWT_SECRET_KEY` is a published default or too short.
+
 ### Added
 
 - Import one site from a Plesk Linux subscription backup. Choose a document root and MySQL databases, review exclusions, and open the service's domain settings to verify the copy before switching traffic.
@@ -41,6 +56,14 @@ release history; historical `agent-v*` tags are not panel releases.
 - File downloads send the session in a header instead of the address, so it no longer reaches access logs. If other people can read this server's nginx logs, end the sessions that were open before you upgraded.
 - Agent plugin settings, background job payloads and the recycle bin list are for admins only.
 - Creating a vault or webhook endpoint outside a workspace is for admins only. Other accounts could create one but never open it.
+- Lists of services, containers, ports, DNS records and monitors show accounts that are not admins only what they own or were given. Read-only access to a service hides the values of its variables and deploy settings.
+- Repositories are handled without running their hooks or following links that leave the checkout. Commits with such links are refused for services that people who are not admins can change.
+- Passwords, tokens and variables stay off command lines, out of logs and the audit trail, and in files that only the panel can read.
+- Offboarding is complete: deactivating or demoting an account ends its API keys, invitations and subscriptions.
+- Names, ports and hostnames that belong to another service are refused before Nginx or Docker sees them.
+- Webhooks check who sent a request before doing any work. Public addresses limit request size, rate and open connections.
+- The installer and updater no longer use predictable names in `/tmp`, and the panel sends its security headers over plain HTTP too.
+- Extensions installed from an address are repaired only from the same archive.
 
 ## [1.12.2] - 2026-12-21
 

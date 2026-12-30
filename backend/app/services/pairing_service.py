@@ -18,7 +18,9 @@ Flow:
 import base64
 import json
 import logging
+import re
 import secrets
+import threading
 from datetime import datetime, timedelta
 from typing import Optional
 
@@ -34,6 +36,7 @@ from app.models.pending_agent import (
     DEFAULT_ENROLLMENT_TTL,
 )
 from app.models.server import Server
+from app.utils.worker_threads import share_of_threads
 
 logger = logging.getLogger(__name__)
 
@@ -102,6 +105,53 @@ def normalize_pair_code(code: str) -> str:
     return ''.join(c for c in (code or '').upper() if c.isalnum())
 
 
+MAX_INFO_FIELDS = 32
+MAX_INFO_TEXT = 255
+
+
+def _known_shape(system_info) -> dict:
+    """The flat facts an agent reports about its host. Nested or oversized
+    values are dropped: anyone can enroll, and the row stays for a day."""
+    if not isinstance(system_info, dict):
+        return {}
+    facts = {}
+    for key, value in system_info.items():
+        if len(facts) == MAX_INFO_FIELDS:
+            break
+        if len(key) > 64 or not (value is None or isinstance(value, (str, int, float))):
+            continue
+        facts[key] = value[:MAX_INFO_TEXT] if isinstance(value, str) else value
+    return facts
+
+
+class PollPlaces:
+    """Who may keep a request open while waiting to be claimed. Enrolling needs
+    no account, so without a cap a few callers could hold every thread."""
+
+    PER_ENROLLMENT = 2  # one, plus the one an agent left behind by restarting
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._taken = {}
+
+    def take(self, enrollment_id) -> bool:
+        with self._lock:
+            mine = self._taken.get(enrollment_id, 0)
+            if mine >= self.PER_ENROLLMENT or sum(self._taken.values()) >= share_of_threads(15):
+                return False
+            self._taken[enrollment_id] = mine + 1
+            return True
+
+    def leave(self, enrollment_id):
+        with self._lock:
+            self._taken[enrollment_id] -= 1
+            if not self._taken[enrollment_id]:
+                del self._taken[enrollment_id]
+
+
+poll_places = PollPlaces()
+
+
 # ==================== Public API ====================
 
 
@@ -113,16 +163,22 @@ def enroll(pubkey_hex: str, passphrase: str, machine_id: Optional[str] = None,
     Returns dict with: enrollment_id, enrollment_secret, pair_code,
     pair_code_expires_at, expires_at.
     """
-    if not pubkey_hex or len(pubkey_hex) < 32:
+    if not isinstance(pubkey_hex, str) or not re.fullmatch(r'[0-9a-fA-F]{64}', pubkey_hex):
         raise PairingError("Invalid public key")
-    if not passphrase or len(passphrase) < 4:
+    if not isinstance(passphrase, str) or len(passphrase) < 4:
         raise PairingError("Passphrase must be at least 4 characters")
+    if len(passphrase.encode('utf-8')) > 72:  # bcrypt reads no further
+        raise PairingError("Passphrase must be at most 72 bytes long")
+    if machine_id is not None and (not isinstance(machine_id, str) or len(machine_id) > 128):
+        raise PairingError("Invalid machine id")
 
-    # Detect re-enrollment from the same machine: replace prior unclaimed entry.
+    # An agent that restarts enrolls again with the key it saved, and the new
+    # entry replaces the old one. A different key may belong to someone who only
+    # knows the machine id, so it gets its own entry and removes nothing.
     if machine_id:
         prior = (
             PendingAgent.query
-            .filter_by(machine_id=machine_id)
+            .filter_by(machine_id=machine_id, pubkey=pubkey_hex.lower())
             .filter(PendingAgent.claimed_at.is_(None))
             .all()
         )
@@ -144,7 +200,7 @@ def enroll(pubkey_hex: str, passphrase: str, machine_id: Optional[str] = None,
         pair_code_frozen=False,
         passphrase_hash=PendingAgent.hash_passphrase(passphrase),
         machine_id=machine_id,
-        system_info=system_info or {},
+        system_info=_known_shape(system_info),
         created_at=now,
         last_seen_at=now,
         expires_at=now + DEFAULT_ENROLLMENT_TTL,

@@ -595,6 +595,12 @@ export async function setAppPooler(appId, enabled) {
     return this.request(`/apps/${appId}/pooler`, { method: 'PUT', body: { enabled } });
 }
 
+// What the compose project asks for on the server. `items` must be exactly the
+// list the admin was shown.
+export async function allowAppHostAccess(appId, items) {
+    return this.request(`/apps/${appId}/host-access/allow`, { method: 'POST', body: { items } });
+}
+
 // Rule-based bottleneck hints for an app.
 export async function getAppHints(appId) {
     return this.request(`/apps/${appId}/hints`);

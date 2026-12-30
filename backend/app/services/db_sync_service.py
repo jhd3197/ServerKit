@@ -12,11 +12,13 @@ from app.utils.system import run_checked, run_from_gzip, run_to_gzip, secret_env
 import shutil
 import json
 import re
+import secrets
 from datetime import datetime, timedelta
 from typing import Dict, List, Optional
 from pathlib import Path
 
 from app import paths
+from app.utils.secret_files import tighten, write_secret_file
 from app.services.backup_artifacts import require_readable_dump
 
 
@@ -24,14 +26,28 @@ class DatabaseSyncService:
     """Service for database cloning, transformation, and sync operations."""
 
     SNAPSHOT_DIR = paths.SNAPSHOT_DIR
-    TEMP_DIR = '/tmp/serverkit_db_sync'
     DEFAULT_SNAPSHOT_RETENTION_DAYS = 30
 
     @classmethod
     def _ensure_dirs(cls):
-        """Ensure required directories exist."""
-        for dir_path in [cls.SNAPSHOT_DIR, cls.TEMP_DIR]:
-            os.makedirs(dir_path, exist_ok=True)
+        """Ensure required directories exist. Dumps hold user data, so the
+        directory is the panel's alone; that covers files written before too."""
+        os.makedirs(cls.SNAPSHOT_DIR, mode=0o700, exist_ok=True)
+        tighten(cls.SNAPSHOT_DIR, 0o700)
+
+    @classmethod
+    def _new_dump_file(cls, label: str, suffix: str) -> str:
+        """An empty private file for one dump.
+
+        *label* only makes it recognisable. Two callers can pick the same one,
+        and one site's snapshot must never land in the other's file."""
+        cls._ensure_dirs()
+        safe_label = re.sub(r'[^a-zA-Z0-9_-]', '_', str(label))[:100]
+        stamp = datetime.now().strftime('%Y%m%d_%H%M%S')
+        path = os.path.join(cls.SNAPSHOT_DIR,
+                            f'{safe_label}_{stamp}_{secrets.token_hex(6)}{suffix}')
+        os.close(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
+        return path
 
     @classmethod
     def _run_mysql(cls, command: str, database: str = None, host: str = 'localhost',
@@ -69,17 +85,9 @@ class DatabaseSyncService:
         Returns:
             Dict with success status and snapshot info
         """
-        cls._ensure_dirs()
-
         timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         snapshot_name = name or f'{db_name}_{timestamp}'
-        safe_name = re.sub(r'[^a-zA-Z0-9_-]', '_', snapshot_name)
-
-        file_name = f'{safe_name}.sql'
-        if compress:
-            file_name += '.gz'
-
-        file_path = os.path.join(cls.SNAPSHOT_DIR, file_name)
+        file_path = cls._new_dump_file(name or db_name, '.sql.gz' if compress else '.sql')
 
         try:
             # Build mysqldump command
@@ -109,9 +117,10 @@ class DatabaseSyncService:
                 with open(file_path, 'w') as f:
                     result = run_checked(cmd, stdout=f, stderr=subprocess.PIPE,
                                          timeout=None, env=secret_env(MYSQL_PWD=password))
-                    if not result['success']:
-                        return {'success': False,
-                                'error': f"mysqldump failed: {result['error']}"}
+                if not result['success']:
+                    os.remove(file_path)
+                    return {'success': False,
+                            'error': f"mysqldump failed: {result['error']}"}
 
             # Get file size
             size_bytes = os.path.getsize(file_path)
@@ -331,6 +340,7 @@ class DatabaseSyncService:
         truncate_tables = options.get('truncate_tables', [])
 
         try:
+            write_secret_file(output_file, '')
             with open(input_file, 'r', encoding='utf-8', errors='replace') as infile:
                 with open(output_file, 'w', encoding='utf-8') as outfile:
                     for line in infile:
@@ -554,11 +564,8 @@ class DatabaseSyncService:
         if not os.path.exists(compose_path):
             return {'success': False, 'error': f'Compose file not found: {compose_path}'}
 
-        timestamp = datetime.now().strftime('%Y%m%d_%H%M%S')
         if not output_path:
-            output_path = os.path.join(cls.SNAPSHOT_DIR, f'{db_name}_{timestamp}.sql')
-            if compress:
-                output_path += '.gz'
+            output_path = cls._new_dump_file(db_name, '.sql.gz' if compress else '.sql')
 
         try:
             # Build mysqldump command to run inside container

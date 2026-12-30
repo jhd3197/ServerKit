@@ -5,7 +5,7 @@ from app.services.advanced_ssl_service import AdvancedSSLService
 from app.services.dns_cert_renewal_service import DnsCertRenewalService
 from app.services.audit_service import AuditService
 from app.models.audit_log import AuditLog
-from app.middleware.rbac import get_current_user
+from app.middleware.rbac import get_current_user, require_admin_user
 from app.api._request import json_object
 
 logger = logging.getLogger(__name__)
@@ -96,6 +96,9 @@ def upload_cert():
 @advanced_ssl_bp.route('/health/<domain>', methods=['GET'])
 @jwt_required()
 def cert_health(domain):
+    # The panel opens the connection itself, so any name accepted here is a way
+    # to look at hosts only the panel can reach.
+    require_admin_user()
     result = AdvancedSSLService.get_cert_health(domain)
     return jsonify(result)
 
@@ -103,6 +106,8 @@ def cert_health(domain):
 @advanced_ssl_bp.route('/expiry-alerts', methods=['GET'])
 @jwt_required()
 def expiry_alerts():
+    # Lists every certificate on the host, like /ssl/certificates.
+    require_admin_user()
     days = request.args.get('days', 30, type=int)
     alerts = AdvancedSSLService.get_expiry_alerts(days)
     return jsonify({'alerts': alerts, 'threshold_days': days})

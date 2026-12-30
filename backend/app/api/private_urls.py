@@ -10,6 +10,7 @@ from app.services.private_url_service import PrivateURLService
 from app.services.nginx_service import NginxService
 from app.services.resource_grant_service import ResourceGrantService
 from app.exceptions import not_found, permission_denied
+from app.middleware.rbac import get_current_user
 from app.api._request import json_object
 
 private_urls_bp = Blueprint('private_urls', __name__)
@@ -270,7 +271,7 @@ def resolve_private_url(slug):
         private_url_enabled=True
     ).first()
 
-    if not app:
+    if not app or not ResourceGrantService.can_access_app(get_current_user(), app):
         return jsonify({'error': 'Not found'}), 404
 
     return jsonify({

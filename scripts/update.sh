@@ -1045,10 +1045,19 @@ snapshot_install_tree() {
     )
 }
 
+# Database dumps hold password hashes and encrypted secrets. Older updaters made
+# this folder with the default mode, and every local user could read them.
+prepare_backup_dir() {
+    mkdir -p -m 0750 "$BACKUP_DIR"
+    [ "$DRY_RUN" != "1" ] || return 0
+    chmod o-rwx "$BACKUP_DIR" || warn "Could not close $BACKUP_DIR to other users"
+    find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type f -name 'serverkit-*' \
+        -exec chmod 600 {} + || true
+}
 
 backup_current() {
     phase "Database Backup"
-    mkdir -p "$BACKUP_DIR"
+    prepare_backup_dir
 
     # Trim BEFORE writing, not only in cleanup().
     #
@@ -1080,7 +1089,7 @@ backup_current() {
             || halt "PostgreSQL install but pg_dump is unavailable — install postgresql-client so the update has a safety net"
         local pg_url
         pg_url="$(pg_url_from_env "$active")"
-        if ! run_or_dry pg_dump "$pg_url" -Fc -f "$backup_file"; then
+        if ! (umask 077; run_or_dry pg_dump "$pg_url" -Fc -f "$backup_file"); then
             rm -f "$backup_file"
             halt "PostgreSQL backup failed — refusing to update without a safety net"
         fi
@@ -1098,7 +1107,7 @@ backup_current() {
         # restores a malformed DB. Snapshot consistently, VERIFY the result,
         # and refuse to proceed without a proven-valid net. Failed or invalid
         # artifacts are removed so they are never mistaken for a good backup.
-        if ! run_or_dry copy_sqlite_db "$db_file" "$backup_file"; then
+        if ! (umask 077; run_or_dry copy_sqlite_db "$db_file" "$backup_file"); then
             rm -f "$backup_file"
             halt "Database backup failed — refusing to update without a safety net"
         fi
@@ -1307,6 +1316,16 @@ quarantine_carried_plugins() {
 }
 
 # ---------------------------------------------------------------------------
+# nginx serves the panel's files from the slot, so other users can enter it. The
+# database inside is only for the panel. The updater used to leave it readable in
+# every slot it made.
+close_database_dir() {
+    local instance="$1/backend/instance"
+    [ -d "$instance" ] || return 0
+    chmod o-rwx "$instance" || warn "Could not close $instance to other users"
+    find "$instance" -mindepth 1 -maxdepth 1 -type f -name '*.db*' -exec chmod 600 {} + || true
+}
+
 # Capture the last acknowledged writes, then migrate only the staged SQLite
 # copy. Keep the verified backup and previous slot available for rollback.
 cutover_database() {
@@ -1322,8 +1341,12 @@ cutover_database() {
     backup_current
     if [ "$DRY_RUN" != "1" ] && grep -qE '^DATABASE_URL=sqlite' "$target/.env"; then
         [ -s "${PRE_UPGRADE_SQLITE:-}" ] || halt "Missing verified SQLite snapshot at cutover"
-        mkdir -p "$target/backend/instance"
-        cp "$PRE_UPGRADE_SQLITE" "$slot_db" || halt "Could not stage the final SQLite snapshot"
+        mkdir -p -m 0750 "$target/backend/instance"
+        (umask 077; cp "$PRE_UPGRADE_SQLITE" "$slot_db") || halt "Could not stage the final SQLite snapshot"
+    fi
+    if [ "$DRY_RUN" != "1" ]; then
+        close_database_dir "$target"
+        close_database_dir "$PREVIOUS_DIR"  # kept for rollback
     fi
     migrate_database "$target"
 }
@@ -1867,7 +1890,7 @@ dc() {
 }
 
 backup_docker_db() {
-    mkdir -p "$BACKUP_DIR"
+    prepare_backup_dir
     if [ "$DRY_RUN" = "1" ]; then
         info "[dry-run] would copy the SQLite DB out of the backend container"
         return 0
@@ -1897,6 +1920,7 @@ PYEOF
     else
         docker cp serverkit-backend:/app/instance/serverkit.db "$backup_file" 2>/dev/null || true
     fi
+    chmod 600 "$backup_file" 2>/dev/null || true
     # Same rule as the host path: an unverified backup is not a safety net.
     if [ -f "$backup_file" ] && verify_sqlite_db "$backup_file"; then
         good "Database backed up to $backup_file"

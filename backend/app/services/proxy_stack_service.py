@@ -28,6 +28,8 @@ from datetime import datetime
 
 import yaml
 
+from app.utils.secret_files import write_secret_file
+
 logger = logging.getLogger(__name__)
 
 
@@ -365,8 +367,7 @@ class ProxyStackService:
                     dyn_dir = os.path.join(stack_dir, 'dynamic')
                     os.makedirs(dyn_dir, exist_ok=True)
                     cfg_path = os.path.join(dyn_dir, 'serverkit.yml')
-                with open(cfg_path, 'w', encoding='utf-8') as f:
-                    f.write(config)
+                write_secret_file(cfg_path, config)
             return stack_dir
         except OSError as e:
             logger.warning(f"Failed to write proxy stack files: {e}")
@@ -494,6 +495,7 @@ class ProxyStackService:
         try:
             from app.models.server import Server
             from app.models.proxy_stack import ProxyStack
+            from app.services.resource_grant_service import ResourceGrantService
         except Exception as e:  # pragma: no cover - import guard
             logger.warning(f"fleet_overview imports failed: {e}")
             return []
@@ -523,7 +525,8 @@ class ProxyStackService:
             stack = stacks_by_server.get(server.id)
             proxy_type = (stack.proxy_type if stack else 'nginx') or 'nginx'
             app_count, mismatch_count = ProxyStackService._ingress_counts(
-                proxy_type, apps_by_server.get(server.id, [])
+                proxy_type, [app for app in apps_by_server.get(server.id, [])
+                             if ResourceGrantService.can_access_app(user, app)]
             )
             recommendation = ProxyStackService._recommendation(
                 proxy_type, app_count, mismatch_count
@@ -624,9 +627,10 @@ class ProxyStackService:
         return {'level': 'ok', 'text': 'Apps aligned with proxy'}
 
     @staticmethod
-    def ingress_audit(server_id):
+    def ingress_audit(server_id, user=None):
         """Per-server ingress reconciliation: which apps disagree with the
-        server's configured proxy mode.
+        server's configured proxy mode. With *user*, only the apps they can
+        open.
 
         A host can only run one ingress plane on 80/443, so an app tagged for
         the *other* plane than the server's active proxy would either be
@@ -648,6 +652,9 @@ class ProxyStackService:
             # query_active(): these rows are the repair allowlist — a tombstone
             # would become a phantom mismatch no action can clear.
             apps = Application.query_active().filter_by(server_id=server_id).all()
+            if user is not None:
+                from app.services.resource_grant_service import ResourceGrantService
+                apps = [app for app in apps if ResourceGrantService.can_access_app(user, app)]
         except Exception as e:  # pragma: no cover - DB guard
             logger.warning(f"ingress_audit query failed: {e}")
 

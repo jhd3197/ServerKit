@@ -2,8 +2,9 @@
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 
+from app.exceptions import PermissionDeniedError
 from app.queue_bus.service import QueueBusService, QueueBusError
-from app.middleware.rbac import get_current_user
+from app.middleware.rbac import get_current_user, require_admin_user
 from app.api._request import json_object
 
 queue_bus_bp = Blueprint('queue_bus', __name__)
@@ -26,7 +27,7 @@ def _ensure_group_mutable(group_slug):
 
 
 def _ensure_group_accessible(group_slug):
-    """Reject message reads/acks against queue groups the caller doesn't own.
+    """Reject any read or change of a queue group the caller doesn't own.
 
     System-owned groups (jobs, notifications, webhook deliveries, ...) carry
     internal payloads and are admin-only over the REST API — otherwise any user
@@ -58,6 +59,10 @@ def list_groups():
     owner_id = request.args.get('owner_id')
     limit = request.args.get('limit', 100, type=int)
     offset = request.args.get('offset', 0, type=int)
+    user = get_current_user()
+    if not _is_admin(user):
+        # The same groups _ensure_group_accessible lets them open.
+        owner_type, owner_id = 'user', str(user.id)
     groups = QueueBusService.list_groups(
         owner_type=owner_type,
         owner_id=owner_id,
@@ -82,6 +87,8 @@ def create_group():
         return jsonify({'error': 'name or slug is required'}), 400
 
     user = get_current_user()
+    if not user.is_developer:
+        raise PermissionDeniedError('Developer access required')
     if not _is_admin(user):
         # Non-admins create under their own user ownership.
         owner_type = 'user'
@@ -101,6 +108,7 @@ def create_group():
 @queue_bus_bp.route('/groups/<group_slug>', methods=['GET'])
 @jwt_required()
 def get_group(group_slug):
+    _ensure_group_accessible(group_slug)
     group = QueueBusService.get_group(group_slug)
     if not group:
         return jsonify({'error': 'Group not found'}), 404
@@ -138,6 +146,7 @@ def delete_group(group_slug):
 @queue_bus_bp.route('/groups/<group_slug>/queues', methods=['GET'])
 @jwt_required()
 def list_queues(group_slug):
+    _ensure_group_accessible(group_slug)
     limit = request.args.get('limit', 100, type=int)
     offset = request.args.get('offset', 0, type=int)
     queues = QueueBusService.list_queues(group_slug, limit=limit, offset=offset)
@@ -171,6 +180,7 @@ def create_queue(group_slug):
 @queue_bus_bp.route('/groups/<group_slug>/queues/<queue_slug>', methods=['GET'])
 @jwt_required()
 def get_queue(group_slug, queue_slug):
+    _ensure_group_accessible(group_slug)
     queue = QueueBusService.get_queue(group_slug, queue_slug)
     if not queue:
         return jsonify({'error': 'Queue not found'}), 404
@@ -339,6 +349,7 @@ def receive_messages_shorthand(group_slug, queue_slug):
 @queue_bus_bp.route('/stats', methods=['GET'])
 @jwt_required()
 def global_stats():
+    require_admin_user()
     stats = QueueBusService.get_stats()
     return jsonify(stats), 200
 
@@ -346,6 +357,7 @@ def global_stats():
 @queue_bus_bp.route('/groups/<group_slug>/stats', methods=['GET'])
 @jwt_required()
 def group_stats(group_slug):
+    _ensure_group_accessible(group_slug)
     stats = QueueBusService.get_stats(group_slug=group_slug)
     return jsonify(stats), 200
 
@@ -353,5 +365,6 @@ def group_stats(group_slug):
 @queue_bus_bp.route('/groups/<group_slug>/queues/<queue_slug>/stats', methods=['GET'])
 @jwt_required()
 def queue_stats(group_slug, queue_slug):
+    _ensure_group_accessible(group_slug)
     stats = QueueBusService.get_stats(group_slug=group_slug, queue_slug=queue_slug)
     return jsonify(stats), 200

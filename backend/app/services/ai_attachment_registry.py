@@ -319,12 +319,12 @@ def _resolve_service(user, resource_id):
 
 
 def _resolve_server(user, resource_id):
-    from app.models.server import Server
+    from app.services.workspace_service import WorkspaceService
 
-    row = Server.query.filter_by(id=resource_id).first()
+    # The same door as /servers/<id>: another workspace's server reads as missing.
+    row = WorkspaceService.get_accessible_server(user, resource_id)
     if row is None:
         raise AttachmentNotFoundError
-    # Servers are a global authenticated read surface today, matching search.
     return {
         'label': row.name or row.hostname or resource_id,
         'source': 'ServerKit server inventory',

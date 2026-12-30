@@ -72,10 +72,11 @@ def test_webhook_deployments_scoped_to_app_visibility(client, deployment_rbac):
     assert client.get(url, headers=s.foreign).status_code == 403
 
 
-def test_webhook_deployments_unlinked_stays_visible(client, deployment_rbac):
-    """Unlinked webhooks remain panel-wide viewer-visible (plan 29 #11)."""
+def test_webhook_deployments_unlinked_are_for_admins(client, deployment_rbac):
+    """A webhook with no app behind it has no owner to check."""
     url = f'/api/v1/git/deployments/webhook/{deployment_rbac.unlinked_id}'
-    assert client.get(url, headers=deployment_rbac.s.foreign).status_code == 200
+    assert client.get(url, headers=deployment_rbac.s.admin).status_code == 200
+    assert client.get(url, headers=deployment_rbac.s.foreign).status_code == 403
 
 
 def test_webhook_deployments_missing_404(client, deployment_rbac):

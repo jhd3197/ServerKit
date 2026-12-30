@@ -140,9 +140,11 @@ def test_flask_limiter_isolates_real_client_buckets(monkeypatch):
     client = app.test_client()
 
     def _login(rightmost):
+        # A name of its own: too many wrong passwords also lock the account,
+        # wherever they come from.
         return client.post(
             '/api/v1/auth/login',
-            json={'email': 'nobody@test.local', 'password': 'wrong'},
+            json={'email': f'{rightmost}@test.local', 'password': 'wrong'},
             headers={'X-Forwarded-For': f'1.1.1.1, {rightmost}'},
         )
 

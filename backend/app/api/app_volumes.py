@@ -1,5 +1,6 @@
 # Bucket: PER-APP. Volume routes gate on the shared app-access seam
-# (can_access_app for reads, can_edit_app for attach/detach mutations).
+# (can_access_app for reads, can_edit_app for attach/detach mutations);
+# copying a host folder into a volume is admin-only.
 """Per-app managed volume API — attach/list/detach first-class persistent
 volumes for an application. Mounted under ``/api/v1/apps`` alongside the main
 apps blueprint (routes are ``/<app_id>/volumes*``).
@@ -7,6 +8,8 @@ apps blueprint (routes are ``/<app_id>/volumes*``).
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
 
+from app.exceptions import PermissionDeniedError
+from app.middleware.rbac import get_current_user
 from app.services.volume_service import VolumeService, VolumeError
 from app.api._access import require_app
 from app.api._request import json_object
@@ -61,8 +64,11 @@ def detach_volume(app_id, volume_id):
 def convert_bind_mount(app_id):
     """Create a managed volume and copy an existing host directory's contents
     into it. (Deviates from the plan's ``/<vid>/convert`` — a convert creates a
-    new volume, so there is no prior vid.)"""
+    new volume, so there is no prior vid.) The panel copies the directory as
+    root, whichever one is named, so this is for admins."""
     app = require_app(app_id, write=True)
+    if not get_current_user().is_admin:
+        raise PermissionDeniedError('Only an admin can copy a folder of the server into a volume')
     data = json_object()
     host_path = data.get('host_path')
     mount_path = data.get('mount_path')

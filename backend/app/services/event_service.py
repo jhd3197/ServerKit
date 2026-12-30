@@ -152,6 +152,36 @@ def clear_registered_event_types():
     _EXTENSION_EVENT_SOURCES.clear()
 
 
+def _event_application(payload):
+    """The application an event is about, or None when it names none."""
+    from app.models import Application, WordPressSite
+
+    app_id = payload.get('app_id')
+    if app_id is None and payload.get('target_type') in ('app', 'application'):
+        app_id = payload.get('target_id')
+    if app_id is None and payload.get('site_id') is not None:
+        site = db.session.get(WordPressSite, payload['site_id'])
+        app_id = site.application_id if site else None
+    return db.session.get(Application, app_id) if app_id is not None else None
+
+
+def _may_receive(user, event_type, payload):
+    """Whether a subscription's owner may be told about this event.
+
+    A webhook must not show more than the panel does. Accounts, API keys and
+    other people's services are for admins; so is an event that names nothing
+    we can check. The host's own load is visible to every developer.
+    """
+    from app.middleware.rbac import app_access_tier
+
+    if user is None or not user.is_active or not user.is_developer:
+        return False
+    if user.is_admin or event_type.startswith('monitor.'):
+        return True
+    application = _event_application(payload)
+    return application is not None and app_access_tier(user, application) is not None
+
+
 class EventService:
     """Service for emitting events and delivering webhooks."""
 
@@ -181,7 +211,8 @@ class EventService:
         """Emit an event to in-process listeners and all matching subscriptions."""
         _notify_listeners(event_type, payload)
         subscriptions = EventSubscription.query.filter_by(is_active=True).all()
-        matching = [s for s in subscriptions if s.matches_event(event_type)]
+        matching = [s for s in subscriptions if s.matches_event(event_type)
+                    and _may_receive(s.user, event_type, payload)]
 
         if not matching:
             return

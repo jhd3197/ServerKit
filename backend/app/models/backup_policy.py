@@ -107,8 +107,15 @@ class BackupPolicy(TimestampMixin, JsonColumnMixin, db.Model):
     def set_target_meta(self, value):
         self._json_write('target_meta_json', value, falsy='{}')
 
-    def to_dict(self):
+    def to_dict(self, include_host_commands=False):
+        """The hooks are shell commands run as root on the host, and often carry a
+        password, so they are left out unless the caller is an admin."""
+        hooks = {
+            'pre_backup_hook': self.pre_backup_hook,
+            'post_backup_hook': self.post_backup_hook,
+        } if include_host_commands else {}
         return {
+            **hooks,
             'id': self.id,
             'target_type': self.target_type,
             'target_id': self.target_id,
@@ -124,8 +131,6 @@ class BackupPolicy(TimestampMixin, JsonColumnMixin, db.Model):
             'drill_cadence': self.drill_cadence or 'off',
             'last_drill_at': self.last_drill_at.isoformat() if self.last_drill_at else None,
             'last_drill_status': self.last_drill_status,
-            'pre_backup_hook': self.pre_backup_hook,
-            'post_backup_hook': self.post_backup_hook,
             'last_run_at': self.last_run_at.isoformat() if self.last_run_at else None,
             'last_status': self.last_status,
             'last_size': self.last_size,

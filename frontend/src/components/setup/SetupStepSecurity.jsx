@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import api from '../../services/api';
 import CopyField from '../CopyField';
+import ReauthModal from '../ReauthModal';
+import useReauth from '@/hooks/useReauth';
 import { downloadBlob } from '@/utils/downloadBlob';
 import { useTranslation } from 'react-i18next';
 import InfoTip from '@/components/InfoTip';
@@ -31,6 +33,7 @@ const SetupStepSecurity = ({ onComplete }) => {
     const [error, setError] = useState('');
     const [confirmFailed, setConfirmFailed] = useState(false);
     const enableFlight = useRef(createSingleFlight()).current;
+    const { withReauth, reauthPrompt } = useReauth();
 
     // Stepping back to Capacity and forward again re-mounts this step, but the
     // enrolment already landed server-side — re-offering it would just 400.
@@ -55,7 +58,8 @@ const SetupStepSecurity = ({ onComplete }) => {
             setError('');
             setConfirmFailed(false);
             try {
-                const data = await api.initiate2FASetup();
+                const data = await withReauth((auth) => api.initiate2FASetup(auth));
+                if (!data) return;
                 setSetupData(data);
                 setStage(STAGE_ENROLL);
             } catch (err) {
@@ -177,6 +181,7 @@ const SetupStepSecurity = ({ onComplete }) => {
                         {busy ? t('app.setupStepSecurity.starting', 'Starting…') : t('app.setupStepSecurity.enableTwoFactor', 'Enable two-factor')}
                     </Button>
                 </div>
+                {reauthPrompt && <ReauthModal {...reauthPrompt} />}
             </div>
         );
     }

@@ -31,6 +31,7 @@ export default function FileManagerToolbar({
     parentPath,
     navigateTo,
     isS3,
+    home,
     breadcrumbs,
     activeMount,
     isRemote,
@@ -119,7 +120,7 @@ export default function FileManagerToolbar({
                             variant="unstyled"
                             type="button"
                             className="nav-btn"
-                            onClick={() => navigateTo(isS3 ? '/' : '/home')}
+                            onClick={() => navigateTo(home)}
                             title={t('app.fileManager.home', 'Home')}
                         >
                             <Home size={14} />

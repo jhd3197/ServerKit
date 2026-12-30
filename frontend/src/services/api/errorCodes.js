@@ -69,6 +69,12 @@ function translatedServerErrors() {
             'errors.auth.invitationInvalid', 'Invalid or expired invitation'),
         'auth.link_invalid': t(
             'errors.auth.linkInvalid', 'Invalid or expired link'),
+        'auth.invitation_email_mismatch': t(
+            'errors.auth.invitationEmailMismatch', 'This invitation is for a different email address'),
+        'auth.password_wrong': t(
+            'errors.auth.passwordWrong', 'That password is not right'),
+        'auth.sign_in_again': t(
+            'errors.auth.signInAgain', 'Sign in again before changing how this account signs in'),
 
         // One literal per resource kind, so each is a key a translator can see
         // (and so a language with grammatical gender can agree per noun).

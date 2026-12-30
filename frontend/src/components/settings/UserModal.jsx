@@ -86,6 +86,7 @@ const UserModal = ({ user, onSave, onClose }) => {
                                 label={isEditing ? t('app.userModal.newPasswordLeaveBlankToKeep', 'New password (leave blank to keep current)') : t('common.labels.password', 'Password')}
                                 htmlFor="password"
                                 required={!isEditing}
+                                hint={isEditing ? t('app.userModal.newPasswordHint', 'Signs the user out everywhere and removes their API keys, passkeys and SSO links.') : undefined}
                                 error={form.getFieldError('password')}
                             >
                                 <Input

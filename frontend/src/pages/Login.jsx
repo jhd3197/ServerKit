@@ -80,7 +80,7 @@ const Login = () => {
     useEffect(() => {
         api.getDemoInfo()
             .then((info) => {
-                if (info?.enabled) setDemoInfo(info);
+                if (info?.enabled && info.password) setDemoInfo(info);
             })
             .catch(() => { /* demo info is a nicety — never block login */ });
     }, []);

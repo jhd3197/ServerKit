@@ -36,6 +36,24 @@ export const CATEGORY_LABELS = Object.fromEntries(
     Object.entries(SIDEBAR_CATEGORY_LABELS).map(([key, entry]) => [key, entry.label]),
 );
 
+// Areas an admin can switch off for one person, by sidebar item id. The API
+// answers 403 for them, so the item goes too.
+const NAV_FEATURES = {
+    backups: 'backups',
+    cron: 'cron',
+    databases: 'databases',
+    docker: 'docker',
+    domains: 'domains',
+    files: 'files',
+    monitoring: 'monitoring',
+    security: 'security',
+    servers: 'servers',
+    services: 'applications',
+};
+
+export const canOpenNavItem = (id, hasPermission) =>
+    !NAV_FEATURES[id] || hasPermission(NAV_FEATURES[id], 'read');
+
 export const SIDEBAR_ITEMS = [
     {
         id: 'dashboard',

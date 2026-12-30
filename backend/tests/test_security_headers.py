@@ -19,6 +19,10 @@ PANEL_NGINX_CONFIGS = [
     / 'nginx'
     / 'sites-available'
     / 'serverkit.conf',
+    Path(__file__).resolve().parents[2]
+    / 'nginx'
+    / 'sites-available'
+    / 'serverkit-insecure.conf',
 ]
 ROOT = Path(__file__).resolve().parents[2]
 ALL_CSP_CONFIGS = PANEL_NGINX_CONFIGS + [
@@ -134,3 +138,29 @@ def test_csp_importmap_hash_matches_vendor_manifest():
 def test_managed_app_nginx_template_has_no_unsafe_eval():
     from app.services.nginx import templates
     assert 'unsafe-eval' not in Path(templates.__file__).read_text(encoding='utf-8')
+
+
+def test_plain_http_panel_sends_the_same_headers():
+    """An install without a certificate only loses HSTS, which browsers ignore
+    over plain HTTP."""
+    import re
+    secure, insecure = (
+        dict(re.findall(r'add_header (\S+) "(.*)" always;',
+                        (ROOT / 'nginx/sites-available' / name).read_text(encoding='utf-8')))
+        for name in ('serverkit.conf', 'serverkit-insecure.conf'))
+    assert secure.pop('Strict-Transport-Security')
+    assert insecure == secure
+    assert 'upgrade-insecure-requests' not in insecure['Content-Security-Policy']
+
+
+def test_apps_on_the_plain_http_panel_keep_their_own_script_policy():
+    config = (ROOT / 'nginx/sites-available/serverkit-insecure.conf').read_text(encoding='utf-8')
+    server_level = config[config.index('server {'):config.index('location /assets/')]
+    assert 'Content-Security-Policy' not in server_level
+
+
+@pytest.mark.parametrize('name', ['serverkit.conf', 'serverkit-insecure.conf'])
+def test_nginx_drops_the_cloud_tunnel_headers(name):
+    config = (ROOT / 'nginx/sites-available' / name).read_text(encoding='utf-8')
+    for header in ('X-ServerKit-Connect-Grant', 'X-ServerKit-Prefix'):
+        assert config.count(f'proxy_set_header {header} "";') == config.count('proxy_pass ')

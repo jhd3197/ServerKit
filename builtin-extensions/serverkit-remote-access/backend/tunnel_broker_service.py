@@ -8,6 +8,7 @@ and persisted). See docs/REMOTE_ACCESS_ROADMAP.md.
 
 import logging
 import time
+import uuid
 from datetime import datetime
 
 from app import db
@@ -113,7 +114,11 @@ class TunnelBrokerService:
         except RuntimeError as e:
             raise TunnelBrokerError(str(e), code='PORT_POOL_EXHAUSTED', status=409)
 
+        # The row needs its interface name on insert, and the name comes from the id.
+        tunnel_id = str(uuid.uuid4())
         tunnel = Tunnel(
+            id=tunnel_id,
+            interface_name=tunnel_netutil.interface_name_for(tunnel_id),
             name=name or ("%s → %s" % (edge.name, private.name)),
             edge_server_id=edge_server_id,
             private_server_id=private_server_id,
@@ -124,8 +129,6 @@ class TunnelBrokerService:
             status='pending',
         )
         db.session.add(tunnel)
-        db.session.flush()  # assign tunnel.id before deriving the interface name
-        tunnel.interface_name = tunnel_netutil.interface_name_for(tunnel.id)
         db.session.commit()
 
         try:

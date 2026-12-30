@@ -278,12 +278,16 @@ class WorkspaceService:
         return workspace
 
     @staticmethod
-    def update_workspace(workspace_id, data):
+    def update_workspace(workspace_id, data, *, set_limits=False):
+        """Update a workspace. Its quotas and billing notes are the panel admin's
+        hold over its members, so they change only with ``set_limits``."""
         ws = Workspace.query.get(workspace_id)
         if not ws:
             return None
-        for field in ['name', 'description', 'logo_url', 'primary_color',
-                      'max_servers', 'max_users', 'max_api_calls', 'billing_notes']:
+        fields = ['name', 'description', 'logo_url', 'primary_color']
+        if set_limits:
+            fields += ['max_servers', 'max_users', 'max_api_calls', 'billing_notes']
+        for field in fields:
             if field in data:
                 setattr(ws, field, data[field])
         if 'settings' in data:
