@@ -240,26 +240,24 @@ class EnvironmentPipelineService:
             # wp-config.php for the environment's own database.
             files_result = cls._copy_production_files(prod_app, os.path.join(env_dir, 'wordpress'))
             if not files_result['success']:
-                db.session.rollback()
-                cls._finish_activity(activity, 'failed', files_result['error'], start_time)
-                EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
-                return files_result
+                return cls._abandon_environment(activity, compose_path, files_result['error'], start_time)
 
             cls._emit_progress(progress_callback, 6, 10, 'Starting Docker containers...')
 
             # Step 6: Start Docker containers
             start_result = EnvironmentDockerService.start_environment(compose_path)
             if not start_result['success']:
-                db.session.rollback()
-                cls._finish_activity(activity, 'failed', f"Docker start failed: {start_result.get('error')}", start_time)
-                # Cleanup compose files
-                EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
-                return {'success': False, 'error': f"Failed to start containers: {start_result.get('error')}"}
+                return cls._abandon_environment(
+                    activity, compose_path,
+                    f"Failed to start containers: {start_result.get('error')}", start_time)
 
             cls._emit_progress(progress_callback, 7, 10, 'Waiting for MySQL to be ready...')
 
             # Step 7: Wait for MySQL to be ready
-            cls._wait_for_mysql(compose_path, env_vars['DB_USER'], env_vars['DB_PASSWORD'])
+            if not cls._wait_for_mysql(compose_path, env_vars['DB_USER'], env_vars['DB_PASSWORD']):
+                return cls._abandon_environment(
+                    activity, compose_path, 'The database of the environment did not start in time.',
+                    start_time)
 
             cls._emit_progress(progress_callback, 8, 10, 'Cloning production database...')
 
@@ -354,10 +352,12 @@ class EnvironmentPipelineService:
                                     os.remove(f)
 
                 if not clone_result.get('success'):
-                    # DB clone failed — log warning but don't fail entire creation
-                    activity_meta = {'warning': f"DB clone failed: {clone_result.get('error')}"}
-                else:
-                    activity_meta = {'db_cloned': True}
+                    # Not a warning: without its content WordPress shows its
+                    # installer, and whoever opens that first owns the site.
+                    return cls._abandon_environment(
+                        activity, compose_path,
+                        f"Failed to copy the database: {clone_result.get('error')}", start_time)
+                activity_meta = {'db_cloned': True}
             else:
                 activity_meta = {'db_cloned': False}
 
@@ -403,6 +403,14 @@ class EnvironmentPipelineService:
             db.session.rollback()
             cls._finish_activity(activity, 'failed', str(e), start_time)
             return {'success': False, 'error': str(e)}
+
+    @classmethod
+    def _abandon_environment(cls, activity, compose_path: str, error: str, start_time: float) -> Dict:
+        """Undo an environment that could not be finished and report why."""
+        db.session.rollback()
+        cls._finish_activity(activity, 'failed', error, start_time)
+        EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
+        return {'success': False, 'error': error}
 
     # ==================== SYNC FROM PRODUCTION ====================
 
@@ -1867,9 +1875,14 @@ class EnvironmentPipelineService:
 
     @classmethod
     def _wait_for_mysql(cls, compose_path: str, db_user: str, db_password: str,
-                         max_attempts: int = 30, interval: int = 2):
-        """Wait for MySQL to be ready inside the container."""
-        for attempt in range(max_attempts):
+                         timeout: int = 300, interval: int = 2) -> bool:
+        """Wait for MySQL to be ready inside the container.
+
+        A first start took 98 seconds with the quarter of a CPU that a staging
+        database gets.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             result = EnvironmentDockerService.exec_in_container(
                 compose_path, 'db',
                 # ping exits 0 whenever the server answers, even "Access

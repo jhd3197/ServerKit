@@ -98,7 +98,7 @@ def daemon(app, tmp_path, monkeypatch):
 
 
 @pytest.fixture
-def clones(monkeypatch):
+def clones(monkeypatch, tmp_path):
     """The arguments of every database clone, by the route it took."""
     calls = {'containers': [], 'host': []}
 
@@ -108,10 +108,13 @@ def clones(monkeypatch):
 
     def host(**kwargs):
         calls['host'].append(kwargs)
-        return {'success': False, 'error': 'no MySQL on this host'}
+        dump = tmp_path / 'host.sql'
+        dump.write_text('-- dump')
+        return {'success': True, 'snapshot': {'file_path': str(dump)}}
 
     monkeypatch.setattr(DatabaseSyncService, 'clone_between_containers', between)
     monkeypatch.setattr(DatabaseSyncService, 'create_snapshot', host)
+    monkeypatch.setattr(DatabaseSyncService, 'import_to_container', lambda **kwargs: {'success': True})
     return calls
 
 
@@ -325,6 +328,31 @@ def test_container_site_database_comes_from_its_own_stack(container_site, clones
     assert clone['source_compose_path'] == str(tmp_path / 'shop' / 'docker-compose.yml')
     assert [clone[f'source_{key}'] for key in ('db', 'user', 'password')] == [
         'wordpress', 'wordpress', 'pa=ss']
+
+
+@pytest.mark.parametrize('broken,answer,error', [
+    ((Pipeline, '_wait_for_mysql'), False, 'did not start in time'),
+    ((DatabaseSyncService, 'clone_between_containers'),
+     {'success': False, 'error': 'import failed'}, 'import failed'),
+])
+def test_no_environment_without_the_database(container_site, clones, monkeypatch, broken, answer, error):
+    """An empty copy would show the WordPress installer to whoever opens it."""
+    monkeypatch.setattr(*broken, lambda *a, **k: answer)
+    site = container_site()
+    result = _create(site)
+    assert not result['success'] and error in result['error']
+    assert WordPressSite.query.count() == 1
+    assert not os.path.exists(EnvironmentDockerService.get_env_directory('shop', 'staging'))
+
+
+@pytest.mark.parametrize('ready_after,ready', [(100, True), (10 ** 6, False)])
+def test_a_slow_first_start_of_mysql_is_waited_for(monkeypatch, ready_after, ready):
+    clock = [0]
+    monkeypatch.setattr(module.time, 'monotonic', lambda: clock[0])
+    monkeypatch.setattr(module.time, 'sleep', lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(EnvironmentDockerService, 'exec_in_container',
+                        lambda *a: {'success': clock[0] >= ready_after})
+    assert Pipeline._wait_for_mysql('compose.yml', 'wp', 'x') is ready
 
 
 def test_mysql_is_ready_only_when_it_answers_over_the_network(monkeypatch):
