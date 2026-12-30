@@ -170,8 +170,9 @@ class EnvironmentPipelineService:
                 'db_root_password': cls._generate_password(),
                 'table_prefix': prod_site.db_prefix or 'wp_',
             }
-            if config.get('resource_limits'):
-                compose_config.update(config['resource_limits'])
+            # Only the limits: any other key in there would replace one of ours.
+            compose_config.update(
+                EnvironmentDockerService.checked_limits(config.get('resource_limits') or {}))
 
             compose_result = EnvironmentDockerService.generate_compose_file(
                 project_name=project_name,

@@ -8,6 +8,7 @@ import os
 import shutil
 
 import pytest
+import yaml
 
 from app import db
 from app.models import Domain
@@ -205,6 +206,35 @@ def test_a_hostname_of_another_service_is_refused(container_site, clones, daemon
     result = _create(container_site([('shop.example', True)]))
     assert not result['success'] and 'staging.shop.example' in result['error']
     assert daemon.mounted is None
+
+
+# --- the container limits --------------------------------------------------
+
+def _compose_of(tmp_path):
+    files = list((tmp_path / 'apps').rglob('docker-compose.yml'))
+    return yaml.safe_load(files[0].read_text()) if files else None
+
+
+@pytest.mark.parametrize('name', ['memory_limit', 'cpu_limit', 'db_memory_limit', 'db_cpu_limit'])
+def test_a_limit_cannot_carry_other_container_settings(container_site, clones, daemon, tmp_path, name):
+    value = "1'\n    privileged: true\n    x: '1" if 'cpu' in name else '512m\n    privileged: true'
+    result = _create(container_site(), resource_limits={name: value})
+    assert not result['success'] and 'limit must be' in result['error']
+    assert daemon.mounted is None and _compose_of(tmp_path) is None
+
+
+def test_limits_apply_and_replace_nothing_else(container_site, clones, tmp_path):
+    result = _create(container_site(), resource_limits={
+        'memory_limit': '512M', 'cpu_limit': 1.5, 'db_memory_limit': '',
+        'wp_port': '80:80"\n    privileged: true\n    x: "', 'db_name': 'other'})
+    assert result['success'], result.get('error')
+    services = _compose_of(tmp_path)['services']
+    limits = {name: s['deploy']['resources']['limits'] for name, s in services.items()}
+    assert limits == {'wordpress': {'memory': '512m', 'cpus': '1.5'},
+                      'db': {'memory': '384M', 'cpus': '0.25'}}
+    assert services['wordpress']['ports'] == ['127.0.0.1:8399:80']
+    assert not any('privileged' in s for s in services.values())
+    assert clones['containers'][0]['target_db'] == 'wp_shop_staging'
 
 
 # --- the WordPress files ---------------------------------------------------
