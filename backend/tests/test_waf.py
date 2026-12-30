@@ -15,6 +15,20 @@ def _seed_app(name='web'):
     return make_application(db, name=name)
 
 
+def test_vhost_is_found_by_the_domain_it_serves(app, tmp_path, monkeypatch):
+    """The file can have any name; the app's domains are in ``server_name``."""
+    from app.services import waf_service
+    monkeypatch.setattr(waf_service, 'SITES_AVAILABLE', str(tmp_path))
+    (tmp_path / 'other').write_text('server { server_name other.example; }')
+    vhost = tmp_path / 'custom-file'
+    vhost.write_text('server { server_name shop.example www.shop.example; }')
+    a = _seed_app()
+    assert WafService._vhost_path(a.id) is None
+    db.session.add(Domain(name='shop.example', application_id=a.id))
+    db.session.commit()
+    assert WafService._vhost_path(a.id) == str(vhost)
+
+
 # ---------------------------------------------------------------------------
 # Pure renderer: render_rules
 # ---------------------------------------------------------------------------

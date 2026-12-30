@@ -29,9 +29,11 @@ from app.models.application import Application
 from app.models.wordpress_site import WordPressSite, DatabaseSnapshot
 from app.models.environment_activity import EnvironmentActivity
 from app.models.promotion_job import PromotionJob
+from app.services.docker_service import DockerService
 from app.services.environment_docker_service import EnvironmentDockerService
 from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.db_sync_service import DatabaseSyncService
+from app.services.site_domain_service import SiteDomainService
 from app.services import promotion_files
 from app.services.backup_artifacts import require_readable_dump
 from app.utils.secret_files import tighten
@@ -144,18 +146,33 @@ class EnvironmentPipelineService:
             else:
                 env_type_dir = env_type
 
-            cls._emit_progress(progress_callback, 1, 10, 'Generating Docker Compose configuration...')
+            cls._emit_progress(progress_callback, 1, 10, 'Generating domain...')
 
-            # Step 1: Generate Docker Compose stack
+            # Step 1: Generate domain
+            prod_domain = cls._get_primary_domain(prod_site)
+            domain = config.get('domain') or EnvironmentDomainService.generate_domain(
+                production_domain=prod_domain or '',
+                env_type=env_type,
+                branch_name=branch_name
+            )
+            if SiteDomainService.hostname_taken(domain):
+                error = f'{domain} is already in use on this server. Choose another domain.'
+                cls._finish_activity(activity, 'failed', error, start_time)
+                return {'success': False, 'error': error}
+
+            cls._emit_progress(progress_callback, 2, 10, 'Generating Docker Compose configuration...')
+
+            # Step 2: Generate Docker Compose stack
             compose_config = {
                 'db_name': f'wp_{project_name}_{env_type_dir}'.replace('-', '_')[:64],
                 'db_user': f'wp_{project_name}'[:32],
                 'db_password': cls._generate_password(),
                 'db_root_password': cls._generate_password(),
-                'table_prefix': 'wp_',
+                'table_prefix': prod_site.db_prefix or 'wp_',
             }
-            if config.get('resource_limits'):
-                compose_config.update(config['resource_limits'])
+            # Only the limits: any other key in there would replace one of ours.
+            compose_config.update(
+                EnvironmentDockerService.checked_limits(config.get('resource_limits') or {}))
 
             compose_result = EnvironmentDockerService.generate_compose_file(
                 project_name=project_name,
@@ -171,21 +188,6 @@ class EnvironmentPipelineService:
             env_dir = compose_result['env_dir']
             wp_port = compose_result['wp_port']
             env_vars = compose_result['env_vars']
-
-            cls._emit_progress(progress_callback, 2, 10, 'Generating domain...')
-
-            # Step 2: Generate domain
-            prod_domain = None
-            if prod_app.domains:
-                prod_domains = list(prod_app.domains)
-                if prod_domains:
-                    prod_domain = prod_domains[0].domain
-
-            domain = config.get('domain') or EnvironmentDomainService.generate_domain(
-                production_domain=prod_domain or '',
-                env_type=env_type,
-                branch_name=branch_name
-            )
 
             # Step 3: Create Application record
             env_name = config.get('name', f"{prod_app.name} ({env_type.title()})")
@@ -231,29 +233,39 @@ class EnvironmentPipelineService:
             db.session.add(env_site)
             db.session.flush()
 
-            cls._emit_progress(progress_callback, 5, 10, 'Starting Docker containers...')
+            cls._emit_progress(progress_callback, 5, 10, 'Copying WordPress files...')
 
-            # Step 5: Start Docker containers
+            # Step 5: Copy the files before the containers start and mount them.
+            # The image then leaves WordPress as it is and only adds a
+            # wp-config.php for the environment's own database.
+            files_result = cls._copy_production_files(prod_app, os.path.join(env_dir, 'wordpress'))
+            if not files_result['success']:
+                return cls._abandon_environment(activity, compose_path, files_result['error'], start_time)
+
+            cls._emit_progress(progress_callback, 6, 10, 'Starting Docker containers...')
+
+            # Step 6: Start Docker containers
             start_result = EnvironmentDockerService.start_environment(compose_path)
             if not start_result['success']:
-                db.session.rollback()
-                cls._finish_activity(activity, 'failed', f"Docker start failed: {start_result.get('error')}", start_time)
-                # Cleanup compose files
-                EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
-                return {'success': False, 'error': f"Failed to start containers: {start_result.get('error')}"}
+                return cls._abandon_environment(
+                    activity, compose_path,
+                    f"Failed to start containers: {start_result.get('error')}", start_time)
 
-            cls._emit_progress(progress_callback, 6, 10, 'Waiting for MySQL to be ready...')
+            cls._emit_progress(progress_callback, 7, 10, 'Waiting for MySQL to be ready...')
 
-            # Step 6: Wait for MySQL to be ready
-            cls._wait_for_mysql(compose_path, env_vars['DB_USER'], env_vars['DB_PASSWORD'])
+            # Step 7: Wait for MySQL to be ready
+            if not cls._wait_for_mysql(compose_path, env_vars['DB_USER'], env_vars['DB_PASSWORD']):
+                return cls._abandon_environment(
+                    activity, compose_path, 'The database of the environment did not start in time.',
+                    start_time)
 
-            cls._emit_progress(progress_callback, 7, 10, 'Cloning production database...')
+            cls._emit_progress(progress_callback, 8, 10, 'Cloning production database...')
 
-            # Step 7: Clone production database if requested
+            # Step 8: Clone production database if requested
             if config.get('clone_db', True):
-                prod_compose_path = cls._get_compose_path(prod_site)
+                prod_database = cls._get_container_database(prod_site)
 
-                if prod_compose_path:
+                if prod_database:
                     # Container-to-container clone
                     clone_options = {
                         'exclude_tables': config.get('exclude_tables', []),
@@ -263,22 +275,16 @@ class EnvironmentPipelineService:
                         ]),
                     }
 
-                    # Add search-replace for domain
+                    # The host alone, once. Replacing the URLs first would hit
+                    # shop.com inside the new staging.shop.com again.
                     if prod_domain and domain:
-                        clone_options['search_replace'] = {
-                            f'https://{prod_domain}': f'https://{domain}',
-                            f'http://{prod_domain}': f'http://{domain}',
-                            prod_domain: domain,
-                        }
+                        clone_options['search_replace'] = {prod_domain: domain}
 
                     clone_result = DatabaseSyncService.clone_between_containers(
-                        source_compose_path=prod_compose_path,
+                        **prod_database,
                         target_compose_path=compose_path,
-                        source_db=prod_site.db_name,
                         target_db=env_vars['DB_NAME'],
-                        source_user=prod_site.db_user,
                         target_user=env_vars['DB_USER'],
-                        source_password=cls._get_env_password(prod_site),
                         target_password=env_vars['DB_PASSWORD'],
                         options=clone_options
                     )
@@ -293,11 +299,7 @@ class EnvironmentPipelineService:
                     }
 
                     if prod_domain and domain:
-                        clone_options['search_replace'] = {
-                            f'https://{prod_domain}': f'https://{domain}',
-                            f'http://{prod_domain}': f'http://{domain}',
-                            prod_domain: domain,
-                        }
+                        clone_options['search_replace'] = {prod_domain: domain}
 
                     # Export from host MySQL
                     export_result = DatabaseSyncService.create_snapshot(
@@ -350,20 +352,14 @@ class EnvironmentPipelineService:
                                     os.remove(f)
 
                 if not clone_result.get('success'):
-                    # DB clone failed — log warning but don't fail entire creation
-                    activity_meta = {'warning': f"DB clone failed: {clone_result.get('error')}"}
-                else:
-                    activity_meta = {'db_cloned': True}
+                    # Not a warning: without its content WordPress shows its
+                    # installer, and whoever opens that first owns the site.
+                    return cls._abandon_environment(
+                        activity, compose_path,
+                        f"Failed to copy the database: {clone_result.get('error')}", start_time)
+                activity_meta = {'db_cloned': True}
             else:
                 activity_meta = {'db_cloned': False}
-
-            cls._emit_progress(progress_callback, 8, 10, 'Copying WordPress files...')
-
-            # Step 8: Copy WordPress files from production if they exist
-            prod_wp_dir = prod_app.root_path
-            env_wp_dir = os.path.join(env_dir, 'wordpress')
-            if prod_wp_dir and os.path.exists(prod_wp_dir):
-                cls._copy_wordpress_files(prod_wp_dir, env_wp_dir)
 
             cls._emit_progress(progress_callback, 9, 10, 'Creating Nginx configuration...')
 
@@ -407,6 +403,14 @@ class EnvironmentPipelineService:
             db.session.rollback()
             cls._finish_activity(activity, 'failed', str(e), start_time)
             return {'success': False, 'error': str(e)}
+
+    @classmethod
+    def _abandon_environment(cls, activity, compose_path: str, error: str, start_time: float) -> Dict:
+        """Undo an environment that could not be finished and report why."""
+        db.session.rollback()
+        cls._finish_activity(activity, 'failed', error, start_time)
+        EnvironmentDockerService.destroy_environment(compose_path, remove_volumes=True)
+        return {'success': False, 'error': error}
 
     # ==================== SYNC FROM PRODUCTION ====================
 
@@ -499,11 +503,7 @@ class EnvironmentPipelineService:
                 prod_domain = cls._get_primary_domain(prod_site)
                 env_domain = cls._get_primary_domain(env_site)
                 if prod_domain and env_domain and prod_domain != env_domain:
-                    clone_options['search_replace'].update({
-                        f'https://{prod_domain}': f'https://{env_domain}',
-                        f'http://{prod_domain}': f'http://{env_domain}',
-                        prod_domain: env_domain,
-                    })
+                    clone_options['search_replace'][prod_domain] = env_domain
 
                 cls._emit_progress(progress_callback, 3, 5, 'Syncing database...')
 
@@ -887,11 +887,7 @@ class EnvironmentPipelineService:
             source_domain = cls._get_primary_domain(source_site)
             target_domain = cls._get_primary_domain(target_site)
             if source_domain and target_domain and source_domain != target_domain:
-                clone_options['search_replace'].update({
-                    f'https://{source_domain}': f'https://{target_domain}',
-                    f'http://{source_domain}': f'http://{target_domain}',
-                    source_domain: target_domain,
-                })
+                clone_options['search_replace'][source_domain] = target_domain
 
             if source_compose and target_compose:
                 clone_result = DatabaseSyncService.clone_between_containers(
@@ -1605,6 +1601,53 @@ class EnvironmentPipelineService:
         return None
 
     @classmethod
+    def _get_stack_compose_path(cls, app: Application) -> Optional[str]:
+        """The compose file in a service's own folder. None for a host site."""
+        path = os.path.join(app.root_path or '', 'docker-compose.yml')
+        return path if app.root_path and os.path.exists(path) else None
+
+    @classmethod
+    def _find_wordpress_container(cls, app: Application) -> Optional[Dict]:
+        """The WordPress container that was started from a service's folder.
+
+        Docker is asked, by folder. The site's owner can edit the compose file,
+        so a container or project name in it may be another site's.
+        """
+        folder = os.path.realpath(app.root_path)
+        for container in DockerService.list_compose_containers(all_containers=True):
+            if (container['service'] == 'wordpress' and container['working_dir']
+                    and os.path.realpath(container['working_dir']) == folder):
+                return container
+        return None
+
+    @classmethod
+    def _get_container_database(cls, site: WordPressSite) -> Optional[Dict]:
+        """Where a site's database is, as the ``source_*`` arguments of
+        ``clone_between_containers``. None when it is not in a container."""
+        compose_path = cls._get_compose_path(site)
+        if compose_path:
+            return {
+                'source_compose_path': compose_path,
+                'source_db': site.db_name,
+                'source_user': site.db_user,
+                'source_password': cls._get_env_password(site),
+            }
+
+        # A site made from a template: the login is what its WordPress uses.
+        compose_path = cls._get_stack_compose_path(site.application)
+        container = compose_path and cls._find_wordpress_container(site.application)
+        details = container and DockerService.get_container(container['id'])
+        if not details:
+            return None
+        env = dict(item.split('=', 1) for item in details['Config']['Env'] if '=' in item)
+        return {
+            'source_compose_path': compose_path,
+            'source_db': env.get('WORDPRESS_DB_NAME'),
+            'source_user': env.get('WORDPRESS_DB_USER'),
+            'source_password': env.get('WORDPRESS_DB_PASSWORD'),
+        }
+
+    @classmethod
     def _get_env_password(cls, site: WordPressSite) -> Optional[str]:
         """Get the DB password from a site's Docker .env file."""
         compose_path = cls._get_compose_path(site)
@@ -1666,12 +1709,9 @@ class EnvironmentPipelineService:
     @classmethod
     def _get_primary_domain(cls, site: WordPressSite) -> Optional[str]:
         """Get the primary domain for a site."""
-        if not site.application:
-            return None
-        domains = list(site.application.domains)
-        if domains:
-            return domains[0].domain
-        return None
+        domains = site.application.live_domains if site.application else []
+        primary = next((d for d in domains if d.is_primary), domains[0] if domains else None)
+        return primary.name if primary else None
 
     @classmethod
     def _lock_environment(cls, site: WordPressSite, reason: str,
@@ -1726,21 +1766,60 @@ class EnvironmentPipelineService:
         db.session.commit()
 
     @classmethod
-    def _copy_wordpress_files(cls, source_dir: str, target_dir: str) -> Dict:
-        """Copy WordPress files from source to target directory."""
+    def _copy_production_files(cls, app: Application, target_dir: str) -> Dict:
+        """Copy a production site's WordPress files into an environment."""
+        if not cls._get_stack_compose_path(app):
+            if not app.root_path or not os.path.exists(app.root_path):
+                return {'success': True}
+            return cls._copy_wordpress_files(app.root_path, target_dir)
+
+        # The folder of a container site holds its compose file. WordPress is
+        # in a volume, so take it from the container that has it.
+        container = cls._find_wordpress_container(app)
+        if not container:
+            return {'success': False,
+                    'error': 'The WordPress container of the production site was not found. '
+                             'Start the site and try again.'}
+        return cls._copy_wordpress_files('/var/www/html', target_dir, container=container['id'])
+
+    @classmethod
+    def _copy_wordpress_files(cls, source_dir: str, target_dir: str, container: str = None) -> Dict:
+        """Copy WordPress files into target_dir, except wp-config.php.
+
+        With ``container``, source_dir is a path inside that container.
+        """
         try:
-            if os.path.exists(target_dir):
-                shutil.rmtree(target_dir)
+            # Empty the folder, never replace it: a running container that has
+            # it mounted would keep the deleted one.
+            if os.path.islink(target_dir):
+                raise ValueError(f'{target_dir} is a link')
+            os.makedirs(target_dir, exist_ok=True)
+            for entry in list(os.scandir(target_dir)):
+                if entry.is_dir(follow_symlinks=False):
+                    shutil.rmtree(entry.path)
+                else:
+                    os.remove(entry.path)
 
             # Links stay links. Following them would copy whatever file on
             # the host a site has linked to into a directory it can read.
-            shutil.copytree(source_dir, target_dir, symlinks=True)
+            if container:
+                result = DockerService.run(
+                    ['cp', f'{container}:{source_dir}/.', target_dir], timeout=600)
+                if not result['success']:
+                    return {'success': False, 'error': f"Failed to copy files: {result['error']}"}
+            else:
+                shutil.copytree(source_dir, target_dir, symlinks=True, dirs_exist_ok=True)
 
-            # Set permissions
+            # It holds production's database login. Every environment has its own.
+            config_path = os.path.join(target_dir, 'wp-config.php')
+            if os.path.lexists(config_path):
+                os.remove(config_path)
+
+            # Set permissions. 33 is www-data in the WordPress image; the host
+            # may have no user of that name (RHEL) or another id for it.
             # run_privileged, not a hardcoded sudo: this is escalation, and
             # _needs_sudo() is the one place that decides it.
-            run_privileged(['chown', '-R', 'www-data:www-data', target_dir],
-                           timeout=60)
+            run_privileged(['chown', '-R', '33:33', target_dir], timeout=60)
 
             return {'success': True}
         except Exception as e:
@@ -1796,14 +1875,21 @@ class EnvironmentPipelineService:
 
     @classmethod
     def _wait_for_mysql(cls, compose_path: str, db_user: str, db_password: str,
-                         max_attempts: int = 30, interval: int = 2):
-        """Wait for MySQL to be ready inside the container."""
-        for attempt in range(max_attempts):
+                         timeout: int = 300, interval: int = 2) -> bool:
+        """Wait for MySQL to be ready inside the container.
+
+        A first start took 98 seconds with the quarter of a CPU that a staging
+        database gets.
+        """
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             result = EnvironmentDockerService.exec_in_container(
                 compose_path, 'db',
                 # ping exits 0 whenever the server answers, even "Access
                 # denied", so it needs no password on the command line.
-                f'mysqladmin -u {db_user} ping'
+                # Over TCP: while the image sets itself up it runs a server
+                # that only has a socket, and stops it again.
+                f'mysqladmin -h 127.0.0.1 -u {db_user} ping'
             )
             if result.get('success'):
                 return True

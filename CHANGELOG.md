@@ -46,9 +46,14 @@ These changes take something away that worked before. Check them if other people
 - Multi-site imports now require an explicit site and database selection. Same-folder aliases stay together. Separate nested sites, unrelated database users and account-wide scheduled jobs stay out of the copy.
 - The wizard shows staged files, checks restored tables and preserves the selected resources on retry. A completed import no longer promises a running service for every domain.
 - The database explorer now lists tables and runs queries in PostgreSQL containers. It reads credentials from both Compose environment formats and the panel. Only admins receive database passwords.
+- A staging, development or multidev copy of a WordPress site gets the site's files. For a site in containers the compose folder was copied instead, over a folder the new container already used, so WordPress and WP-CLI failed after a restart. If the files cannot be copied, no environment is created. The copy gets its own `wp-config.php`; constants added to production's file are not carried over.
+- Such a copy also gets the content of a site in containers. Its database was looked for on the host, and the copy was reported as created without it. A small container can need more than a minute for its first database start, so the panel now waits up to five. If the content still cannot be copied, no environment is created, because an empty WordPress lets anyone who opens it finish the installation.
+- Creating a copy of a WordPress site with a domain no longer fails with an error 500. The copy's address is based on the primary domain, and its links are changed to that address once.
+- Turning on the firewall for an app finds its nginx site file by the app's domains, not only by the file name.
 
 ### Security
 
+- The panel checks the memory and CPU limits of a new WordPress environment itself. Before, a site's owner could add settings of their own to its containers through a limit, unless the WordPress extension was 1.2.0 or newer.
 - Lists now show only the workspaces an account belongs to, with or without an active workspace. This covers vaults, webhook endpoints, managed databases, container registries, system events and search. Resource tags, domain checks and server template assignments follow the resource they describe.
 - System events no longer include the audit trail for anyone but admins. Other accounts see their workspaces' events and the ones they caused.
 - Reading container details, logs, service logs and files on a paired server now needs write access in its workspace. The `viewer` role, globally or in that workspace, still sees the server. Command history shows parameters and results to admins only.

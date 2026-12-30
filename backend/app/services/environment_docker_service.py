@@ -13,6 +13,7 @@ import subprocess
 
 from app.utils.system import app_process_env, run_checked
 from typing import Dict
+from app.services.docker_service import DockerService
 from app.services.template_service import TemplateService
 from app import paths
 from app.utils.secret_files import write_secret_file
@@ -79,6 +80,24 @@ networks:
         'multidev': {'memory': '256M', 'cpus': '0.25', 'db_memory': '256M', 'db_cpus': '0.25'},
     }
 
+    # The limits a caller may choose, by the names generate_compose_file reads.
+    LIMIT_CHECKS = {
+        'memory_limit': DockerService.validate_memory_limit,
+        'cpu_limit': DockerService.validate_cpu_limit,
+        'db_memory_limit': DockerService.validate_memory_limit,
+        'db_cpu_limit': DockerService.validate_cpu_limit,
+    }
+
+    @classmethod
+    def checked_limits(cls, limits: Dict) -> Dict:
+        """The usable limits in ``limits``. Raises ``ValueError`` for a bad one.
+
+        They are pasted into a compose file that runs as root on the host, where
+        one extra line can hand over the whole server.
+        """
+        checked = {name: check(limits.get(name)) for name, check in cls.LIMIT_CHECKS.items()}
+        return {name: value for name, value in checked.items() if value is not None}
+
     @classmethod
     def get_env_directory(cls, project_name: str, env_type: str) -> str:
         """Get the directory path for an environment.
@@ -109,6 +128,7 @@ networks:
 
             # Get resource limits for this environment type
             limits = cls.RESOURCE_LIMITS.get(env_type, cls.RESOURCE_LIMITS['development'])
+            chosen = cls.checked_limits(config)
 
             # Network name (unique per environment)
             network_name = f'{project_name}-{env_type}-net'
@@ -119,10 +139,10 @@ networks:
                 env_type=env_type,
                 wp_port=wp_port,
                 network_name=network_name,
-                memory_limit=config.get('memory_limit', limits['memory']),
-                cpu_limit=config.get('cpu_limit', limits['cpus']),
-                db_memory_limit=config.get('db_memory_limit', limits['db_memory']),
-                db_cpu_limit=config.get('db_cpu_limit', limits['db_cpus']),
+                memory_limit=chosen.get('memory_limit', limits['memory']),
+                cpu_limit=chosen.get('cpu_limit', limits['cpus']),
+                db_memory_limit=chosen.get('db_memory_limit', limits['db_memory']),
+                db_cpu_limit=chosen.get('db_cpu_limit', limits['db_cpus']),
             )
 
             # Write docker-compose.yml
