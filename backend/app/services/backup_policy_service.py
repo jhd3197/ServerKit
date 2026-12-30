@@ -1090,7 +1090,7 @@ class BackupPolicyService:
         return True
 
     @classmethod
-    def serialize_policy_view(cls, policy):
+    def serialize_policy_view(cls, policy, include_host_commands=False):
         """Full payload for the protection panel: policy + status + projection."""
         from sqlalchemy import func
         from app.models.backup_run import BackupRun
@@ -1118,7 +1118,7 @@ class BackupPolicyService:
         monthly = BackupCostService.project_monthly_cost(policy, avg_size)
 
         return {
-            'policy': policy.to_dict(),
+            'policy': policy.to_dict(include_host_commands=include_host_commands),
             'last_run': last_run.to_dict() if last_run else None,
             'next_run_at': next_run.isoformat() if next_run else None,
             'monthly_cost': float(monthly),

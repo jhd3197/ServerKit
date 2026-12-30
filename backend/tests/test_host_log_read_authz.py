@@ -8,23 +8,27 @@ import pytest
 
 from app.services.file_service import FileService
 from app.services.nginx_advanced_service import NginxAdvancedService
-from factories import headers_for, make_user
+from factories import headers_for, make_application, make_user
 
 FILES = '/api/v1/files'
 NGINX = '/api/v1/nginx/advanced'
 
 
 @pytest.fixture
-def people(db_session):
-    return {role: headers_for(make_user(db_session, f'hostlog_{role}', role=role))
-            for role in ('admin', 'developer', 'viewer')}
+def people(db_session, tmp_path):
+    """The developer owns a service whose folder holds the logs, so what keeps
+    them out below is the rule for logs and not the one for services."""
+    users = {role: make_user(db_session, f'hostlog_{role}', role=role)
+             for role in ('admin', 'developer', 'viewer')}
+    make_application(db_session, root_path=str(tmp_path / 'web'), user_id=users['developer'].id)
+    return {role: headers_for(user) for role, user in users.items()}
 
 
 @pytest.fixture
 def tree(tmp_path, monkeypatch):
     """Roots are monkeypatched: realpath('/var/log') is C:\\var\\log on Windows."""
-    logs, site = tmp_path / 'log', tmp_path / 'www'
-    logs.mkdir()
+    logs, site = tmp_path / 'web' / 'log', tmp_path / 'web' / 'www'
+    logs.mkdir(parents=True)
     site.mkdir()
     (logs / 'auth.log').write_text('session token=abc\n', encoding='utf-8')
     (site / 'index.html').write_text('hello\n', encoding='utf-8')
@@ -58,16 +62,17 @@ def test_file_manager_does_not_copy_a_host_log_out(client, people, tree):
 
 
 def test_search_above_the_logs_does_not_name_what_is_in_them(client, people, tree, tmp_path):
-    query = {'directory': str(tmp_path), 'pattern': 'auth'}
+    query = {'directory': str(tmp_path / 'web'), 'pattern': 'auth'}
     found = {role: client.get(f'{FILES}/search', query_string=query, headers=people[role]).get_json()
-             for role in ('admin', 'viewer')}
+             for role in ('admin', 'developer', 'viewer')}
     assert [row['name'] for row in found['admin']['results']] == ['auth.log']
-    assert found['viewer']['results'] == []
+    assert found['developer']['results'] == []
+    assert 'results' not in found['viewer']
 
 
 def test_file_manager_still_works_for_everything_else(client, people, tree):
     assert client.get(f'{FILES}/read', query_string={'path': str(tree['index'])},
-                      headers=people['viewer']).status_code == 200
+                      headers=people['developer']).status_code == 200
     resp = client.get(f'{FILES}/read', query_string={'path': str(tree['auth'])},
                       headers=people['admin'])
     assert resp.status_code == 200 and b'token=abc' in resp.data

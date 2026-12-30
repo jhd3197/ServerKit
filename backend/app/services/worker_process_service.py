@@ -42,11 +42,11 @@ def worker_processes(text: str) -> "OrderedDict[str, str]":
 
 
 def read_workers(root_path: Optional[str]) -> "OrderedDict[str, str]":
-    import os
+    from app.utils.secret_files import open_inside
     if not root_path:
         return OrderedDict()
     try:
-        with open(os.path.join(root_path, 'Procfile'), 'r', encoding='utf-8') as fh:
+        with open_inside(root_path, 'Procfile') as fh:
             return worker_processes(fh.read())
     except OSError:
         return OrderedDict()

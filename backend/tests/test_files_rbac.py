@@ -50,9 +50,6 @@ WRITE_CASES = [
     ('post', '/api/v1/files/move', {'json': {'src': '/tmp/x', 'dest': '/tmp/y'}}),
     ('post', '/api/v1/files/chmod', {'json': {'path': '/tmp/x', 'mode': '755'}}),
     ('post', '/api/v1/files/upload', {}),
-    ('post', '/api/v1/files/s3/write', {'json': {'path': '/x', 'content': 'x'}}),
-    ('post', '/api/v1/files/s3/upload', {}),
-    ('delete', '/api/v1/files/s3/delete?path=/x', {}),
 ]
 
 
@@ -69,19 +66,14 @@ def test_developer_passes_files_write_gate(client, role_headers, monkeypatch,
     """A role with files.write=True must get past the permission gate.
 
     The underlying services are stubbed so the test never touches the real
-    filesystem or S3; we only assert the gate does not return 403.
+    filesystem; we only assert the gate does not return 403.
     """
     from app.services.file_service import FileService
-    from app.services.storage_provider_service import StorageProviderService
 
     ok = {'success': True}
     for name in ('write_file', 'create_file', 'create_directory', 'delete',
                  'rename', 'copy', 'move', 'change_permissions'):
         monkeypatch.setattr(FileService, name, staticmethod(lambda *a, **k: dict(ok)))
-    monkeypatch.setattr(StorageProviderService, 's3_write',
-                        staticmethod(lambda *a, **k: dict(ok)))
-    monkeypatch.setattr(StorageProviderService, 's3_delete',
-                        staticmethod(lambda *a, **k: dict(ok)))
 
     resp = getattr(client, method)(url, headers=role_headers[User.ROLE_DEVELOPER], **kwargs)
     assert resp.status_code != 403
@@ -120,10 +112,52 @@ READ_CASES = [
     '/api/v1/files/analyze?path=/tmp',
     '/api/v1/files/type-breakdown?path=/tmp',
     '/api/v1/files/download?path=/tmp/x',
-    '/api/v1/files/s3/browse?path=/',
-    '/api/v1/files/s3/read?path=/x',
-    '/api/v1/files/s3/download-url?path=/x',
 ]
+
+
+# --------------------------------------------------------------------------- #
+# GHSA-265j-fp4r-v96h: the bucket browser signs in with the backup storage
+# credentials, so it is admin-only like the Backups API. The default viewer has
+# files.read and the default developer files.write; neither may reach a backup.
+# --------------------------------------------------------------------------- #
+
+S3_CASES = [
+    ('get', '/api/v1/files/s3/browse?path=/', {}),
+    ('get', '/api/v1/files/s3/read?path=/x', {}),
+    ('get', '/api/v1/files/s3/download-url?path=/x', {}),
+    ('post', '/api/v1/files/s3/write', {'json': {'path': '/x', 'content': 'x'}}),
+    ('post', '/api/v1/files/s3/upload', {}),
+    ('delete', '/api/v1/files/s3/delete?path=/x', {}),
+]
+
+
+@pytest.fixture
+def bucket_calls(monkeypatch):
+    """Records every call that reaches the bucket."""
+    from app.services.storage_provider_service import StorageProviderService
+    calls = []
+    for name in ('s3_browse', 's3_read', 's3_presigned_get', 's3_write', 's3_upload', 's3_delete'):
+        def reached(*args, _name=name, **kwargs):
+            calls.append(_name)
+            return {'success': True}
+        monkeypatch.setattr(StorageProviderService, name, staticmethod(reached))
+    return calls
+
+
+@pytest.mark.parametrize('role', [User.ROLE_VIEWER, User.ROLE_DEVELOPER])
+@pytest.mark.parametrize('method,url,kwargs', S3_CASES)
+def test_only_admins_reach_the_backup_bucket(client, role_headers, bucket_calls,
+                                             role, method, url, kwargs):
+    resp = getattr(client, method)(url, headers=role_headers[role], **kwargs)
+    assert resp.status_code == 403
+    assert bucket_calls == []
+
+
+@pytest.mark.parametrize('method,url,kwargs', S3_CASES)
+def test_admin_still_reaches_the_backup_bucket(client, auth_headers, bucket_calls,
+                                               method, url, kwargs):
+    resp = getattr(client, method)(url, headers=auth_headers, **kwargs)
+    assert resp.status_code != 403
 
 
 @pytest.fixture

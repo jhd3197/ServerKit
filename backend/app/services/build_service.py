@@ -25,7 +25,9 @@ from typing import Dict, List, Optional, Callable, Generator
 from pathlib import Path
 
 from app import paths
+from app.services.compose_env_service import env_flags
 from app.utils.config_store import load_json_config
+from app.utils.secret_files import tighten, write_secret_file
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +76,7 @@ class BuildService:
     @classmethod
     def get_config(cls) -> Dict:
         """Get build configuration."""
+        tighten(cls.BUILD_CONFIG)
         return load_json_config(cls.BUILD_CONFIG, {'apps': {}})
 
     @classmethod
@@ -81,8 +84,8 @@ class BuildService:
         """Save build configuration."""
         try:
             os.makedirs(cls.CONFIG_DIR, exist_ok=True)
-            with open(cls.BUILD_CONFIG, 'w') as f:
-                json.dump(config, f, indent=2)
+            # Build arguments and variables are stored here in clear.
+            write_secret_file(cls.BUILD_CONFIG, json.dumps(config, indent=2))
             return {'success': True}
         except Exception as e:
             return {'success': False, 'error': str(e)}
@@ -291,15 +294,14 @@ class BuildService:
             if no_cache:
                 cmd.append('--no-cache')
 
-            if build_args:
-                for key, value in build_args.items():
-                    cmd.extend(['--build-arg', f'{key}={value}'])
-
+            arguments, build_env = env_flags('--build-arg', build_args)
+            cmd.extend(arguments)
             cmd.append(app_path)
 
             # Run build with streaming output
             process = subprocess.Popen(
                 cmd,
+                env=build_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -396,8 +398,8 @@ class BuildService:
         generated_name = 'Dockerfile.serverkit'
         generated_path = os.path.join(app_path, generated_name)
         try:
-            with open(generated_path, 'w', encoding='utf-8') as fh:
-                fh.write(dockerfile)
+            # Not a secret, but it must not be written through a link either.
+            write_secret_file(generated_path, dockerfile, mode=0o644)
         except OSError as exc:
             return {'success': False, 'error': f'Could not write generated Dockerfile: {exc}'}
 
@@ -461,9 +463,9 @@ class BuildService:
         try:
             cmd = ['nixpacks', 'build', app_path, '--name', image_tag]
 
-            if env_vars:
-                for key, value in env_vars.items():
-                    cmd.extend(['--env', f'{key}={value}'])
+            # A bare name makes nixpacks read the value from its environment too.
+            arguments, build_env = env_flags('--env', env_vars)
+            cmd.extend(arguments)
 
             if build_cmd:
                 cmd.extend(['--build-cmd', build_cmd])
@@ -477,6 +479,7 @@ class BuildService:
             # Run build with streaming output
             process = subprocess.Popen(
                 cmd,
+                env=build_env,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,

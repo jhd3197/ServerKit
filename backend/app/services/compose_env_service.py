@@ -22,10 +22,12 @@ plain base compose.
 """
 import logging
 import os
+import re
 
 import yaml
 
 from app.services.service_connection_service import SHARED_NETWORK
+from app.utils.secret_files import write_secret_file
 from app.utils.system import app_process_env
 
 logger = logging.getLogger(__name__)
@@ -44,6 +46,32 @@ _HOST_PREFIXES = (
     'DOCKER_', 'COMPOSE_', 'BUILDKIT_', 'BUILDX_', 'CONTAINERD_', 'XDG_',
     'LD_', 'DYLD_', 'PYTHON', 'SSH_', 'GIT_', 'BASH_FUNC_',
 )
+
+
+def _is_host_key(name):
+    """Whether *name* would steer the docker command itself, run on the host."""
+    name = name.upper()
+    return name in _HOST_KEYS or name.startswith(_HOST_PREFIXES)
+
+
+def env_flags(flag, values):
+    """``(arguments, environment)`` to pass an app's variables to docker.
+
+    ``-e KEY`` without a value makes docker read it from its own environment,
+    which other accounts cannot see; ``-e KEY=value`` shows it to all of them in
+    ``ps``. A name the docker command would act on itself stays an argument: as
+    a variable of a process on the host, ``PATH`` or ``LD_PRELOAD`` would choose
+    what the panel runs.
+    """
+    args, env = [], {}
+    for key, value in (values or {}).items():
+        key, value = str(key), str(value)
+        if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', key) and not _is_host_key(key):
+            args += [flag, key]
+            env[key] = value
+        else:
+            args += [flag, f'{key}={value}']
+    return args, app_process_env(env)
 
 
 class ComposeEnvService:
@@ -296,8 +324,7 @@ class ComposeEnvService:
             for key, value in values.items():
                 if not isinstance(key, str) or not EnvService.KEY_PATTERN.fullmatch(key):
                     continue
-                name = key.upper()
-                if name in _HOST_KEYS or name.startswith(_HOST_PREFIXES):
+                if _is_host_key(key):
                     continue
                 if value is not None and '\x00' not in str(value):
                     result[key] = str(value)
@@ -326,8 +353,9 @@ class ComposeEnvService:
                 # Nothing to inject → make sure no stale override lingers.
                 cls._remove_override(project_path)
                 return None
-            with open(spec['path'], 'w', encoding='utf-8') as f:
-                f.write(spec['content'])
+            # Holds the app's variables in clear. Only docker compose reads it,
+            # as the panel's own account.
+            write_secret_file(spec['path'], spec['content'])
             if SHARED_NETWORK in spec['content']:
                 # External networks must exist before `compose up`.
                 from app.services.docker_service import DockerService

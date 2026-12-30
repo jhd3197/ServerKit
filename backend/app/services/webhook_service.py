@@ -5,7 +5,9 @@ import hashlib
 import secrets
 import json
 from datetime import datetime
-from typing import Dict, List, Optional
+from typing import Callable, Dict, List, Optional
+
+from app.utils.sensitive_data_filter import mask_payload
 
 
 class WebhookService:
@@ -243,31 +245,33 @@ class WebhookService:
     @classmethod
     def handle_webhook(cls, token: str, source: str, event_type: str,
                        signature: str, delivery_id: str, headers: Dict,
-                       payload: bytes, payload_json: Dict) -> Dict:
-        """Handle an incoming webhook event."""
+                       read_payload: Callable[[], bytes]) -> Dict:
+        """Handle an incoming webhook event.
+
+        The route is public, so the order matters: an unknown token is refused
+        before the body is read or a row is written, and the JSON is parsed only
+        once the signature proves who sent it.
+        """
         from app import db
         from app.models import GitWebhook, WebhookLog
 
         # Find webhook by token
         webhook = GitWebhook.query.filter_by(webhook_token=token).first()
+        if not webhook:
+            return {'success': False, 'error': 'Unknown webhook'}
 
-        # Create log entry
+        payload = read_payload()
+
+        # Create log entry. GitLab sends the secret itself as a header.
         log = WebhookLog(
-            webhook_id=webhook.id if webhook else None,
+            webhook_id=webhook.id,
             source=source,
-            event_type=event_type,
-            delivery_id=delivery_id,
-            headers_json=json.dumps(dict(headers))[:2000],
+            event_type=event_type[:50],
+            delivery_id=delivery_id[:100] if delivery_id else None,
+            headers_json=json.dumps(mask_payload(dict(headers)))[:2000],
             payload_preview=payload[:1000].decode('utf-8', errors='replace') if payload else None,
             status='received'
         )
-
-        if not webhook:
-            log.status = 'failed'
-            log.status_message = 'Unknown webhook token'
-            db.session.add(log)
-            db.session.commit()
-            return {'success': False, 'error': 'Unknown webhook'}
 
         if not webhook.is_active:
             log.status = 'ignored'
@@ -284,12 +288,15 @@ class WebhookService:
             db.session.commit()
             return {'success': False, 'error': 'Invalid signature'}
 
-        # Parse payload for logging
+        try:
+            payload_json = json.loads(payload)
+        except ValueError:
+            payload_json = None
         if payload_json:
             cls._extract_payload_info(log, source, event_type, payload_json)
 
         # Handle ping events
-        if event_type in ['ping', 'Push Hook']:
+        if event_type == 'ping':
             log.status = 'processed'
             log.status_message = 'Ping received'
             log.processed_at = datetime.utcnow()
@@ -353,17 +360,17 @@ class WebhookService:
         if source == 'github':
             # GitHub: X-Hub-Signature-256 header with sha256=<hex>
             expected = 'sha256=' + hmac.new(secret, payload, hashlib.sha256).hexdigest()
-            return hmac.compare_digest(signature, expected)
+            return hmac.compare_digest(signature.encode(), expected.encode())
 
         elif source == 'gitlab':
             # GitLab: X-Gitlab-Token header contains the secret directly
-            return hmac.compare_digest(signature, webhook.secret)
+            return hmac.compare_digest(signature.encode(), secret)
 
         elif source == 'bitbucket':
             # Bitbucket: X-Hub-Signature header with sha256=<hex>
             if signature.startswith('sha256='):
                 expected = 'sha256=' + hmac.new(secret, payload, hashlib.sha256).hexdigest()
-                return hmac.compare_digest(signature, expected)
+                return hmac.compare_digest(signature.encode(), expected.encode())
 
         return False
 

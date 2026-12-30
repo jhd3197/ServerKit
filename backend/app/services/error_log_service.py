@@ -1,5 +1,6 @@
 """Centralized error log service: fingerprint-deduped recording + admin queries."""
 import hashlib
+import json
 import logging
 from datetime import datetime, timedelta
 
@@ -10,6 +11,7 @@ logger = logging.getLogger(__name__)
 
 MAX_MESSAGE_LEN = 2000
 MAX_TRACEBACK_LEN = 10000
+MAX_CONTEXT_LEN = 8000
 VALID_SOURCES = ('backend', 'frontend')
 
 
@@ -22,6 +24,16 @@ def _fingerprint(source, exception_type, message, endpoint):
         endpoint or '',
     ])
     return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+
+def _bounded_context(context):
+    """*context*, or the start of it as text when it is too large to keep."""
+    if not context:
+        return context
+    text = json.dumps(context, default=str)
+    if len(text) <= MAX_CONTEXT_LEN:
+        return context
+    return {'truncated': text[:MAX_CONTEXT_LEN]}
 
 
 def record_error(source, message, exception_type=None, traceback=None,
@@ -68,7 +80,7 @@ def record_error(source, message, exception_type=None, traceback=None,
             method=method,
             user_id=user_id,
         )
-        entry.set_context(context)
+        entry.set_context(_bounded_context(context))
         db.session.add(entry)
         db.session.commit()
         return entry, False

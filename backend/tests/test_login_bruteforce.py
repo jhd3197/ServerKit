@@ -134,6 +134,24 @@ def test_per_user_lockout_still_enforced_at_endpoint(make_app):
     assert 'locked' in r.get_json()['error'].lower()
 
 
+def test_a_name_nobody_has_answers_like_a_real_account(make_app):
+    app = make_app(max_attempts=100)
+    _mk_user()
+    client = app.test_client()
+
+    def answers(name):
+        replies = [client.post('/api/v1/auth/login', json={'email': name, 'password': 'wrong'},
+                               headers={'X-Forwarded-For': f'9.9.9.9, 198.51.100.{ip}'})
+                   for ip in (50, 50, 50, 51, 51, 51)]
+        return [(r.status_code, r.get_json()['error']) for r in replies]
+
+    from app import limiter
+    real = answers('victim@t.local')
+    limiter.reset()
+    assert real[-1][0] == 429 and 'locked' in real[-1][1].lower()
+    assert answers('nobody@t.local') == real
+
+
 def test_record_failed_login_locks_user_after_max(make_app):
     """Model-level: the per-user lockout mechanism itself is untouched."""
     make_app(max_attempts=100)

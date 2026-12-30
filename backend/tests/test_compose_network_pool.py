@@ -183,7 +183,7 @@ networks:
 class TestComposeUpRetries:
     @pytest.fixture(autouse=True)
     def _plain_command(self, monkeypatch):
-        monkeypatch.setattr(DockerService, '_compose_cmd_with_overlay',
+        monkeypatch.setattr(DockerService, '_compose_start_cmd',
                             classmethod(lambda cls, path, compose_file=None:
                                         ['docker', 'compose']))
 

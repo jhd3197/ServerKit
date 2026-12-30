@@ -278,7 +278,7 @@ export default function MonitorDetail() {
             type: 'text',
             value: (c) => c.error || '',
             cellClassName: 'mon-checkdetail',
-            render: (c) => c.error || `${monitor?.check_method || 'GET'} ${monitor?.check_target}`,
+            render: (c) => c.error || `${monitor?.check_method || 'GET'} ${monitor?.check_target || ''}`,
         },
     ], [monitor]);
 
@@ -336,6 +336,10 @@ export default function MonitorDetail() {
     const state = monitorStateOf(monitor);
     const certDays = certDaysLeft(monitor.cert_expires_at);
     const isHttpish = ['http', 'keyword'].includes(monitor.check_type);
+    // The API leaves the target out for accounts that cannot edit monitors.
+    const targetLabel = monitor.check_target || (monitor.wordpress_site_id
+        ? t('app.monitorDetail.boundService', 'Bound service')
+        : t('effectiveEnv.hidden', 'Hidden'));
     const newSinceFreeze = frozen
         ? checks.filter((c) => !frozen.some((f) => f.id === c.id)).length
         : 0;
@@ -392,7 +396,7 @@ export default function MonitorDetail() {
             className="monitor-detail"
             icon={<ArrowLeft size={18} />}
             title={monitor.name}
-            meta={t('app.monitorDetail.headerMeta', '{{type}} · {{target}} · every {{interval}}s', { type: monitor.check_type, target: monitor.check_target || t('app.monitorDetail.boundService', 'Bound service'), interval: monitor.check_interval })}
+            meta={t('app.monitorDetail.headerMeta', '{{type}} · {{target}} · every {{interval}}s', { type: monitor.check_type, target: targetLabel, interval: monitor.check_interval })}
             actions={(
                 <>
                     <FavoriteStar type="monitor" id={monitor.id} path={`/monitoring/monitors/${monitor.id}`} label={monitor.name} />
@@ -650,7 +654,7 @@ export default function MonitorDetail() {
                         <div className="mon-panel__header"><div><h3>{t('app.monitorDetail.check', 'Check')}</h3></div></div>
                         <dl className="mon-inforows">
                             <div><dt>{t('common.labels.type', 'Type')}</dt><dd>{monitor.check_type}</dd></div>
-                            <div><dt>{t('common.labels.target', 'Target')}</dt><dd>{monitor.check_target || t('app.monitorDetail.boundService', 'Bound service')}</dd></div>
+                            <div><dt>{t('common.labels.target', 'Target')}</dt><dd>{targetLabel}</dd></div>
                             <div><dt>{t('app.monitorDetail.interval', 'Interval')}</dt><dd>{monitor.check_interval}s</dd></div>
                             <div><dt>{t('app.monitorDetail.timeout', 'Timeout')}</dt><dd>{monitor.check_timeout}s</dd></div>
                             {isHttpish && <div><dt>{t('app.monitorDetail.method', 'Method')}</dt><dd>{monitor.check_method}</dd></div>}

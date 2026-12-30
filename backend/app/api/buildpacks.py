@@ -47,7 +47,7 @@ def detect():
 
     Body: {repo_url?, branch?, source_connection_id?, repository_full_name?, path?}
 
-    If ``path`` is supplied it is used directly (no clone). Otherwise the repo is
+    If ``path`` is supplied it is used directly (no clone, admin only). Otherwise the repo is
     cloned shallowly to a temp workspace, inspected, and the workspace removed.
     """
     data = json_object()
@@ -65,6 +65,9 @@ def detect():
 
     # ---- Path supplied: detect in place, no clone. --------------------------
     if explicit_path:
+        # Any folder on the server, so it needs somebody who may read them all.
+        if not (caller and caller.is_admin):
+            return jsonify({'error': 'Only an admin can detect from a server path'}), 403
         if not os.path.isdir(explicit_path):
             return jsonify({'error': f'Path does not exist: {explicit_path}'}), 400
         plan = BuildpackService.detect(explicit_path)
@@ -100,7 +103,9 @@ def detect():
     workdir = tempfile.mkdtemp(prefix='serverkit-buildpack-')
     clone_target = os.path.join(workdir, 'repo')
     try:
-        clone_result = GitService.clone_repository(clone_target, clone_url, branch)
+        clone_result = GitService.clone_repository(
+            clone_target, clone_url, branch, remember_login=False,
+            check_links=not (caller and caller.is_admin))
         if not clone_result.get('success'):
             err = clone_result.get('error') or 'Failed to clone repository'
             # Never leak the authenticated clone URL (it may embed a token).

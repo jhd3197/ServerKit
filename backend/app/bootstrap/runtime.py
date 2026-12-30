@@ -32,6 +32,19 @@ def start_runtime(app):
         from app.bootstrap.agents import start_agent_runtime
         start_agent_runtime(app)
 
+        # Once after the update that added the check: what services already
+        # ask for on the server counts as allowed.
+        if not app.config.get('TESTING'):
+            from app.services.compose_access_service import start_first_run
+            start_first_run(app)
+            from app.services.nginx_service import NginxService
+            try:
+                with app.app_context():
+                    NginxService.refresh_private_urls()
+            except Exception:
+                import logging
+                logging.getLogger(__name__).exception('Private links were not refreshed')
+
         # Start metrics history collection in background
         from app.services.metrics_history_service import MetricsHistoryService
         if not MetricsHistoryService.is_running():

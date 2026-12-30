@@ -4,9 +4,8 @@ Snapshot a domain's live provider records, perform (or dry-run) a cutover that
 repoints them at the imported site's new address, verify propagation across
 public resolvers, and revert — restoring the pre-cutover world byte-for-byte.
 
-Read verbs (ttl-guidance, list/get snapshots, verify) are open to any
-authenticated user; the mutating verbs (snapshot, cutover, revert) are
-admin-only.
+ttl-guidance and verify are open to any authenticated user. Everything else is
+admin-only, the snapshots included: they hold the records of the whole zone.
 """
 from flask import Blueprint, request, jsonify
 from flask_jwt_extended import jwt_required
@@ -54,6 +53,7 @@ def create_snapshot():
 @dns_cutover_bp.route('/snapshots', methods=['GET'])
 @jwt_required()
 def list_snapshots():
+    require_admin_user()
     domain = request.args.get('domain')
     snapshots = DnsCutoverService.list_snapshots(domain)
     return jsonify({'snapshots': [s.to_dict() for s in snapshots]})
@@ -62,6 +62,7 @@ def list_snapshots():
 @dns_cutover_bp.route('/snapshots/<int:snapshot_id>', methods=['GET'])
 @jwt_required()
 def get_snapshot(snapshot_id):
+    require_admin_user()
     snapshot = DnsCutoverService.get_snapshot(snapshot_id)
     if not snapshot:
         raise not_found('snapshot')

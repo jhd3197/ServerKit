@@ -2877,7 +2877,8 @@
             "viewOptions": "View options",
             "volumes": "Volumes",
             "webConfig": "Web config",
-            "willBeCreatedIn": "Will be created in:"
+            "willBeCreatedIn": "Will be created in:",
+            "yourServices": "Your services"
         },
         "fileRow": {
             "rename": "Rename",
@@ -3201,6 +3202,15 @@
             "openMicroCache": "Open micro-cache settings",
             "title": "Where it is slow",
             "window": "Last 24 hours"
+        },
+        "hostAccess": {
+            "allow": "Allow this access",
+            "allowed": "Access allowed. Start or deploy the service again.",
+            "allowing": "Allowing…",
+            "couldntAllow": "Couldn't allow the access.",
+            "hint": "It was not started. A panel admin has to allow this first, or you can remove it from the compose file.",
+            "hintAdmin": "People who are not admins can change this service. Whoever can change it can use this access, so allow it only if you trust them with the server.",
+            "title": "This service asks for access to the server"
         },
         "htaccessConverter": {
             "conversionFailed": "Couldn't convert the file.",
@@ -4998,6 +5008,11 @@
             "monitor": "Monitor",
             "vault": "Vault",
             "webhook": "Webhook"
+        },
+        "reauthModal": {
+            "checking": "Checking…",
+            "hint": "Needed to change how your account can be accessed.",
+            "title": "Confirm your password"
         },
         "recipes": {
             "approxMinutes": "~{{count}} min",
@@ -8068,6 +8083,7 @@
             "hide": "Hide",
             "leaveBlankToKeepCurrent": "Leave blank to keep current",
             "manageApplicationsDeploymentsDatabasesAndDomains": "Manage services, deployments, databases, and domains",
+            "newPasswordHint": "Signs the user out everywhere and removes their API keys, passkeys and SSO links.",
             "newPasswordLeaveBlankToKeep": "New password (leave blank to keep current)",
             "readOnlyAccessToDashboardsAnd": "Read-only access to dashboards and logs",
             "role": "Role",
@@ -8894,13 +8910,16 @@
             "emailRegistered": "Email already registered",
             "identityUnavailable": "This email or username is unavailable",
             "invalidCredentials": "Invalid username/email or password",
+            "invitationEmailMismatch": "This invitation is for a different email address",
             "invitationInvalid": "Invalid or expired invitation",
             "linkInvalid": "Invalid or expired link",
             "missingCredentials": "Missing email/username or password",
             "missingFields": "Missing required fields",
             "passwordLoginDisabled": "Password sign-in is disabled. Please use SSO.",
             "passwordTooShort": "Password must be at least 8 characters",
+            "passwordWrong": "That password is not right",
             "registrationDisabled": "Registration is disabled",
+            "signInAgain": "Sign in again before changing how this account signs in",
             "usernameTaken": "Username already taken"
         },
         "conflict": {

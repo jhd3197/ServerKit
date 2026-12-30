@@ -23,6 +23,7 @@ ALLOWED = {
     'services/dns_provider_service.py',
     'services/dns_zone_service.py',
     'services/email_relay_service.py',
+    'services/git_credentials.py',      # logins kept in a file next to the panel config, no model
     'services/manifest_apply_service.py',
     'services/secret_vault_service.py', # owns SecretVault writes by design
     'services/settings_service.py',

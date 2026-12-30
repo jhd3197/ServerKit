@@ -10,12 +10,12 @@ import time
 from flask import Blueprint, jsonify
 from flask_jwt_extended import jwt_required, get_jwt_identity
 from app import limiter
-from app.middleware.session_auth import issue_session_tokens
+from app.middleware.session_auth import issue_session_tokens, require_reauthentication
 from app.models import User
 from app.services.totp_service import TOTPService, TwoFactorSetup
-from app.services import auth_throttle_service
+from app.services import auth_account_service, auth_throttle_service
 from app.utils.client_ip import get_client_ip
-from app.exceptions import AuthenticationError, RateLimitedError, not_found
+from app.exceptions import AuthenticationError, RateLimitedError, ValidationError, not_found
 from app.api._request import json_object
 
 logger = logging.getLogger(__name__)
@@ -42,6 +42,16 @@ def _spend_once(key, ttl):
             return False
         _spent[key] = now + ttl
         return True
+
+
+def _check_open_for_code(user, code):
+    """Refuse a code from a locked account, or one already used to sign in."""
+    if user.is_locked:
+        raise RateLimitedError('Account is locked. Try again later.')
+    normalized = str(code).replace(' ', '').replace('-', '')
+    if (TOTPService.verify_code(user.totp_secret, code)
+            and not _spend_once(('totp', user.id, normalized), _TOTP_REPLAY_SECONDS)):
+        raise ValidationError('This code was already used. Wait for the next one.')
 
 
 @two_factor_bp.route('/status', methods=['GET'])
@@ -81,6 +91,8 @@ def initiate_2fa_setup():
         return jsonify({'error': '2FA is already enabled'}), 400
 
     data = json_object(optional=True)
+    # Confirming needs a code from the secret that only this route shows.
+    require_reauthentication(user, data.get('current_password'))
     regenerate = data.get('regenerate') is True
 
     setup = TwoFactorSetup(user)
@@ -129,6 +141,7 @@ def confirm_2fa_setup():
 
 
 @two_factor_bp.route('/disable', methods=['POST'])
+@limiter.limit("5 per minute")
 @jwt_required()
 def disable_2fa():
     """
@@ -147,10 +160,12 @@ def disable_2fa():
     if not data or 'code' not in data:
         return jsonify({'error': 'Verification code is required'}), 400
 
+    _check_open_for_code(user, data['code'])
     setup = TwoFactorSetup(user)
     success, error = setup.disable(data['code'])
 
     if not success:
+        auth_account_service.record_wrong_guess(user, get_client_ip())
         return jsonify({'error': error}), 400
 
     logger.info(f"2FA disabled for user {user.id} - existing sessions remain valid (TODO: implement session invalidation)")
@@ -161,6 +176,7 @@ def disable_2fa():
 
 
 @two_factor_bp.route('/backup-codes/regenerate', methods=['POST'])
+@limiter.limit("5 per minute")
 @jwt_required()
 def regenerate_backup_codes():
     """
@@ -180,10 +196,12 @@ def regenerate_backup_codes():
     if not data or 'code' not in data:
         return jsonify({'error': 'TOTP code is required'}), 400
 
+    _check_open_for_code(user, data['code'])
     setup = TwoFactorSetup(user)
     success, result = setup.regenerate_backup_codes(data['code'])
 
     if not success:
+        auth_account_service.record_wrong_guess(user, get_client_ip())
         return jsonify({'error': result}), 400
 
     return jsonify({

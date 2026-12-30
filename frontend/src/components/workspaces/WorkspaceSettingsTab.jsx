@@ -35,7 +35,7 @@ const SETTINGS_GROUPS = [
 
 const SETTINGS_ITEMS = SETTINGS_GROUPS.flatMap((g) => g.items);
 
-const GeneralSection = ({ form, setForm }) => {
+const GeneralSection = ({ form, setForm, canSetLimits }) => {
     const { t } = useTranslation();
     const fieldId = useId();
     return (
@@ -60,26 +60,28 @@ const GeneralSection = ({ form, setForm }) => {
                         rows={2}
                     />
                 </div>
-                <div className="form-row">
-                    <div className="form-group">
-                        <label htmlFor={`${fieldId}-max-servers`}>{t('app.workspaceSettingsTab.maxServers0Unlimited', 'Max servers (0 = unlimited)')}</label>
-                        <Input
-                            id={`${fieldId}-max-servers`}
-                            type="number"
-                            value={form.max_servers}
-                            onChange={(e) => setForm((f) => ({ ...f, max_servers: parseInt(e.target.value) || 0 }))}
-                        />
+                {canSetLimits && (
+                    <div className="form-row">
+                        <div className="form-group">
+                            <label htmlFor={`${fieldId}-max-servers`}>{t('app.workspaceSettingsTab.maxServers0Unlimited', 'Max servers (0 = unlimited)')}</label>
+                            <Input
+                                id={`${fieldId}-max-servers`}
+                                type="number"
+                                value={form.max_servers}
+                                onChange={(e) => setForm((f) => ({ ...f, max_servers: parseInt(e.target.value) || 0 }))}
+                            />
+                        </div>
+                        <div className="form-group">
+                            <label htmlFor={`${fieldId}-max-users`}>{t('app.workspaceSettingsTab.maxUsers0Unlimited', 'Max users (0 = unlimited)')}</label>
+                            <Input
+                                id={`${fieldId}-max-users`}
+                                type="number"
+                                value={form.max_users}
+                                onChange={(e) => setForm((f) => ({ ...f, max_users: parseInt(e.target.value) || 0 }))}
+                            />
+                        </div>
                     </div>
-                    <div className="form-group">
-                        <label htmlFor={`${fieldId}-max-users`}>{t('app.workspaceSettingsTab.maxUsers0Unlimited', 'Max users (0 = unlimited)')}</label>
-                        <Input
-                            id={`${fieldId}-max-users`}
-                            type="number"
-                            value={form.max_users}
-                            onChange={(e) => setForm((f) => ({ ...f, max_users: parseInt(e.target.value) || 0 }))}
-                        />
-                    </div>
-                </div>
+                )}
                 <div className="form-group">
                     <label htmlFor={`${fieldId}-brand-color`}>{t('app.workspaceSettingsTab.brandColor', 'Brand color')}</label>
                     <input
@@ -192,6 +194,8 @@ const WorkspaceSettingsTab = ({ wsId, ws, onUpdate, user, isCurrent, onSetActive
         nav: ws.settings?.nav || { owner: [], admin: [], member: [], viewer: [] },
     });
     const [saving, setSaving] = useState(false);
+    // Limits are set by the panel admin; the API ignores them from anyone else.
+    const canSetLimits = Boolean(user?.is_admin);
 
     const handleSave = async () => {
         setSaving(true);
@@ -199,8 +203,7 @@ const WorkspaceSettingsTab = ({ wsId, ws, onUpdate, user, isCurrent, onSetActive
             const payload = {
                 name: form.name,
                 description: form.description,
-                max_servers: form.max_servers,
-                max_users: form.max_users,
+                ...(canSetLimits && { max_servers: form.max_servers, max_users: form.max_users }),
                 primary_color: form.primary_color,
                 settings: { nav: form.nav },
             };
@@ -236,7 +239,7 @@ const WorkspaceSettingsTab = ({ wsId, ws, onUpdate, user, isCurrent, onSetActive
                 ))}
             </nav>
             <div className="ws-settings__content">
-                {active.id === 'general' && <GeneralSection form={form} setForm={setForm} />}
+                {active.id === 'general' && <GeneralSection form={form} setForm={setForm} canSetLimits={canSetLimits} />}
                 {active.id === 'navigation' && <NavigationPermissionsSection form={form} setForm={setForm} />}
                 {active.id === 'management' && (
                     <ManagementSection

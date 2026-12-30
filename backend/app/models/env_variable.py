@@ -101,8 +101,9 @@ class EnvironmentVariable(TimestampMixin, JsonColumnMixin, db.Model):
     def set_reference(self, ref):
         self._json_write('value_from', ref)
 
-    def to_dict(self, include_value=True, mask_secrets=False):
-        """Convert to dictionary, optionally masking secret values."""
+    def to_dict(self, include_value=True, mask_secrets=False, mask_all=False):
+        """Convert to dictionary, optionally masking secret values, or every
+        value: the secret flag is optional, so an unmarked one can be a password."""
         reference = self.get_reference()
         result = {
             'id': self.id,
@@ -120,8 +121,8 @@ class EnvironmentVariable(TimestampMixin, JsonColumnMixin, db.Model):
         if include_value:
             if reference:
                 # a reference's real value is never serialized here
-                result['value'] = '••••••••' if mask_secrets else ''
-            elif mask_secrets and self.is_secret:
+                result['value'] = '••••••••' if (mask_secrets or mask_all) else ''
+            elif mask_all or (mask_secrets and self.is_secret):
                 result['value'] = '••••••••'
             else:
                 result['value'] = self.value

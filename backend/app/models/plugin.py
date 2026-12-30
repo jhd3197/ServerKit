@@ -2,6 +2,7 @@
 from datetime import datetime
 from app import db
 from app.models.json_column_mixin import JsonColumnMixin
+from app.utils.git_security import without_url_credentials
 import json
 
 
@@ -92,7 +93,8 @@ class InstalledPlugin(JsonColumnMixin, db.Model):
             'repository': self.repository,
             'license': self.license,
             'category': self.category,
-            'source_url': self.source_url,
+            # A private download link can carry a login or a signed query.
+            'source_url': without_url_credentials(self.source_url).split('?')[0] or None,
             'source_type': self.source_type,
             'entry_point': self.entry_point,
             'url_prefix': self.url_prefix,

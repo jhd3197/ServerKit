@@ -3,6 +3,8 @@ import re
 from dataclasses import dataclass
 from typing import Dict, List, Optional
 
+from app.utils.vhost_values import valid_php_version, valid_port
+
 from . import templates, traffic
 from .validation import _validate_domain, _validate_path
 
@@ -84,6 +86,13 @@ def render_site_config(name: str, app_type: str, domains: List[str],
     # Validate root_path if provided
     if root_path and not _validate_path(root_path):
         return {'success': False, 'error': f'Invalid root path: {root_path}'}
+
+    if port is not None and valid_port(port) is None:
+        return {'success': False, 'error': 'The port must be a number from 1 to 65535'}
+    if app_type in ('php', 'wordpress') and not valid_php_version(php_version):
+        return {'success': False, 'error': 'The PHP version must look like 8.2'}
+    if upstream and not re.fullmatch(r'[A-Za-z0-9.\-\[\]:]+', upstream):
+        return {'success': False, 'error': 'The upstream must be host:port'}
 
     domains_str = ' '.join(domains)
 

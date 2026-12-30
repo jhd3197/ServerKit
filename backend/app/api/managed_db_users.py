@@ -10,9 +10,10 @@ import logging
 
 from flask import Blueprint, request, jsonify
 
-from app.middleware.rbac import admin_required, developer_required
+from app.middleware.rbac import admin_required, developer_required, get_current_user
 from app.services.managed_database_service import ManagedDatabaseService
 from app.services.managed_db_user_service import ManagedDbUserService
+from app.services.workspace_service import WorkspaceService
 from app.exceptions import not_found
 from app.api._request import json_object
 
@@ -23,7 +24,10 @@ managed_db_users_bp = Blueprint('managed_db_users', __name__)
 
 def _get_managed_or_404(managed_id):
     managed = ManagedDatabaseService.get(managed_id)
-    if not managed:
+    scope = WorkspaceService.list_scope(get_current_user())
+    # Same rows as /databases/managed: another workspace's database is missing.
+    if not managed or not (scope is None or managed.workspace_id is None
+                           or managed.workspace_id in scope):
         raise not_found('database')
     return managed, None
 

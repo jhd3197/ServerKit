@@ -32,8 +32,11 @@ import logging
 import os
 import re
 import threading
+from collections import deque
 from datetime import datetime
 from typing import Dict, List, Optional
+
+from app.models.domain import Domain
 
 logger = logging.getLogger(__name__)
 
@@ -495,12 +498,16 @@ class WafService:
     # ------------------------------------------------------------------
     @classmethod
     def events(cls, application_id: int, limit: int = 50, log_path: str = None) -> List[Dict]:
-        """Parse recent ModSecurity events from the JSON audit log.
+        """Parse this app's recent ModSecurity events from the JSON audit log.
 
         ModSecurity's JSON audit log writes one JSON object per line. We read
         the file, tolerate malformed lines, normalise each transaction into a
         flat event (rule id, message, severity, uri, client ip, timestamp), and
         return the most recent *limit* entries (newest first).
+
+        The log is one file for the whole host, so only requests to one of the
+        app's own domains are returned. An entry that does not say which host it
+        was for is left out.
 
         *log_path* is injectable so tests can point at a fixture; it defaults to
         the module/env-configured ``MODSEC_AUDIT_LOG``.
@@ -509,7 +516,12 @@ class WafService:
         if not path or not os.path.isfile(path):
             return []
 
-        events: List[Dict] = []
+        hosts = {d.name.lower() for d in
+                 Domain.query_active().filter_by(application_id=application_id)}
+        if not hosts:
+            return []
+
+        events = deque(maxlen=limit)
         try:
             with open(path, 'r', errors='ignore') as fh:
                 for line in fh:
@@ -520,16 +532,27 @@ class WafService:
                         entry = json.loads(line)
                     except (ValueError, TypeError):
                         continue  # tolerate malformed lines
-                    parsed = cls._parse_audit_entry(entry)
-                    if parsed:
-                        events.extend(parsed)
+                    if cls._audit_host(entry) in hosts:
+                        events.extend(cls._parse_audit_entry(entry))
         except OSError as e:
             logger.warning('Failed to read modsec audit log %s: %s', path, e)
             return []
 
-        # Newest first; cap to limit.
-        events.reverse()
-        return events[:limit]
+        # Newest first.
+        return list(reversed(events))
+
+    @staticmethod
+    def _audit_host(entry) -> str:
+        """The host a logged request was sent to, without port, or ''."""
+        if not isinstance(entry, dict):
+            return ''
+        txn = entry.get('transaction')
+        for request in (entry.get('request'), txn.get('request') if isinstance(txn, dict) else None):
+            headers = request.get('headers') if isinstance(request, dict) else None
+            for name, value in (headers.items() if isinstance(headers, dict) else ()):
+                if str(name).lower() == 'host':
+                    return str(value).strip().lower().rsplit(':', 1)[0].rstrip('.')
+        return ''
 
     @staticmethod
     def _parse_audit_entry(entry: Dict) -> List[Dict]:

@@ -47,8 +47,11 @@ class Host:
             end = datetime.utcnow() + timedelta(days=days, hours=1)
             return FakeProc(stdout=end.strftime('notAfter=%b %d %H:%M:%S %Y GMT\n'))
         self.calls.append(cmd)
+        named = [part.split('=', 1)[1] for part in cmd
+                 if part.startswith('AWS_SHARED_CREDENTIALS_FILE=')]
         if '--dns-cloudflare-credentials' in cmd:
-            self.cred_path = cmd[cmd.index('--dns-cloudflare-credentials') + 1]
+            named = [cmd[cmd.index('--dns-cloudflare-credentials') + 1]]
+        for self.cred_path in named:
             with open(self.cred_path) as f:
                 self.token = f.read()
         return self.renew
@@ -95,13 +98,17 @@ def test_due_cloudflare_cert_renews_with_the_connected_token(host, monkeypatch):
     assert host.reloads == 1, 'nginx still serves the old certificate'
 
 
-def test_due_route53_cert_renews_with_keys_in_the_environment(host, monkeypatch):
+def test_due_route53_cert_renews_with_keys_off_the_command_line(host, monkeypatch):
     _connect(monkeypatch, 'route53')
     host.confs['example.com'] = 'authenticator = dns-route53\n'
     host.days['example.com'] = 25
 
     assert DnsCertRenewalService.sweep()['renewed'] == ['example.com']
-    assert host.calls[0][:3] == ['env', 'AWS_ACCESS_KEY_ID=KEY', 'AWS_SECRET_ACCESS_KEY=SECRET']
+    assert host.token == ('[default]\naws_access_key_id = KEY\n'
+                          'aws_secret_access_key = SECRET\n')
+    assert host.calls[0][0] == 'env' and 'SECRET' not in ' '.join(host.calls[0]).replace(
+        'AWS_SECRET_ACCESS_KEY', '')
+    assert not os.path.exists(host.cred_path), 'keys left on disk'
 
 
 def test_base_domain_uses_the_provider_it_was_set_up_with(host, monkeypatch):

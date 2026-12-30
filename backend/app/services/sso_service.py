@@ -2,6 +2,7 @@
 import hashlib
 import logging
 import secrets
+import time
 from datetime import datetime
 
 from authlib.integrations.requests_client import OAuth2Session
@@ -82,6 +83,19 @@ def get_enabled_providers():
     return providers
 
 
+class SSORequestRefused(ValueError):
+    """Refused before any identity provider was asked.
+
+    Anyone can send such a request, so it is not worth an audit row.
+    """
+
+
+def _require_enabled(provider):
+    """Turning a provider off has to stop it, not just hide its button."""
+    if not SettingsService.get(f'sso_{provider}_enabled', False):
+        raise SSORequestRefused('This sign-in provider is not enabled')
+
+
 def is_password_login_allowed():
     return not SettingsService.get('sso_force_sso', False)
 
@@ -103,6 +117,7 @@ def get_provider_config(provider):
 
 def generate_auth_url(provider, redirect_uri):
     """Build the OAuth authorize URL with PKCE, return (auth_url, state)."""
+    _require_enabled(provider)
     cfg = get_provider_config(provider)
 
     if provider in ('google', 'github'):
@@ -152,8 +167,10 @@ def handle_oauth_callback(provider, code, state, redirect_uri):
     # Validate state
     expected_state = session.pop('sso_state', None)
     code_verifier = session.pop('sso_code_verifier', None)
-    if not expected_state or state != expected_state:
-        raise ValueError('Invalid OAuth state — possible CSRF')
+    expected_provider = session.pop('sso_provider', None)
+    _require_enabled(provider)
+    if not expected_state or state != expected_state or provider != expected_provider:
+        raise SSORequestRefused('Invalid OAuth state — possible CSRF')
 
     cfg = get_provider_config(provider)
 
@@ -286,8 +303,10 @@ def get_saml_settings(provider_config, request_data):
 
 def handle_saml_callback(saml_response_data, request_data):
     """Validate SAML response and extract user profile."""
+    _require_enabled('saml')
     try:
         from onelogin.saml2.auth import OneLogin_Saml2_Auth
+        from onelogin.saml2.errors import OneLogin_Saml2_Error
     except ImportError:
         raise RuntimeError('python3-saml is not installed')
 
@@ -301,8 +320,12 @@ def handle_saml_callback(saml_response_data, request_data):
         'post_data': saml_response_data,
     }
 
-    auth = OneLogin_Saml2_Auth(saml_req, saml_settings)
-    auth.process_response()
+    try:
+        auth = OneLogin_Saml2_Auth(saml_req, saml_settings)
+        auth.process_response()
+    except OneLogin_Saml2_Error as exc:
+        # Incomplete settings, or a post without a SAML response in it.
+        raise SSORequestRefused('SAML sign-in could not be completed') from exc
 
     errors = auth.get_errors()
     if errors:
@@ -378,6 +401,10 @@ def find_or_create_user(provider, profile):
 
     if not email:
         raise ValueError('SSO provider did not return an email address')
+    # The allowed domains and the new account both rest on this address, and
+    # the person who really owns it would later be linked into the account.
+    if profile.get('email_verified') is not True:
+        raise ValueError("This SSO account's email is not verified by the provider")
 
     default_role = SettingsService.get('sso_default_role', 'viewer')
     username = _generate_username(email, profile.get('display_name', ''))
@@ -487,13 +514,27 @@ def _generate_username(email, display_name):
     return username
 
 
-def _fetch_oidc_discovery(discovery_url):
-    """Fetch and cache OIDC discovery document."""
+# discovery URL -> (monotonic expiry, document)
+_oidc_discovery = {}
+_OIDC_DISCOVERY_SECONDS = 300
+
+
+def _fetch_oidc_discovery(discovery_url, fresh=False):
+    """The provider's OIDC discovery document, cached for five minutes.
+
+    Starting a sign-in is public, so without the cache every anonymous call
+    made the panel call the provider. ``fresh`` skips it for the admin's test.
+    """
     if not discovery_url:
         raise ValueError('OIDC discovery URL not configured')
-    resp = http_requests.get(discovery_url, timeout=10)
-    resp.raise_for_status()
-    return resp.json()
+    expires, document = _oidc_discovery.get(discovery_url, (0, None))
+    if fresh or expires <= time.monotonic():
+        resp = http_requests.get(discovery_url, timeout=10)
+        resp.raise_for_status()
+        document = resp.json()
+        _oidc_discovery.clear()  # one provider at a time; drop a replaced URL
+        _oidc_discovery[discovery_url] = (time.monotonic() + _OIDC_DISCOVERY_SECONDS, document)
+    return document
 
 
 def test_provider_connectivity(provider):
@@ -513,7 +554,7 @@ def test_provider_connectivity(provider):
         return {'ok': True, 'message': 'GitHub OAuth endpoints reachable'}
     elif provider == 'oidc':
         try:
-            discovery = _fetch_oidc_discovery(cfg.get('discovery_url', ''))
+            discovery = _fetch_oidc_discovery(cfg.get('discovery_url', ''), fresh=True)
             if 'authorization_endpoint' in discovery:
                 return {'ok': True, 'message': 'OIDC discovery successful'}
             return {'ok': False, 'error': 'Discovery document missing authorization_endpoint'}

@@ -196,7 +196,7 @@ class StatusPageService:
     @staticmethod
     def get_badge(slug):
         """Generate status badge data."""
-        page = StatusPage.query.filter_by(slug=slug).first()
+        page = StatusPage.query.filter_by(slug=slug, is_public=True).first()
         if not page:
             return None
 

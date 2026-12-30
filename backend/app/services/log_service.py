@@ -237,6 +237,9 @@ class LogService:
                             compose_file: str = None, timestamps: bool = False) -> Dict:
         """Get logs for a Docker Compose application."""
         try:
+            from app.services.compose_env_service import ComposeEnvService
+            # The compose file can print any variable it is given.
+            env = ComposeEnvService.interpolation_env(app_dir)
             cmd = ['docker', 'compose']
             if compose_file:
                 cmd.extend(['-f', compose_file])
@@ -244,7 +247,7 @@ class LogService:
             if timestamps:
                 cmd.append('--timestamps')
 
-            result = run_checked(cmd, timeout=30, cwd=app_dir)
+            result = run_checked(cmd, timeout=30, cwd=app_dir, env=env)
 
             if result['success']:
                 log_lines = result['output'].split('\n') if result['output'] else []
@@ -257,7 +260,7 @@ class LogService:
                 cmd.extend(['logs', '--tail', str(lines), '--no-color'])
                 if timestamps:
                     cmd.append('--timestamps')
-                result = run_checked(cmd, timeout=30, cwd=app_dir)
+                result = run_checked(cmd, timeout=30, cwd=app_dir, env=env)
                 if result['success']:
                     log_lines = result['output'].split('\n') if result['output'] else []
                     return {**sourced_result(log_lines, 'docker', 'Docker Compose (legacy)'), 'app_dir': app_dir}

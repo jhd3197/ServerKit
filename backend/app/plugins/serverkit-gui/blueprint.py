@@ -11,7 +11,7 @@ from flask_jwt_extended import jwt_required
 from app.middleware.rbac import get_current_user
 from app.plugins_sdk import agents, logger
 from app.plugins_sdk.permissions import PermissionDenied
-from app.models.server import Server
+from app.services.workspace_service import WorkspaceService
 
 gui_bp = Blueprint("server_gui", __name__)
 log = logger(__name__)
@@ -26,10 +26,15 @@ def _fleet():
     return agents.for_plugin(PLUGIN_SLUG)
 
 
-def _server_or_404(server_id: str):
-    server = Server.query.get(server_id)
+def _server_or_404(server_id: str, user, shows_desktop: bool = True):
+    """The server, if this user may see it. A foreign workspace's server reads as
+    missing. What is on its desktop or running on it takes the same standing as
+    operating it, so read-only accounts are refused."""
+    server = WorkspaceService.get_accessible_server(user, server_id) if user else None
     if not server:
         return None, (jsonify({"error": "Server not found"}), 404)
+    if shows_desktop and not WorkspaceService.can_write_in_workspace(user, server.workspace_id):
+        return None, (jsonify({"error": "Read-only access does not include the desktop"}), 403)
     return server, None
 
 
@@ -38,7 +43,7 @@ def _server_or_404(server_id: str):
 def capabilities(server_id):
     """Ask the agent what it can capture (display server, resolution, fps cap)."""
     user = get_current_user()
-    server, err = _server_or_404(server_id)
+    server, err = _server_or_404(server_id, user, shows_desktop=False)
     if err:
         return err
 
@@ -81,7 +86,7 @@ def frame(server_id):
       format  png|jpeg         encoding hint
     """
     user = get_current_user()
-    server, err = _server_or_404(server_id)
+    server, err = _server_or_404(server_id, user)
     if err:
         return err
 
@@ -131,7 +136,7 @@ def synthetic(server_id):
     existing actions. Cheap and always available.
     """
     user = get_current_user()
-    server, err = _server_or_404(server_id)
+    server, err = _server_or_404(server_id, user)
     if err:
         return err
 

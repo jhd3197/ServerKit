@@ -8,7 +8,7 @@ from app.services.backup_service import BackupService
 from app.services.backup_policy_service import BackupPolicyService, BackupPolicyError
 from app.services.storage_provider_service import StorageProviderService
 from app import db, paths
-from app.exceptions import ConflictError, DependencyUnavailableError, ValidationError, field_required, not_found
+from app.exceptions import ApplicationError, ConflictError, DependencyUnavailableError, ValidationError, field_required, not_found
 from app.api._request import json_object
 
 backups_bp = Blueprint('backups', __name__)
@@ -20,6 +20,8 @@ _STORAGE_UNAVAILABLE = ('Backup storage is not accessible: the panel cannot crea
 
 @backups_bp.errorhandler(PermissionError)
 def _backup_dir_unavailable(exc):
+    if isinstance(exc, ApplicationError):  # a refused caller, not a file error
+        return jsonify(exc.to_dict()), exc.status_code
     logger.error('Backup directory is not writable: %s', exc)
     err = DependencyUnavailableError('Backup directory is not writable', code='backup_dir_unavailable')
     return jsonify(err.to_dict()), err.status_code
@@ -191,7 +193,8 @@ def get_target_policy(target_type, target_id):
         policy = BackupPolicyService.get_or_create_policy(target_type, target_id)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 400
-    return jsonify(BackupPolicyService.serialize_policy_view(policy)), 200
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=True)), 200
 
 
 @backups_bp.route('/policies/<target_type>/<int:target_id>', methods=['PUT'])
@@ -209,7 +212,8 @@ def update_target_policy(target_type, target_id):
         BackupPolicyService.update_policy(policy, data, allow_host_commands=True)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 400
-    return jsonify(BackupPolicyService.serialize_policy_view(policy)), 200
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=True)), 200
 
 
 @backups_bp.route('/policies/<target_type>/<int:target_id>/run', methods=['POST'])

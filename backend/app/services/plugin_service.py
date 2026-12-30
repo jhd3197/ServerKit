@@ -446,15 +446,13 @@ def install_from_url(url, user_id=None, expected_sha256=None, force=False,
     except Exception as e:
         raise ValueError(f'Failed to download plugin: {e}')
 
-    if expected_sha256:
-        import hashlib
-        digest = hashlib.sha256(buf.getvalue()).hexdigest()
-        if digest.lower() != str(expected_sha256).lower():
-            raise ValueError(
-                f'Checksum mismatch — refusing to install. '
-                f'Expected sha256 {expected_sha256}, got {digest}.'
-            )
-        buf.seek(0)
+    import hashlib
+    digest = hashlib.sha256(buf.getvalue()).hexdigest()
+    if expected_sha256 and digest.lower() != str(expected_sha256).lower():
+        raise ValueError(
+            f'Checksum mismatch — refusing to install. '
+            f'Expected sha256 {expected_sha256}, got {digest}.'
+        )
 
     sig_result = None
     if expected_signature:
@@ -468,6 +466,10 @@ def install_from_url(url, user_id=None, expected_sha256=None, force=False,
         user_id=user_id, force=force,
         hot_load=hot_load, sig_result=sig_result,
     )
+    # What an admin agreed to install. The repair after a panel update takes
+    # nothing else from the same address.
+    plugin.config = {**(plugin.config or {}), '_source_sha256': digest}
+    db.session.commit()
     return plugin
 
 
@@ -1263,7 +1265,8 @@ def repair_missing_plugins():
             elif plugin.source_type in ('url', 'registry') and plugin.source_url:
                 install_from_url(plugin.source_url, user_id=plugin.installed_by,
                                  force=True, hot_load=False,
-                                 source_type=plugin.source_type)
+                                 source_type=plugin.source_type,
+                                 expected_sha256=(plugin.config or {}).get('_source_sha256'))
                 logger.info(f'Plugin {slug}: reinstalled from {plugin.source_url}')
             else:
                 plugin.status = InstalledPlugin.STATUS_ERROR
@@ -1682,8 +1685,8 @@ def pending_requirements(plugin):
 
 # Plugin-config keys the panel owns — never user-editable, preserved across a
 # config PUT. The runtime-frontend loader's per-bundle sha256 hashes live here,
-# and so does the install-time signature verdict.
-RESERVED_PLUGIN_CONFIG_KEYS = ('_frontend_hashes', '_signature')
+# and so do the install-time signature verdict and the digest of the zip.
+RESERVED_PLUGIN_CONFIG_KEYS = ('_frontend_hashes', '_signature', '_source_sha256')
 
 
 def _record_frontend_hashes(plugin, manifest, frontend_dest):

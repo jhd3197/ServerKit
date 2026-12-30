@@ -8,6 +8,7 @@ from app import db
 from app.middleware.rbac import admin_required, get_current_user
 from app.models import Domain, Application, User
 from app.services.nginx_service import NginxService
+from app.services.site_domain_service import SiteDomainService
 from app.services.ssl_service import SSLService, get_acme_contact, remember_acme_contact
 from app.services.resource_grant_service import ResourceGrantService
 from app.exceptions import already_exists, not_found, permission_denied
@@ -170,7 +171,8 @@ def create_domain():
     name = sanitized_name
 
     # Check if domain already exists
-    if Domain.query_active().filter_by(name=name).first():
+    if (Domain.query_active().filter_by(name=name).first()
+            or SiteDomainService.hostname_taken(name, application_id=application_id)):
         raise already_exists('domain')
 
     # Check if application exists and user has access
@@ -265,6 +267,8 @@ def suggest_subdomain():
     from app.services.site_domain_service import SiteDomainService
     app_id = request.args.get('application_id', type=int)
     app = Application.query_active().filter_by(id=app_id).first() if app_id else None
+    if app and not ResourceGrantService.can_access_app(get_current_user(), app):
+        raise not_found('service')
     base = SiteDomainService.resolve_base(request.args.get('base'))
     if not base:
         return jsonify({'base_domain': None, 'suggestion': None,

@@ -16,9 +16,9 @@ variable that is not listed here.
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `FLASK_ENV` | `development` | `production` selects the production config, refuses the default secret keys or an empty `CORS_ORIGINS`, and auto-generates `SERVERKIT_ENCRYPTION_KEY` when it is missing. The systemd unit sets it. |
-| `SECRET_KEY` | insecure dev value | Flask session signing. Must be set in production. |
-| `JWT_SECRET_KEY` | insecure dev value | Signs access and refresh tokens. Changing it signs everyone out. |
+| `FLASK_ENV` | `development` | `production` selects the production config, logs an error at start when a secret key is a default, a placeholder or under 32 characters or `CORS_ORIGINS` is empty, and auto-generates `SERVERKIT_ENCRYPTION_KEY` when it is missing. The systemd unit sets it. |
+| `SECRET_KEY` | insecure dev value, also used when empty | Flask session signing. Must be set in production. |
+| `JWT_SECRET_KEY` | insecure dev value, also used when empty | Signs access and refresh tokens. Changing it signs everyone out. |
 | `DATABASE_URL` | `sqlite:////app/instance/serverkit.db` | SQLAlchemy URL (`sqlite:///...` or `postgresql://...`). In Docker see the compose note in INSTALLATION.md. |
 | `LOG_LEVEL` | `INFO` (`DEBUG` in development) | Python logging level name (`DEBUG`, `INFO`, `WARNING`, ...). |
 | `PORT` | `5000` | Port for `python run.py`. Gunicorn deployments bind with `-b` instead. |

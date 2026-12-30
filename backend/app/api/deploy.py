@@ -12,6 +12,7 @@ from app.services.git_service import GitService
 from app.services.resource_grant_service import ResourceGrantService
 from app.exceptions import not_found, permission_denied
 from app.api._request import json_object
+from app.utils.git_security import without_url_credentials
 
 deploy_bp = Blueprint('deploy', __name__)
 
@@ -33,6 +34,13 @@ def get_deploy_config(app_id):
     config = GitService.get_app_config(app_id)
     if not config:
         return jsonify({'configured': False}), 200
+
+    if not ResourceGrantService.can_edit_app(user, app):
+        # The token starts a deploy without signing in, and the scripts and a
+        # private repo URL can hold credentials.
+        config = {k: v for k, v in config.items()
+                  if k not in ('webhook_token', 'pre_deploy_script', 'post_deploy_script')}
+        config['repo_url'] = without_url_credentials(config.get('repo_url'))
 
     return jsonify({
         'configured': True,
@@ -283,6 +291,10 @@ def webhook(app_id, token):
         # Bitbucket uses X-Hub-Signature
         provider = 'bitbucket'
         signature = request.headers.get('X-Hub-Signature')
+
+    # Anyone can call this, so nothing is read or logged for an unknown token.
+    if not GitService.webhook_token_matches(app_id, token):
+        return jsonify({'error': 'Invalid webhook'}), 403
 
     # Log webhook for debugging
     GitService.log_webhook(app_id, provider, request.headers.to_wsgi_list(), request.data)

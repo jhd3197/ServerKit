@@ -53,10 +53,14 @@ export function useService(id) {
 
     const performAction = useCallback(async (action) => {
         if (!id) return;
-        if (action === 'start') await api.startApp(id);
-        else if (action === 'stop') await api.stopApp(id);
-        else if (action === 'restart') await api.restartApp(id);
-        await load();
+        try {
+            if (action === 'start') await api.startApp(id);
+            else if (action === 'stop') await api.stopApp(id);
+            else if (action === 'restart') await api.restartApp(id);
+        } finally {
+            // Also after a refusal: the service then says what it asks for.
+            await load();
+        }
     }, [id, load]);
 
     const deleteService = useCallback(async () => {

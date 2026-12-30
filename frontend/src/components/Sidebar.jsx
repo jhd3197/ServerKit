@@ -5,7 +5,7 @@ import { useTheme } from '../contexts/useTheme.js';
 import { useLayout } from '../contexts/useLayout.js';
 import { Star, Settings, LogOut, Sun, Moon, Monitor, ChevronRight, ChevronUp, Layers, Palette, PanelLeft, PanelLeftClose, PanelTop, X, Server } from 'lucide-react';
 import { api } from '../services/api';
-import { SIDEBAR_CATEGORIES, SIDEBAR_CATEGORY_LABELS, getHiddenItemIds, getVisibleItems, applyWorkspaceNavPermissions } from './sidebarItems';
+import { SIDEBAR_CATEGORIES, SIDEBAR_CATEGORY_LABELS, getHiddenItemIds, getVisibleItems, applyWorkspaceNavPermissions, canOpenNavItem } from './sidebarItems';
 import { useTranslation } from 'react-i18next';
 import useLabel from '../i18n/labels';
 import { useContributions } from '../plugins/contributions';
@@ -182,12 +182,7 @@ const Sidebar = ({ mobileOpen = false, isMobile = false, onMobileClose = () => {
         let items = [...core, ...fromPlugins].filter(
             (item) => !item.requiresCondition || conds[item.requiresCondition]
         );
-        // Per-user feature permissions: a user whose files.read is revoked
-        // (custom permissions override the role template) gets 403s from every
-        // /api/v1/files endpoint, so don't surface the File Manager at all.
-        if (!hasPermission('files', 'read')) {
-            items = items.filter((item) => item.id !== 'files');
-        }
+        items = items.filter((item) => canOpenNavItem(item.id, hasPermission));
         // Extension-contributed tab-group tabs (#43) keep the host group's
         // sidebar item lit on extension-owned tab routes (group id == sidebar
         // item id) — the core matchPrefixes only cover the group's own tabs.

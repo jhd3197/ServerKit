@@ -10,12 +10,23 @@ from app.api._request import json_object
 server_templates_bp = Blueprint('server_templates', __name__)
 
 
+def _for_reader(template):
+    """A template as this caller may see it. File contents, accounts and
+    firewall rules of the servers it builds are for admins."""
+    data = template.to_dict()
+    user = get_current_user()
+    if not user or not user.is_admin:
+        data.update({key: type(data[key] or [])()
+                     for key in ('files', 'users', 'firewall_rules', 'sysctl_params')})
+    return data
+
+
 @server_templates_bp.route('/', methods=['GET'])
 @jwt_required()
 def list_templates():
     category = request.args.get('category')
     templates = ServerTemplateService.list_templates(category=category)
-    return jsonify({'templates': [t.to_dict() for t in templates]})
+    return jsonify({'templates': [_for_reader(t) for t in templates]})
 
 
 @server_templates_bp.route('/library', methods=['GET'])
@@ -43,7 +54,7 @@ def get_template(template_id):
     template = ServerTemplateService.get_template(template_id)
     if not template:
         raise not_found('template')
-    return jsonify(template.to_dict())
+    return jsonify(_for_reader(template))
 
 
 @server_templates_bp.route('/', methods=['POST'])

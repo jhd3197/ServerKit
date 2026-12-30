@@ -3,17 +3,20 @@ import { useAuth } from '../../contexts/useAuth.js';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import useReauth from '../../hooks/useReauth';
 import useSettingFocus from '../../hooks/useSettingFocus';
 import { useTranslation } from 'react-i18next';
 import { formatDate } from '@/utils/intl';
 import { ShieldCheck, User, CalendarDays } from 'lucide-react';
 import { Pill } from '@/components/ds';
 import InfoTip from '../InfoTip';
+import ReauthModal from '../ReauthModal';
 
 const ProfileTab = () => {
     const { t } = useTranslation();
     const { user, updateUser } = useAuth();
     const register = useSettingFocus();
+    const { withReauth, reauthPrompt } = useReauth();
     const [formData, setFormData] = useState({
         username: '',
         email: ''
@@ -40,7 +43,7 @@ const ProfileTab = () => {
         setMessage(null);
 
         try {
-            await updateUser(formData);
+            if (!await withReauth((auth) => updateUser({ ...formData, ...auth }))) return;
             setMessage({ type: 'success', text: t('app.profileTab.profileUpdated', 'Profile updated successfully') });
         } catch (err) {
             setMessage({ type: 'error', text: err.message });
@@ -112,6 +115,8 @@ const ProfileTab = () => {
                     </Button>
                 </div>
             </form>
+
+            {reauthPrompt && <ReauthModal {...reauthPrompt} />}
         </div>
     );
 };

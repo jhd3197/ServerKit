@@ -191,10 +191,9 @@ def _git(*args, cwd=None):
 def test_pull_reaches_a_branch_the_single_branch_clone_never_fetched(tmp_path, monkeypatch):
     # The panel pins remote transports to https/ssh; this test's origin is a
     # local directory, so allow file:// here only. The git commands are real.
-    import os
-    import app.services.git_service as git_module
-    monkeypatch.setattr(git_module, 'git_argv', lambda *args: ['git', *args])
-    monkeypatch.setattr(git_module, 'git_env', lambda: {**os.environ, 'GIT_ALLOW_PROTOCOL': 'file'})
+    import app.utils.git_security as git_security
+    monkeypatch.setattr(git_security, 'GIT_PROTOCOL_PIN', [])
+    monkeypatch.setattr(git_security, 'ALLOWED_REPO_SCHEMES', ('file',))
     origin, work = tmp_path / 'origin', tmp_path / 'work'
     _git('init', '-q', '-b', 'main', str(origin))
     for key, value in (('user.email', 't@example.com'), ('user.name', 't')):

@@ -1,8 +1,8 @@
 """Generic restore-point lifecycle API.
 
 Application-owned scopes use the existing ResourceGrant seam. Host-level
-surfaces are operational and require a developer role even when their local
-``server_id`` is NULL. Persistence and adapter work stay in the service layer.
+surfaces (cron, firewall, DNS, Nginx) hold every tenant's settings and are for
+admins only, even when their local ``server_id`` is NULL. Persistence and adapter work stay in the service layer.
 """
 
 from flask import Blueprint, jsonify, request
@@ -11,6 +11,8 @@ from app.exceptions import PermissionDeniedError, ValidationError
 from app.middleware.rbac import auth_required, developer_required, get_current_user
 from app.services import restore_point_service
 from app.services.resource_grant_service import ResourceGrantService
+from app.services.workspace_service import WorkspaceService
+from app.utils.sensitive_data_filter import MASK
 
 
 restore_points_bp = Blueprint('restore_points', __name__)
@@ -27,11 +29,11 @@ def _require_active_user(user):
         raise PermissionDeniedError('Account is deactivated')
 
 
-def _require_developer(user):
+def _require_admin(user):
     _require_active_user(user)
-    if user is None or not user.is_developer:
+    if not user.is_admin:
         raise PermissionDeniedError(
-            'Developer access required for operational restore points',
+            'Admin access required for operational restore points',
         )
 
 
@@ -51,7 +53,7 @@ def _authorize_scope(user, scope_type, scope_id, *, write=False):
             raise PermissionDeniedError("You don't have access to this service")
         return application
 
-    _require_developer(user)
+    _require_admin(user)
     return None
 
 
@@ -95,9 +97,31 @@ def _limit_arg():
     return value
 
 
+def _without_values(data):
+    """*data* with every variable's value masked, whichever way it is nested."""
+    if isinstance(data, dict):
+        return {key: MASK if key == 'value' and isinstance(item, str) and item
+                else _without_values(item) for key, item in data.items()}
+    return data
+
+
+def _for_reader(point, data):
+    """Read-only access to a service does not include its variables' values,
+    here as on the variables page."""
+    if point.scope_type not in _APP_SCOPE_TYPES:
+        return data
+    application = restore_point_service.resolve_application_scope(
+        point.scope_type, point.scope_id)
+    if ResourceGrantService.can_edit_app(get_current_user(), application):
+        return data
+    return _without_values(data)
+
+
 def _serialize(point, *, include_payload):
     data = point.to_dict()
-    if not include_payload:
+    if include_payload:
+        data['payload'] = _for_reader(point, data.get('payload'))
+    else:
         data.pop('payload', None)
     return data
 
@@ -130,11 +154,14 @@ def list_restore_points():
         if scope_type in _APP_SCOPE_TYPES and scope_id is not None:
             _authorize_scope(user, scope_type, scope_id)
         elif scope_type not in _APP_SCOPE_TYPES:
-            _require_developer(user)
+            _require_admin(user)
 
     if server_id is not None:
-        _require_developer(user)
-        restore_point_service.resolve_server(server_id)
+        # Naming a server only narrows the caller's own list, but it must not
+        # tell anyone which servers exist.
+        if WorkspaceService.get_accessible_server(user, server_id) is None:
+            raise restore_point_service.RestorePointScopeNotFoundError(
+                f'Server {server_id} not found')
 
     kwargs = {
         'scope_type': scope_type,
@@ -143,7 +170,7 @@ def list_restore_points():
         'allowed_application_scope_ids': (
             restore_point_service.accessible_application_scope_ids(user)
         ),
-        'include_operational': bool(user.is_developer),
+        'include_operational': bool(user.is_admin),
     }
     if server_id is not None:
         kwargs['server_id'] = server_id
@@ -209,13 +236,14 @@ def diff_restore_point(point_id):
             'Unknown query parameters',
             details={'fields': sorted(unknown)},
         )
-    _point_for_caller(point_id)
+    point = _point_for_caller(point_id)
     against = request.args.get('against', 'previous')
     if against not in ('', 'previous'):
         # Load and authorize before the service compares scopes, so a guessed
         # point id can never become an authorization bypass.
         _point_for_caller(against)
-    return jsonify(restore_point_service.diff(point_id, against=against)), 200
+    return jsonify(_for_reader(
+        point, restore_point_service.diff(point_id, against=against))), 200
 
 
 @restore_points_bp.route('/<point_id>/preview', methods=['POST'])

@@ -58,13 +58,14 @@ class EnvService:
         return True, None
 
     @staticmethod
-    def get_env_vars(application_id, mask_secrets=False):
+    def get_env_vars(application_id, mask_secrets=False, mask_all=False):
         """Get all environment variables for an application."""
         env_vars = EnvironmentVariable.query.filter_by(
             application_id=application_id
         ).order_by(EnvironmentVariable.key).all()
 
-        return [ev.to_dict(include_value=True, mask_secrets=mask_secrets) for ev in env_vars]
+        return [ev.to_dict(include_value=True, mask_secrets=mask_secrets, mask_all=mask_all)
+                for ev in env_vars]
 
     @staticmethod
     def get_effective_env(application_id):
@@ -591,7 +592,7 @@ class EnvService:
         return env_vars, errors
 
     @staticmethod
-    def export_to_env_format(application_id, include_secrets=True):
+    def export_to_env_format(application_id, include_secrets=True, include_values=True):
         """
         Export environment variables to .env file format.
         Returns string content.
@@ -606,8 +607,8 @@ class EnvService:
         lines.append("")
 
         for ev in env_vars:
-            if ev.is_secret and not include_secrets:
-                lines.append(f"# {ev.key}=<secret>")
+            if not include_values or (ev.is_secret and not include_secrets):
+                lines.append(f"# {ev.key}={'<secret>' if ev.is_secret else '<hidden>'}")
             else:
                 value = ev.value or ''
                 # Quote values that contain special characters

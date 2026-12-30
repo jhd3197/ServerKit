@@ -25,6 +25,14 @@ from app.utils import safe_http
 from app.utils.config_store import load_json_config, save_json_config
 
 
+def _send_error(e):
+    """What to tell the caller about a failed send. The text of a requests error
+    quotes the address, and these addresses hold the bot token or webhook key."""
+    if isinstance(e, requests.exceptions.RequestException):
+        return f'Could not reach the service ({type(e).__name__})'
+    return str(e)
+
+
 class NotificationService:
     """Service for sending notifications to various channels."""
 
@@ -201,7 +209,7 @@ class NotificationService:
         except requests.exceptions.Timeout:
             return {'success': False, 'error': 'Discord webhook timeout'}
         except Exception as e:
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error': _send_error(e)}
 
     # ==========================================
     # SLACK
@@ -306,7 +314,7 @@ class NotificationService:
         except requests.exceptions.Timeout:
             return {'success': False, 'error': 'Slack webhook timeout'}
         except Exception as e:
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error': _send_error(e)}
 
     # ==========================================
     # TELEGRAM
@@ -392,7 +400,7 @@ class NotificationService:
         except requests.exceptions.Timeout:
             return {'success': False, 'error': 'Telegram API timeout'}
         except Exception as e:
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error': _send_error(e)}
 
     # ==========================================
     # EMAIL
@@ -536,7 +544,7 @@ class NotificationService:
         except requests.exceptions.Timeout:
             return {'success': False, 'error': 'Webhook timeout'}
         except Exception as e:
-            return {'success': False, 'error': str(e)}
+            return {'success': False, 'error': _send_error(e)}
 
     # ==========================================
     # SEND TO ALL CONFIGURED CHANNELS

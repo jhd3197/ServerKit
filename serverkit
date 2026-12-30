@@ -867,10 +867,15 @@ cmd_backup_db() {
     BACKUP_FILE="$BACKUP_DIR/serverkit-$(date +%Y%m%d-%H%M%S).db"
     DB_FILE="$INSTALL_DIR/backend/instance/serverkit.db"
 
-    mkdir -p "$BACKUP_DIR"
+    # The database holds password hashes and encrypted secrets. Older versions
+    # wrote these copies readable by every local user.
+    mkdir -p -m 0750 "$BACKUP_DIR"
+    chmod o-rwx "$BACKUP_DIR" || true
+    find "$BACKUP_DIR" -mindepth 1 -maxdepth 1 -type f -name 'serverkit-*.db' \
+        -exec chmod 600 {} + || true
 
     if [ -f "$DB_FILE" ]; then
-        cp "$DB_FILE" "$BACKUP_FILE"
+        (umask 077; cp "$DB_FILE" "$BACKUP_FILE")
         print_success "Database backed up to $BACKUP_FILE"
     else
         print_error "Database file not found: $DB_FILE"

@@ -3,6 +3,7 @@
 Registered on the shared ``servers_bp`` blueprint (see app.api.servers)."""
 import os
 import re
+import threading
 import requests
 from app.models.server import AgentVersion, Server
 from app.services import permission_levels
@@ -223,6 +224,40 @@ _releases_cache = {
     'data': None,
     'expires': None
 }
+_checksums_cache = {
+    'data': None,
+    'expires': None
+}
+_github_lock = threading.Lock()
+
+
+def _cached(cache, fetch, what):
+    """What *fetch* gets from GitHub, kept for five minutes.
+
+    These routes answer without a sign-in, so one request at a time goes out and a
+    failure is remembered for a minute. Otherwise, with GitHub unreachable, every
+    caller would hold a server thread until the timeout. An expired answer is still
+    better than none.
+    """
+    def fresh():
+        return cache['expires'] is not None and cache['expires'] > datetime.utcnow()
+
+    if fresh() or not _github_lock.acquire(timeout=3):
+        return cache['data']
+    try:
+        if not fresh():
+            try:
+                found = fetch()
+            except Exception as e:
+                current_app.logger.error('Failed to fetch %s: %s', what, e)
+                found = None
+            if found is not None:
+                cache['data'] = found
+            cache['expires'] = datetime.utcnow() + timedelta(
+                minutes=1 if found is None else 5)
+        return cache['data']
+    finally:
+        _github_lock.release()
 
 # The agent is built and released from its own repo, tagged plain `vX.Y.Z`. It
 # used to ship from this monorepo under `agent-v*` tags; when it moved out,
@@ -240,13 +275,7 @@ _AGENT_TAG_RE = re.compile(r'^v(\d[^\s]*)$')
 
 def _get_latest_agent_release():
     """Fetch latest agent release from GitHub with caching"""
-    now = datetime.utcnow()
-
-    # Check cache
-    if _releases_cache['data'] and _releases_cache['expires'] and _releases_cache['expires'] > now:
-        return _releases_cache['data']
-
-    try:
+    def fetch():
         # Every release in the agent repo is an agent release, but ask for 100
         # anyway so a run of pre-release tags cannot hide the newest stable one.
         response = requests.get(
@@ -277,7 +306,7 @@ def _get_latest_agent_release():
                     elif name == 'checksums.txt':
                         assets['checksums'] = asset['browser_download_url']
 
-                result = {
+                return {
                     'version': version,
                     'tag': release['tag_name'],
                     'published_at': release['published_at'],
@@ -286,20 +315,9 @@ def _get_latest_agent_release():
                     'body': release.get('body', '')
                 }
 
-                # Cache for 5 minutes
-                _releases_cache['data'] = result
-                _releases_cache['expires'] = now + timedelta(minutes=5)
-
-                return result
-
         return None
 
-    except Exception as e:
-        current_app.logger.error(f"Failed to fetch GitHub releases: {e}")
-        # Return cached data if available, even if expired
-        if _releases_cache['data']:
-            return _releases_cache['data']
-        return None
+    return _cached(_releases_cache, fetch, 'GitHub releases')
 
 
 @servers_bp.route('/agent/version', methods=['GET'])
@@ -466,21 +484,27 @@ def get_agent_checksums():
     if not release or not release['assets'].get('checksums'):
         return jsonify({'error': 'Checksums not available'}), 404
 
-    try:
-        response = requests.get(release['assets']['checksums'], timeout=10)
-        response.raise_for_status()
+    url = release['assets']['checksums']
+    if _checksums_cache.get('url') != url:
+        _checksums_cache.update(url=url, data=None, expires=None)
 
-        return Response(
-            response.text,
-            mimetype='text/plain',
-            headers={
-                'Content-Disposition': 'inline; filename="checksums.txt"',
-                'X-Agent-Version': release['version']
-            }
-        )
-    except Exception as e:
-        current_app.logger.error(f"Failed to fetch checksums: {e}")
+    def fetch():
+        response = requests.get(url, timeout=10)
+        response.raise_for_status()
+        return url, response.text
+
+    source, checksums = _cached(_checksums_cache, fetch, 'checksums') or (None, None)
+    if source != url:
         return jsonify({'error': 'Failed to fetch checksums'}), 503
+
+    return Response(
+        checksums,
+        mimetype='text/plain',
+        headers={
+            'Content-Disposition': 'inline; filename="checksums.txt"',
+            'X-Agent-Version': release['version']
+        }
+    )
 
 
 @servers_bp.route('/<server_id>/agent/update', methods=['POST'])

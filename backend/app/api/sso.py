@@ -5,16 +5,16 @@ from flask import Blueprint, request, jsonify, session
 from flask_jwt_extended import (
     create_access_token, jwt_required, get_jwt_identity
 )
-from app import db
+from app import db, limiter
 from app.models import AuditLog
 from app.models.oauth_identity import OAuthIdentity
 from app.services import sso_service
 from app.services.settings_service import SettingsService
 from app.services.audit_service import AuditService
 from app.middleware.rbac import admin_required, get_current_user
-from app.middleware.session_auth import issue_session_tokens
+from app.middleware.session_auth import issue_session_tokens, require_reauthentication
 from app.error_reporting import record_unexpected
-from app.exceptions import NotFoundError
+from app.exceptions import NotFoundError, PermissionDeniedError
 from app.api._request import json_object
 
 logger = logging.getLogger(__name__)
@@ -50,12 +50,15 @@ def authorize(provider):
     try:
         auth_url, state = sso_service.generate_auth_url(provider, redirect_uri)
         return jsonify({'auth_url': auth_url, 'state': state}), 200
+    except sso_service.SSORequestRefused as e:
+        raise PermissionDeniedError(str(e), code='sso.request_refused') from e
     except Exception:
         logger.exception('SSO authorize failed for %s', provider)
         return jsonify({'error': 'Could not start single sign-on'}), 400
 
 
 @sso_bp.route('/callback/<provider>', methods=['POST'])
+@limiter.limit("10 per minute")
 def callback(provider):
     """Exchange authorization code for tokens, find/create user, return JWT."""
     if provider not in VALID_PROVIDERS or provider == 'saml':
@@ -72,6 +75,8 @@ def callback(provider):
     try:
         profile = sso_service.handle_oauth_callback(provider, code, state, redirect_uri)
         user, is_new = sso_service.find_or_create_user(provider, profile)
+    except sso_service.SSORequestRefused as e:
+        raise PermissionDeniedError(str(e), code='sso.request_refused') from e
     except ValueError as e:
         AuditService.log(
             action=AuditLog.ACTION_SSO_LOGIN_FAILED,
@@ -90,6 +95,7 @@ def callback(provider):
 
 
 @sso_bp.route('/saml/callback', methods=['POST'])
+@limiter.limit("10 per minute")
 def saml_callback():
     """SAML ACS endpoint (form POST from IdP)."""
     try:
@@ -171,6 +177,7 @@ def link_provider(provider):
     if not code or not state:
         return jsonify({'error': 'code and state are required'}), 400
 
+    require_reauthentication(get_current_user(), data.get('current_password'))
     try:
         profile = sso_service.handle_oauth_callback(provider, code, state, redirect_uri)
     except Exception:
@@ -183,7 +190,7 @@ def link_provider(provider):
         provider_user_id=profile['provider_user_id'],
     ).first()
     if existing:
-        if existing.user_id == user_id:
+        if existing.user_id == int(user_id):
             return jsonify({'error': 'This identity is already linked to your account'}), 409
         return jsonify({'error': 'This identity is already linked to another account'}), 409
 

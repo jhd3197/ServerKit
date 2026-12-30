@@ -129,8 +129,10 @@ def result():
     """Agent posts the outcome of a command it received from /poll.
     Wakes the synchronous send_command waiter on the panel side."""
     token = request.headers.get('X-Session-Token')
-    body = request.get_json(silent=True) or {}
-    if not agent_registry.deliver_result_by_token(token, body):
+    # The token first: the body may be large, and anyone can send one.
+    body = (request.get_json(silent=True)
+            if agent_registry.get_agent_by_token(token) else None)
+    if not isinstance(body, dict) or not agent_registry.deliver_result_by_token(token, body):
         return jsonify({'error': 'unknown command or session'}), 404
     return jsonify({'ok': True})
 

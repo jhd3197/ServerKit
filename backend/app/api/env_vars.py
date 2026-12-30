@@ -1,6 +1,6 @@
 # Bucket: PER-APP. Env-var routes converge on the app-access seam:
-# reads use can_access_app (owner/admin/any grant — a viewer grant can read,
-# with secrets still masked), writes use can_edit_app (owner/admin/editor grant).
+# reads use can_access_app (owner/admin/any grant; a viewer grant gets the names
+# with every value masked), writes use can_edit_app (owner/admin/editor grant).
 """
 Environment Variables API
 
@@ -33,11 +33,11 @@ def get_env_vars(app_id):
             return jsonify({'error': 'Invalid service name'}), 400
         return jsonify(EnvService.get_effective_env_view(app_id, service=service)), 200
 
-    # A read-only grant never sees secret values, whatever ?mask says.
-    mask_secrets = (request.args.get('mask', 'false').lower() == 'true'
-                    or not ResourceGrantService.can_edit_app(user, app))
-
-    env_vars = EnvService.get_env_vars(app_id, mask_secrets=mask_secrets)
+    # A read-only grant never sees a value, whatever ?mask says and whether or
+    # not somebody marked it as a secret.
+    env_vars = EnvService.get_env_vars(
+        app_id, mask_secrets=request.args.get('mask', 'false').lower() == 'true',
+        mask_all=not ResourceGrantService.can_edit_app(user, app))
 
     return jsonify({
         'env_vars': env_vars,
@@ -94,7 +94,7 @@ def get_env_var(app_id, key):
 
     return jsonify({
         'env_var': env_var.to_dict(
-            mask_secrets=not ResourceGrantService.can_edit_app(user, app))
+            mask_all=not ResourceGrantService.can_edit_app(user, app))
     }), 200
 
 
@@ -219,10 +219,11 @@ def export_env_file(app_id):
     user = get_current_user()
     app = require_app(app_id)
 
-    include_secrets = (request.args.get('include_secrets', 'true').lower() == 'true'
-                       and ResourceGrantService.can_edit_app(user, app))
+    include_secrets = request.args.get('include_secrets', 'true').lower() == 'true'
 
-    content = EnvService.export_to_env_format(app_id, include_secrets=include_secrets)
+    content = EnvService.export_to_env_format(
+        app_id, include_secrets=include_secrets,
+        include_values=ResourceGrantService.can_edit_app(user, app))
 
     return jsonify({
         'content': content,

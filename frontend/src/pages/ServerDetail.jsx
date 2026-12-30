@@ -47,7 +47,7 @@ const ServerDetail = () => {
     const { t } = useTranslation();
     const { id, tab } = useParams();
     const navigate = useNavigate();
-    const { isDeveloper } = useAuth();
+    const { isAdmin, isDeveloper } = useAuth();
     const { confirm } = useConfirm();
     const [server, setServer] = useState(null);
     useRecordVisit(server && {
@@ -65,7 +65,7 @@ const ServerDetail = () => {
         'overview',
         ...(isDeveloper ? ['restore-points'] : []),
         'docker',
-        'proxy',
+        ...(isAdmin ? ['proxy'] : []),
         'cron',
         'cloudflared',
         'packages',
@@ -264,7 +264,7 @@ const ServerDetail = () => {
         { id: 'overview', icon: LayoutGrid, label: t('common.labels.overview', 'Overview') },
         ...(isDeveloper ? [{ id: 'restore-points', icon: History, label: t('app.serverDetail.restorePoints', 'Restore points') }] : []),
         { id: 'docker', icon: Container, label: t('common.labels.docker', 'Docker') },
-        { id: 'proxy', icon: Globe, label: t('app.serverDetail.proxy', 'Proxy') },
+        ...(isAdmin ? [{ id: 'proxy', icon: Globe, label: t('app.serverDetail.proxy', 'Proxy') }] : []),
         ...(server.capabilities?.cron ? [{ id: 'cron', icon: Clock, label: t('app.serverDetail.cron', 'Cron') }] : []),
         ...(server.capabilities?.cloudflared ? [{ id: 'cloudflared', icon: Network, label: t('app.serverDetail.tunnels', 'Tunnels') }] : []),
         ...(server.capabilities?.packages ? [{ id: 'packages', icon: Package, label: t('app.serverDetail.packages', 'Packages') }] : []),

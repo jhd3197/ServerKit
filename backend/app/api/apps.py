@@ -3,7 +3,6 @@
 # helpers, or the hand-rolled owner-or-admin idiom; host/system ops stay admin.
 import os
 import json
-import re
 from datetime import datetime
 from flask import Blueprint, request, jsonify, current_app
 from flask_jwt_extended import jwt_required, get_jwt_identity
@@ -12,6 +11,7 @@ from app import db
 from app.api._query import apply_query, QueryParseError
 from app.models import Application, User
 from app.models.application import is_host_managed
+from app.utils.git_security import without_url_credentials
 from app.utils.slug import app_name_clash_error, slugify
 from app.services.build_service import BuildService
 from app.services.docker_service import DockerService
@@ -51,7 +51,7 @@ from app.error_reporting import unexpected_response
 from app.exceptions import (
     ConflictError, PermissionDeniedError, ValidationError, field_required, not_found, permission_denied,
 )
-from app.api._access import require_app
+from app.api._access import require_app, require_known_user
 from app.api._request import json_object
 
 apps_bp = Blueprint('apps', __name__)
@@ -118,10 +118,6 @@ def _derive_repo_app_type(detection):
     return 'static'
 
 
-def _safe_repo_url(repo_url):
-    return re.sub(r'^(https?://)[^@]+@', r'\1', repo_url or '')
-
-
 def _attach_deploy_config(payload, deploy_configs=None):
     deploy_configs = deploy_configs or GitService.get_config().get('apps', {})
     deploy_config = deploy_configs.get(str(payload.get('id')))
@@ -129,7 +125,7 @@ def _attach_deploy_config(payload, deploy_configs=None):
     payload['last_deploy_at'] = payload.get('last_deployed_at')
     payload['deploy_configured'] = deploy_config is not None
     if deploy_config:
-        payload['deploy_repo_url'] = _safe_repo_url(deploy_config.get('repo_url'))
+        payload['deploy_repo_url'] = without_url_credentials(deploy_config.get('repo_url'))
         payload['deploy_branch'] = deploy_config.get('branch')
         payload['auto_deploy'] = deploy_config.get('auto_deploy', False)
         payload['last_deploy_at'] = deploy_config.get('last_deploy')
@@ -689,9 +685,7 @@ def grant_app_access(app_id):
     grantee_id = data.get('user_id')
     if not grantee_id:
         raise field_required('user_id')
-    grantee = User.query.get(grantee_id)
-    if not grantee:
-        raise not_found('user')
+    grantee = require_known_user(user, grantee_id)
     if grantee.id == app.user_id:
         return jsonify({'error': 'The owner already has access'}), 400
     role = data.get('role') or 'editor'
@@ -900,7 +894,7 @@ def create_app_from_repository():
             'deploy_job_id': created['deploy_job_id'],
             'manifest_import': created['manifest_import'],
             'deploy_config': {
-                'repo_url': _safe_repo_url(deploy_repo_url),
+                'repo_url': without_url_credentials(deploy_repo_url),
                 'branch': branch or 'main',
                 'auto_deploy': auto_deploy,
                 'webhook_url': created['deploy_result'].get('webhook_url'),
@@ -926,6 +920,48 @@ def create_app_from_repository():
 _HOST_BINDING_FIELDS = ('root_path', 'compose_file', 'systemd_unit', 'managed_by')
 
 
+def _require_free_host_name(user, name):
+    """Refuse a service name that would take over something already on the host.
+
+    The name is the nginx site file, the folder under APPS_DIR and the log files
+    a service reads, and none of those need a row in the services table: a site
+    set up by hand, the panel's own vhost, a leftover folder. An admin may reuse
+    such a name on purpose; anyone else gets to pick another one."""
+    if user.is_admin:
+        return
+    from app.services.nginx_service import NginxService
+    if any(os.path.lexists(os.path.join(base, name))
+           for base in (NginxService.SITES_AVAILABLE, paths.APPS_DIR, '/var/www')):
+        raise ValidationError(f"'{name}' is already used by a site or folder on this server. "
+                              'Choose another name.')
+
+
+def _require_own_port(user, port, app=None):
+    """Refuse a port that is someone else's; see port_service."""
+    if user.is_admin or port in (None, ''):
+        return
+    try:
+        port = int(port)
+    except (TypeError, ValueError):
+        raise ValidationError('The port must be a number from 1 to 65535') from None
+    from app.services.port_service import foreign_port_reason
+    reason = foreign_port_reason(port, user, app)
+    if reason:
+        raise ValidationError(reason)
+
+
+def _usable_registry_id(user, raw):
+    """The registry id to store. Deploys log in with that registry's saved
+    credentials, so it must be one the caller is offered in the picker."""
+    if raw in (None, ''):
+        return None
+    from app.services.workspace_service import WorkspaceService
+    offered = ContainerRegistryService.list_registries(WorkspaceService.list_scope(user))
+    if str(raw) not in {str(r.id) for r in offered}:
+        raise ValidationError('Registry not found')
+    return int(raw)
+
+
 @apps_bp.route('', methods=['POST'])
 @jwt_required()
 def create_app():
@@ -942,6 +978,10 @@ def create_app():
         return jsonify({'error': 'No data provided'}), 400
 
     host_fields = [f for f in _HOST_BINDING_FIELDS if data.get(f)]
+    # `source` picks which runtime code handles the service: 'manual' reads the
+    # host fields above, 'upload' accepts new files.
+    if data.get('source') not in (None, '', 'github'):
+        host_fields.append('source')
     if host_fields and not user.is_admin:
         raise PermissionDeniedError(f"Only an admin can set {', '.join(host_fields)}")
 
@@ -959,6 +999,9 @@ def create_app():
     clash = Application.name_clash_error(name)
     if clash:
         raise ValidationError(clash)
+    _require_free_host_name(user, name)
+    _require_own_port(user, data.get('port'))
+    registry_id = _usable_registry_id(user, data.get('registry_id'))
 
     # Stamp the workspace (#33): the requested one (membership-checked) or the default.
     from app.services.workspace_service import WorkspaceService
@@ -983,7 +1026,7 @@ def create_app():
         port=data.get('port'),
         root_path=data.get('root_path'),
         docker_image=data.get('docker_image'),
-        registry_id=data.get('registry_id'),
+        registry_id=registry_id,
         source=data.get('source') or 'github',
         compose_file=data.get('compose_file'),
         systemd_unit=data.get('systemd_unit'),
@@ -1346,6 +1389,8 @@ def update_app(app_id):
     # Validate before anything is assigned, so a bad setting leaves the app
     # untouched rather than half-updated in the session.
     host_fields = [f for f in _HOST_BINDING_FIELDS if f in data]
+    if 'source' in data and data['source'] != app.source:
+        host_fields.append('source')
     if host_fields and not user.is_admin:
         raise PermissionDeniedError(f"Only an admin can change {', '.join(host_fields)}")
     if 'name' in data and data['name'] != app.name:
@@ -1354,6 +1399,11 @@ def update_app(app_id):
         clash = Application.name_clash_error(data['name'])
         if clash:
             raise ValidationError(clash)
+        _require_free_host_name(user, data['name'])
+    if 'port' in data and str(data['port']) != str(app.port):
+        _require_own_port(user, data['port'], app)
+    if 'registry_id' in data and str(data['registry_id']) != str(app.registry_id):
+        data['registry_id'] = _usable_registry_id(user, data['registry_id'])
     if 'deploy_settings' in data:
         from app.services import deploy_settings
         _, error = deploy_settings.validate(data['deploy_settings'])
@@ -2271,7 +2321,8 @@ def get_app_backup_policy(app_id):
     """Return the protection policy + status for an app (creating a default)."""
     app = require_app(app_id)
     policy = BackupPolicyService.get_or_create_policy('application', app_id)
-    return jsonify(BackupPolicyService.serialize_policy_view(policy))
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=get_current_user().is_admin))
 
 
 @apps_bp.route('/<int:app_id>/backup-policy', methods=['PUT'])
@@ -2287,7 +2338,8 @@ def update_app_backup_policy(app_id):
             policy, json_object(), allow_host_commands=get_current_user().is_admin)
     except BackupPolicyError as e:
         return jsonify({'error': str(e)}), 400
-    return jsonify(BackupPolicyService.serialize_policy_view(policy))
+    return jsonify(BackupPolicyService.serialize_policy_view(
+        policy, include_host_commands=get_current_user().is_admin))
 
 
 @apps_bp.route('/<int:app_id>/backups', methods=['POST'])

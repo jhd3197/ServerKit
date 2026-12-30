@@ -20,11 +20,24 @@ def test_opted_in_provisioning_defaults_to_viewer(app):
     SettingsService.set('sso_auto_provision', True)
     try:
         user, is_new = sso_service.find_or_create_user(
-            'github', _profile('newbie@example.com', sub='sub-2'))
+            'github', _profile('newbie@example.com', sub='sub-2', email_verified=True))
     finally:
         SettingsService.set('sso_auto_provision', False)
     assert is_new
     assert user.role == User.ROLE_VIEWER
+
+
+@pytest.mark.parametrize('claim', [{}, {'email_verified': False}])
+def test_an_unverified_address_cannot_pass_the_allowed_domains(app, claim):
+    SettingsService.set('sso_auto_provision', True)
+    SettingsService.set('sso_allowed_domains', ['corp.com'])
+    try:
+        with pytest.raises(ValueError, match='not verified'):
+            sso_service.find_or_create_user('oidc', _profile('ceo@corp.com', sub='sub-3', **claim))
+    finally:
+        SettingsService.set('sso_auto_provision', False)
+        SettingsService.set('sso_allowed_domains', [])
+    assert User.query.filter_by(email='ceo@corp.com').first() is None
 
 
 @pytest.mark.parametrize('provider,info', [

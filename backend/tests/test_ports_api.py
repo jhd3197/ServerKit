@@ -23,9 +23,9 @@ def test_free_port(client, developer_headers):
                     'holder': None, 'reason': None}
 
 
-def test_port_held_by_an_app_names_it(app, client, developer_headers):
+def test_port_held_by_an_app_names_it(app, client, auth_headers):
     make_application(db, name='shop-api', port=18081)
-    body = client.get('/api/v1/ports/check?port=18081', headers=developer_headers).get_json()
+    body = client.get('/api/v1/ports/check?port=18081', headers=auth_headers).get_json()
     assert body['free'] is False
     assert body['reason'] == 'in_use'
     assert body['holder']['kind'] == 'app'

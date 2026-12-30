@@ -17,6 +17,8 @@ import useFileTargets from '../components/file-manager/hooks/useFileTargets';
 import { useState, useEffect, useMemo, useCallback } from 'react';
 import { api } from '../services/api';
 import { createFileAdapter } from '../components/file-manager/fileAdapter';
+import { TREE_ROOTS, localHome } from '../components/file-manager/fileTypes';
+import { useAuth } from '../contexts/useAuth.js';
 import { useToast } from '../contexts/useToast.js';
 
 import { Upload, FolderPlus, X, Download, Edit3, Trash2, Check, Copy, Terminal } from 'lucide-react';
@@ -50,6 +52,7 @@ function FileManager() {
         errorMessage: t('app.fileManager.couldNotCopyPath', "Couldn't copy the path."),
     });
 
+    const { isAdmin } = useAuth();
     const { s3Options, quickAccess } = useFileTargets({ target, isRemote, t });
 
     const {
@@ -143,6 +146,7 @@ function FileManager() {
     } = useDirectoryBrowser({
         fileApi,
         target,
+        home: localHome(isAdmin),
         resetSelection: clearSelection,
         onNavigate: () => {
             setPreviewFile(null);
@@ -156,6 +160,8 @@ function FileManager() {
     const { treeExpanded, treeCache, refreshTree, treeLoading, toggleTreeExpand } = useFileTree({
         fileApi,
         currentPath,
+        // The tree opens along the current path only where those folders can be listed.
+        roots: isAdmin || isRemote ? TREE_ROOTS : [],
     });
 
     const { diskMounts, diskLastUpdated, diskLoading, loadDiskMounts, activeMount } =
@@ -380,6 +386,7 @@ function FileManager() {
                 parentPath={parentPath}
                 navigateTo={navigateTo}
                 isS3={isS3}
+                home={isS3 ? '/' : isRemote ? '/home' : localHome(isAdmin)}
                 breadcrumbs={breadcrumbs}
                 activeMount={activeMount}
                 isRemote={isRemote}

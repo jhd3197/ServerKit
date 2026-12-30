@@ -23,6 +23,7 @@ from datetime import datetime
 from typing import Callable, Dict, List, Optional, Any
 
 from app import paths
+from app.utils.secret_files import write_secret_file
 from app.utils.system import app_process_env, run_checked
 from app.services.deploy_lock import with_deploy_lock
 from app.services.template_catalog import TemplateCatalogMixin
@@ -628,26 +629,38 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
         Returns:
             Dict with 'success' and optional 'error' or 'warning' message
         """
+        import ipaddress
         import socket
 
+        # The same answer whether a port is closed or speaks something else, so
+        # this cannot be used to map what listens on the network.
+        failed = {'success': False,
+                  'error': f'Could not connect to a MySQL database at {host}:{port}'}
         try:
             # First check if host:port is reachable
-            sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-            sock.settimeout(5)
-            result = sock.connect_ex((host, int(port)))
-            sock.close()
-
-            if result != 0:
+            address = socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_STREAM)[0][4]
+            ip = ipaddress.ip_address(address[0])
+            if ip.is_loopback or ip.is_link_local or ip.is_unspecified:
                 return {
                     'success': False,
-                    'error': f'Cannot connect to {host}:{port} - host unreachable'
+                    'error': 'Use an address the new service can reach. This one only '
+                             'works on the panel host itself.'
                 }
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+                sock.settimeout(5)
+                if sock.connect_ex(address) != 0:
+                    return failed
+                # A MySQL server speaks first: packet number 0, protocol 10, or
+                # an error packet when it refuses this host.
+                greeting = sock.recv(5)
+            if len(greeting) < 5 or greeting[3] != 0 or greeting[4] not in (0x0a, 0xff):
+                return failed
 
             # Try MySQL connection if pymysql available
             try:
                 import pymysql
                 conn = pymysql.connect(
-                    host=host,
+                    host=address[0],
                     port=int(port),
                     user=user,
                     password=password,
@@ -657,22 +670,22 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 conn.close()
                 return {'success': True}
             except ImportError:
-                # pymysql not available, just check port was reachable
+                # pymysql not available: a MySQL server is there, and no more.
                 return {
                     'success': True,
-                    'warning': 'MySQL library not available, only port check performed'
+                    'warning': 'A MySQL server answered. The user and password were not checked.'
                 }
-            except Exception as e:
-                return {
-                    'success': False,
-                    'error': f'Database connection failed: {str(e)}'
-                }
+            except pymysql.err.OperationalError as e:
+                # A MySQL server answered and said why (access denied, no such
+                # database). Client-side codes start at 2000 and mean it did not.
+                if e.args and isinstance(e.args[0], int) and e.args[0] < 2000:
+                    return {'success': False, 'error': f'Database connection failed: {e.args[1]}'}
+                return failed
+            except Exception:
+                return failed
 
-        except Exception as e:
-            return {
-                'success': False,
-                'error': f'Connection check failed: {str(e)}'
-            }
+        except Exception:
+            return failed
 
 
     @classmethod
@@ -1091,8 +1104,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             # Generate docker-compose.yml
             compose_content = cls.generate_compose(template, variables)
             compose_path = os.path.join(app_path, 'docker-compose.yml')
-            with open(compose_path, 'w') as f:
-                f.write(compose_content)
+            write_secret_file(compose_path, compose_content)
 
             # Save installation info
             install_info = {
@@ -1106,17 +1118,11 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 'user_id': user_id
             }
             info_path = os.path.join(app_path, '.serverkit-template.json')
-            with open(info_path, 'w') as f:
-                json.dump(install_info, f, indent=2)
+            write_secret_file(info_path, json.dumps(install_info, indent=2))
 
             # Save .env file with variables
-            env_path = os.path.join(app_path, '.env')
-            with open(env_path, 'w') as f:
-                for key, value in variables.items():
-                    f.write(f"{key}={value}\n")
-            if os.name != 'nt':
-                os.chmod(info_path, 0o600)
-                os.chmod(env_path, 0o600)
+            write_secret_file(os.path.join(app_path, '.env'),
+                              ''.join(f"{key}={value}\n" for key, value in variables.items()))
 
             # Process template files section - create files and update compose for bind mounts
             if 'files' in template:
@@ -1190,6 +1196,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             if saved and not saved.get('success'):
                 raise RuntimeError(saved.get('error') or 'Failed to save template installation')
             db.session.commit()
+            from app.services.compose_access_service import ComposeAccessService
+            ComposeAccessService.remember_install(app, user_id)
 
             result = {
                 'success': True,
@@ -1343,8 +1351,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                 del compose['volumes']
 
         # Write updated compose file
-        with open(compose_path, 'w') as f:
-            yaml.dump(compose, f, default_flow_style=False, sort_keys=False)
+        write_secret_file(compose_path, yaml.dump(
+            compose, default_flow_style=False, sort_keys=False))
 
     @classmethod
     def _run_script(cls, script: str, cwd: str, variables: Dict) -> Dict:
@@ -1616,9 +1624,8 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
             target_env['WORDPRESS_TABLE_PREFIX'] = target_prefix
 
             # Write updated .env
-            with open(target_env_path, 'w') as f:
-                for key, value in target_env.items():
-                    f.write(f"{key}={value}\n")
+            write_secret_file(target_env_path,
+                              ''.join(f"{key}={value}\n" for key, value in target_env.items()))
 
             # Also update docker-compose.yml if it exists
             compose_path = os.path.join(target_app.root_path, 'docker-compose.yml')
@@ -1643,8 +1650,7 @@ class TemplateService(TemplateCatalogMixin, TemplateMagicMixin, TemplatePortsMix
                                     new_env.append(env_item)
                             service['environment'] = new_env
 
-                    with open(compose_path, 'w') as f:
-                        yaml.dump(compose, f, default_flow_style=False)
+                    write_secret_file(compose_path, yaml.dump(compose, default_flow_style=False))
                 except Exception as e:
                     # Non-fatal, continue
                     pass

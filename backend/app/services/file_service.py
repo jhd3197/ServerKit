@@ -1,4 +1,9 @@
-"""File management service for browsing, editing, and managing files."""
+"""File management service for browsing, editing, and managing files.
+
+An admin reaches every allowed root. Anyone else reaches the folders of the
+services they can edit and nothing more: the allowed roots hold every service's
+files, passwords included, and the panel writes to them as root.
+"""
 
 import os
 import sys
@@ -7,6 +12,7 @@ import stat
 import mimetypes
 import hashlib
 import psutil
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 from datetime import datetime
@@ -23,7 +29,7 @@ else:
     # Use Windows-specific logic or a placeholder
     grp = None 
 
-from flask import has_request_context
+from flask import has_request_context, request
 
 from app import paths
 from app.exceptions import (
@@ -32,6 +38,7 @@ from app.exceptions import (
     PermissionDeniedError,
     ValidationError,
 )
+from app.services.compose_access_service import PANEL_FOLDERS
 from app.utils.formatting import format_bytes
 
 
@@ -124,6 +131,37 @@ class FileService:
         user = get_current_user()
         return bool(user and user.is_admin)
 
+    @staticmethod
+    def _service_folders() -> Dict[str, bool]:
+        """Real folder of every service on this server, and whether the caller
+        may edit all services that use it. Read once per request."""
+        if 'serverkit.service_folders' not in request.environ:
+            from app.middleware.rbac import get_current_user
+            from app.models.application import Application
+            from app.services.resource_grant_service import ResourceGrantService
+            user, folders = get_current_user(), {}
+            for app in Application.query_active().filter(
+                    Application.root_path.isnot(None), Application.server_id.is_(None)):
+                if not os.path.isabs(app.root_path):
+                    continue
+                root = os.path.realpath(app.root_path)
+                mine = bool(user and ResourceGrantService.can_edit_app(user, app))
+                folders[root] = mine and folders.get(root, True)
+            request.environ['serverkit.service_folders'] = folders
+        return request.environ['serverkit.service_folders']
+
+    @classmethod
+    def _service_folder(cls, real_path: str) -> Optional[str]:
+        """The folder of the caller's own service that holds *real_path*. When
+        one service sits inside another's folder, the inner one decides."""
+        folders = cls._service_folders()
+        while real_path not in folders:
+            parent = os.path.dirname(real_path)
+            if parent == real_path:
+                return None
+            real_path = parent
+        return real_path if folders[real_path] else None
+
     @classmethod
     def is_path_allowed(cls, path: str) -> bool:
         """Check if path is within allowed directories, not panel-internal, and
@@ -133,9 +171,10 @@ class FileService:
             if any(real_path == root or real_path.startswith(root + os.sep)
                    for root in cls.PROTECTED_ROOTS):
                 return False
-            if (any(real_path == root or real_path.startswith(root + os.sep)
-                    for root in cls.ADMIN_ONLY_ROOTS)
-                    and not cls._caller_is_admin()):
+            if not cls._caller_is_admin() and (
+                    any(real_path == root or real_path.startswith(root + os.sep)
+                        for root in cls.ADMIN_ONLY_ROOTS)
+                    or cls._service_folder(real_path) is None):
                 return False
             return any(real_path == root or real_path.startswith(root + os.sep)
                        for root in cls.ALLOWED_ROOTS)
@@ -144,11 +183,17 @@ class FileService:
 
     @classmethod
     def is_path_readonly(cls, path: str) -> bool:
-        """True when *path* sits inside a browse-but-don't-touch root."""
+        """True when *path* sits inside a browse-but-don't-touch root, or in a
+        folder of a service that the panel itself runs things from."""
         try:
             real_path = os.path.realpath(path)
         except (ValueError, OSError):
             return True
+        if not cls._caller_is_admin():
+            root = cls._service_folder(real_path)
+            if root is None or not set(PANEL_FOLDERS).isdisjoint(
+                    os.path.relpath(real_path, root).split(os.sep)):
+                return True
         return any(real_path == root or real_path.startswith(root + os.sep)
                    for root in cls.READ_ONLY_ROOTS)
 
@@ -173,9 +218,10 @@ class FileService:
 
     @classmethod
     def _require_no_protected_inside(cls, path: str) -> None:
-        """Raise when a protected root sits inside *path*. The path checks only
-        look at the path itself, so copying, moving or deleting a parent such
-        as /opt would otherwise carry the panel's .env along with it."""
+        """Raise when a protected root, or a service the caller may not edit,
+        sits inside *path*. The path checks only look at the path itself, so
+        copying, moving or deleting a parent such as /opt would otherwise carry
+        the panel's .env along with it."""
         try:
             real_path = os.path.realpath(path)
         except (ValueError, OSError):
@@ -183,6 +229,17 @@ class FileService:
         prefix = real_path.rstrip(os.sep) + os.sep
         if any(root.startswith(prefix) for root in cls.PROTECTED_ROOTS):
             raise PermissionDeniedError(cls._DENIED)
+        if not cls._caller_is_admin() and any(
+                root.startswith(prefix) and not mine
+                for root, mine in cls._service_folders().items()):
+            raise PermissionDeniedError(cls._DENIED)
+
+    @classmethod
+    def _require_not_service_folder(cls, path: str) -> None:
+        """Raise when *path* is a service's folder itself. Removing it is what
+        deleting the service does, with everything that belongs to it."""
+        if not cls._caller_is_admin() and os.path.realpath(path) in cls._service_folders():
+            raise PermissionDeniedError("Access denied: this is a service's own folder")
 
     @classmethod
     def _require_writable(cls, path: str) -> None:
@@ -192,14 +249,62 @@ class FileService:
             raise PermissionDeniedError(cls._READONLY)
 
     @classmethod
-    def get_file_info(cls, path: str) -> Optional[Dict]:
-        """Get detailed information about a file or directory."""
+    @contextmanager
+    def pinned(cls, path: str, write: bool = True, follow: bool = True):
+        """*path* in a form whose folder cannot be swapped any more.
+
+        A service's container can write to its own folder and turn a directory
+        into a link between the check and the write, which would send a write
+        made as root anywhere on the server. So the folder is opened first and
+        checked as opened. ``follow=False`` acts on a link itself, not on what
+        it points at.
+        """
+        if follow:
+            real = os.path.realpath(path)
+        else:
+            path = os.path.abspath(path)
+            real = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path))
+        if cls._caller_is_admin() or not os.path.isdir('/proc/self/fd'):
+            yield real
+            return
+        folder, name = os.path.split(real)
+        handle = os.open(folder, os.O_PATH | os.O_DIRECTORY)
         try:
-            if not os.path.exists(path):
+            pinned = f'/proc/self/fd/{handle}'
+            opened = os.path.join(os.readlink(pinned), name)
+            (cls._require_writable if write else cls._require_allowed)(opened)
+            yield os.path.join(pinned, name)
+        finally:
+            os.close(handle)
+
+    @staticmethod
+    def open_file(path: str, mode: str, **kwargs):
+        """``open`` for a path from :meth:`pinned`: a link or a device put in
+        the file's place since then is an error."""
+        if os.path.lexists(path) and not os.path.isfile(path):
+            raise ValidationError('Not a regular file')
+        return open(path, mode, opener=lambda name, flags: os.open(
+            name, flags | getattr(os, 'O_NOFOLLOW', 0), 0o666), **kwargs)
+
+    @classmethod
+    def _copy_file(cls, src: str, dest: str) -> None:
+        with cls.open_file(src, 'rb') as source, cls.open_file(dest, 'wb') as target:
+            shutil.copyfileobj(source, target)
+            if os.name == 'posix':
+                info = os.fstat(source.fileno())
+                os.fchmod(target.fileno(), stat.S_IMODE(info.st_mode))
+                os.utime(target.fileno(), ns=(info.st_atime_ns, info.st_mtime_ns))
+
+    @classmethod
+    def get_file_info(cls, path: str, follow: bool = True) -> Optional[Dict]:
+        """Get detailed information about a file or directory. ``follow=False``
+        describes a link itself and tells nothing about what it points at."""
+        try:
+            if not (os.path.exists if follow else os.path.lexists)(path):
                 return None
 
-            stat_info = os.stat(path)
-            is_dir = os.path.isdir(path)
+            stat_info = (os.stat if follow else os.lstat)(path)
+            is_dir = follow and os.path.isdir(path)
 
             # Get owner and group names
             try:
@@ -243,17 +348,24 @@ class FileService:
                 'owner': owner,
                 'group': group,
                 'mime_type': mime_type,
-                'is_editable': cls._is_editable(path),
-                'is_readable': os.access(path, os.R_OK),
-                'is_writable': os.access(path, os.W_OK),
-                'is_executable': os.access(path, os.X_OK),
+                'is_editable': follow and cls._is_editable(path),
+                'is_readable': follow and os.access(path, os.R_OK),
+                'is_writable': follow and os.access(path, os.W_OK),
+                'is_executable': follow and os.access(path, os.X_OK),
             }
         except (OSError, PermissionError) as e:
             return {'error': str(e), 'path': path}
 
     @classmethod
     def list_directory(cls, path: str, show_hidden: bool = False) -> Dict:
-        """List contents of a directory."""
+        """List contents of a directory. For anyone but an admin the top is the
+        list of folders of the services they can edit."""
+        if path == '/' and not cls._caller_is_admin():
+            infos = [cls.get_file_info(root) for root in sorted(cls._service_folders())
+                     if cls.is_path_allowed(root)]
+            entries = [info for info in infos if info]
+            return {'path': '/', 'parent': None, 'entries': entries, 'total': len(entries)}
+
         if not cls.is_path_allowed(path):
             raise PermissionDeniedError(cls._DENIED)
 
@@ -270,7 +382,8 @@ class FileService:
                     continue
 
                 full_path = os.path.join(path, name)
-                info = cls.get_file_info(full_path)
+                info = cls.get_file_info(full_path, follow=(
+                    not os.path.islink(full_path) or cls.is_path_allowed(full_path)))
                 if info:
                     entries.append(info)
 
@@ -280,7 +393,7 @@ class FileService:
             # Get parent directory
             parent = os.path.dirname(path)
             if not cls.is_path_allowed(parent):
-                parent = None
+                parent = None if cls._caller_is_admin() else '/'
 
             return {
                 'path': path,
@@ -314,7 +427,8 @@ class FileService:
 
             # Try to read as text
             try:
-                with open(path, 'r', encoding='utf-8') as f:
+                with cls.pinned(path, write=False) as real, \
+                        cls.open_file(real, 'r', encoding='utf-8') as f:
                     content = f.read()
                 return {
                     'path': path,
@@ -338,14 +452,17 @@ class FileService:
         cls._require_writable(path)
 
         try:
-            # Create backup if file exists
-            if create_backup and os.path.exists(path):
-                backup_path = f"{path}.bak"
-                shutil.copy2(path, backup_path)
+            with cls.pinned(path) as real:
+                # Create backup if file exists
+                if create_backup and os.path.exists(real):
+                    backup_path = f"{path}.bak"
+                    cls._require_writable(backup_path)
+                    with cls.pinned(backup_path) as backup:
+                        cls._copy_file(real, backup)
 
-            # Write file
-            with open(path, 'w', encoding='utf-8') as f:
-                f.write(content)
+                # Write file
+                with cls.open_file(real, 'w', encoding='utf-8') as f:
+                    f.write(content)
 
             return {
                 'path': path,
@@ -370,7 +487,7 @@ class FileService:
             if not os.path.exists(parent):
                 os.makedirs(parent)
 
-            with open(path, 'w', encoding='utf-8') as f:
+            with cls.pinned(path) as real, cls.open_file(real, 'w', encoding='utf-8') as f:
                 f.write(content)
 
             return {'path': path}
@@ -400,15 +517,17 @@ class FileService:
         """Delete a file or directory."""
         cls._require_writable(path)
         cls._require_no_protected_inside(path)
+        cls._require_not_service_folder(path)
 
         if not os.path.exists(path):
             raise NotFoundError('Path not found')
 
         try:
-            if os.path.isdir(path):
-                shutil.rmtree(path)
-            else:
-                os.remove(path)
+            with cls.pinned(path, follow=False) as real:
+                if os.path.isdir(real) and not os.path.islink(real):
+                    shutil.rmtree(real)
+                else:
+                    os.remove(real)
             return {'path': path}
         except PermissionError as e:
             raise PermissionDeniedError('Permission denied') from e
@@ -420,6 +539,7 @@ class FileService:
         """Rename a file or directory."""
         cls._require_writable(old_path)
         cls._require_no_protected_inside(old_path)
+        cls._require_not_service_folder(old_path)
 
         if not os.path.exists(old_path):
             raise NotFoundError('Path not found')
@@ -438,7 +558,9 @@ class FileService:
             raise ConflictError('Target already exists')
 
         try:
-            os.rename(old_path, new_path)
+            with cls.pinned(old_path, follow=False) as source, \
+                    cls.pinned(new_path, follow=False) as target:
+                os.rename(source, target)
             return {'old_path': old_path, 'new_path': new_path}
         except PermissionError as e:
             raise PermissionDeniedError('Permission denied') from e
@@ -463,12 +585,14 @@ class FileService:
             raise ConflictError('Destination already exists')
 
         try:
-            if os.path.isdir(src_path):
-                # Links stay links: following one would copy whatever it
-                # points at, protected roots included.
-                shutil.copytree(src_path, dest_path, symlinks=True)
-            else:
-                shutil.copy2(src_path, dest_path)
+            with cls.pinned(src_path, write=False) as source, \
+                    cls.pinned(dest_path, follow=False) as target:
+                if os.path.isdir(source):
+                    # Links stay links: following one would copy whatever it
+                    # points at, protected roots included.
+                    shutil.copytree(source, target, symlinks=True)
+                else:
+                    cls._copy_file(source, target)
             return {'src': src_path, 'dest': dest_path}
         except PermissionError as e:
             raise PermissionDeniedError('Permission denied') from e
@@ -482,6 +606,7 @@ class FileService:
         for candidate in (src_path, dest_path):
             cls._require_writable(candidate)
         cls._require_no_protected_inside(src_path)
+        cls._require_not_service_folder(src_path)
 
         if not os.path.exists(src_path):
             raise NotFoundError('Source not found')
@@ -490,7 +615,9 @@ class FileService:
             raise ConflictError('Destination already exists')
 
         try:
-            shutil.move(src_path, dest_path)
+            with cls.pinned(src_path, follow=False) as source, \
+                    cls.pinned(dest_path, follow=False) as target:
+                shutil.move(source, target)
             return {'src': src_path, 'dest': dest_path}
         except PermissionError as e:
             raise PermissionDeniedError('Permission denied') from e
@@ -515,7 +642,10 @@ class FileService:
             raise ValidationError('Invalid permission mode. Must be between 000 and 777.')
 
         try:
-            os.chmod(path, mode_int)
+            with cls.pinned(path) as real:
+                if os.path.islink(real):
+                    raise ValidationError('Not a regular file')
+                os.chmod(real, mode_int)
             return {'path': path, 'mode': mode}
         except PermissionError as e:
             raise PermissionDeniedError('Permission denied') from e
@@ -561,6 +691,8 @@ class FileService:
     @classmethod
     def get_disk_usage(cls, path: str) -> Dict:
         """Get disk usage for a path."""
+        if path != '/':
+            cls._require_allowed(path)
         try:
             # Validate path exists
             if not os.path.exists(path):
@@ -585,7 +717,7 @@ class FileService:
     @classmethod
     def _is_editable(cls, path: str) -> bool:
         """Check if file can be edited in browser."""
-        if os.path.isdir(path):
+        if not os.path.isfile(path):
             return False
 
         ext = os.path.splitext(path)[1].lower()
@@ -633,7 +765,10 @@ class FileService:
 
     @classmethod
     def get_all_disk_mounts(cls) -> Dict:
-        """Get disk usage for all physical mount points, deduplicated by device."""
+        """Get disk usage for all physical mount points, deduplicated by device.
+        How the server's disks are laid out is for admins."""
+        if not cls._caller_is_admin():
+            return {'mounts': []}
         try:
             partitions = psutil.disk_partitions(all=False)
             mounts = []

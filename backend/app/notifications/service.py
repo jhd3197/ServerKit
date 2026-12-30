@@ -289,9 +289,10 @@ class NotificationBusService:
             low = value.lower()
             if low == 'admins':
                 return [{'user': u, 'email': None}
-                        for u in User.query.filter_by(role='admin').all()]
+                        for u in User.query.filter_by(role='admin', is_active=True).all()]
             if low in ('all', 'everyone'):
-                return [{'user': u, 'email': None} for u in User.query.all()]
+                return [{'user': u, 'email': None}
+                        for u in User.query.filter_by(is_active=True).all()]
             if '@' in value:
                 return [{'user': None, 'email': value}]
             user = User.query.filter_by(username=value).first()

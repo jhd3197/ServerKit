@@ -11,7 +11,7 @@ import subprocess
 from app.services.system_service import SystemService
 from app.services.log_service import LogService, LogStreamer
 from app.services.docker_service import DockerService
-from app import sockets_rooms as rooms
+from app import socket_guard, sockets_rooms as rooms
 from app.utils.background_loop import BackgroundLoop
 
 logger = logging.getLogger(__name__)
@@ -104,6 +104,9 @@ def _app_visible(user, app_id):
     if not isinstance(app_id, (str, int)) or isinstance(app_id, bool):
         return False
     application = Application.query_active().populate_existing().filter_by(id=app_id).first()
+    if application and user.is_switched_off('applications'):
+        from app.middleware.custom_permissions import has_own_grant
+        return has_own_grant(user, application.id)
     return bool(application and app_access_tier(user, application))
 
 
@@ -111,7 +114,7 @@ def _server_visible(user, server_id):
     from app.models.server import Server
     from app.services.workspace_service import WorkspaceService
     server = Server.query.populate_existing().filter_by(id=server_id).first()
-    if not server:
+    if not server or user.is_switched_off('servers'):
         return False
     return WorkspaceService.can_access_server(user, server)
 
@@ -308,6 +311,7 @@ def handle_connect(auth):
         connected_clients[request.sid] = {
             'user_id': user.id, 'role': user.role, 'claims': decoded,
         }
+    socket_guard.signed_in(request.sid)
 
     # Join a per-user room so the Notification Bus can push in-app notifications
     # to every tab/device this user has open.
@@ -340,10 +344,26 @@ def handle_disconnect():
         connected_clients.pop(sid, None)
 
 
+def _metrics_for_members(metrics):
+    """What an account that is not an admin sees live: how busy the host is. The
+    rest (hostname, addresses, kernel, mounts) is admin-only over REST as well."""
+    return {
+        'cpu': {'percent': (metrics.get('cpu') or {}).get('percent')},
+        'memory': {'percent': (metrics.get('memory') or {}).get('percent')},
+        'load_average': metrics.get('load_average'),
+        'system': {'uptime_seconds': (metrics.get('system') or {}).get('uptime_seconds')},
+        'time': metrics.get('time'),
+        'timestamp': metrics.get('timestamp'),
+    }
+
+
 def _metrics_tick():
     metrics = SystemService.get_all_metrics()
     for sid in list(metric_subscribers):
-        socketio.emit('metrics', metrics, room=sid)
+        user = _client_user(sid)
+        if user:
+            socketio.emit('metrics', metrics if user.is_admin else _metrics_for_members(metrics),
+                          room=sid)
 
 
 # Ends itself when the last subscriber leaves; restarted by the next
@@ -365,6 +385,8 @@ def _metrics_on_unsubscribe(sid, data):
 
 register_channel(
     'metrics',
+    auth=lambda sid, data: ('An admin switched off monitoring for your account'
+                            if _client_user(sid).is_switched_off('monitoring') else None),
     on_subscribe=_metrics_on_subscribe,
     on_unsubscribe=_metrics_on_unsubscribe,
 )
@@ -426,6 +448,8 @@ def _terminal_auth(sid, data):
     if not _client_is_privileged(sid):
         return 'Developer role required for terminal access'
     user = _client_user(sid)
+    if user.is_switched_off('terminal'):
+        return 'An admin switched off the terminal for your account'
     from app.services.terminal_service import TerminalService
     session_id = data.get('session_id')
     if not isinstance(session_id, str) or not session_id:

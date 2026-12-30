@@ -62,10 +62,11 @@ class TOTPService:
             return False
 
         # Clean the code (remove spaces, dashes)
-        code = code.replace(' ', '').replace('-', '')
+        code = str(code).replace(' ', '').replace('-', '')
 
-        # Must be digits only
-        if not code.isdigit():
+        # ASCII digits only: pyotp also reads full-width ones, which would let
+        # a spent code through a second time under another spelling.
+        if not (code.isascii() and code.isdigit()):
             return False
 
         totp = TOTPService.get_totp(secret)
@@ -165,7 +166,7 @@ class TOTPService:
             return None
 
         # Clean the code
-        code = code.lower().replace(' ', '').replace('-', '')
+        code = str(code).lower().replace(' ', '').replace('-', '')
 
         # Hash the input
         code_hash = hashlib.sha256(code.encode()).hexdigest()

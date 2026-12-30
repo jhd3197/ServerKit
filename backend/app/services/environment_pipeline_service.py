@@ -34,6 +34,7 @@ from app.services.environment_domain_service import EnvironmentDomainService
 from app.services.db_sync_service import DatabaseSyncService
 from app.services import promotion_files
 from app.services.backup_artifacts import require_readable_dump
+from app.utils.secret_files import tighten
 from app.utils.slug import slugify
 
 
@@ -595,7 +596,6 @@ class EnvironmentPipelineService:
                 compose_path=compose, db_name=site.db_name,
                 db_user=env.get('DB_USER', site.db_user),
                 db_password=env.get('DB_PASSWORD') or cls._get_env_password(site),
-                output_path=os.path.join(DatabaseSyncService.SNAPSHOT_DIR, name + '.sql.gz'),
             )
         else:
             result = DatabaseSyncService.create_snapshot(
@@ -1599,6 +1599,8 @@ class EnvironmentPipelineService:
         )
 
         if os.path.exists(compose_path):
+            # Environments made before the .env was written private.
+            tighten(os.path.join(os.path.dirname(compose_path), '.env'))
             return compose_path
         return None
 
@@ -1730,7 +1732,9 @@ class EnvironmentPipelineService:
             if os.path.exists(target_dir):
                 shutil.rmtree(target_dir)
 
-            shutil.copytree(source_dir, target_dir)
+            # Links stay links. Following them would copy whatever file on
+            # the host a site has linked to into a directory it can read.
+            shutil.copytree(source_dir, target_dir, symlinks=True)
 
             # Set permissions
             # run_privileged, not a hardcoded sudo: this is escalation, and

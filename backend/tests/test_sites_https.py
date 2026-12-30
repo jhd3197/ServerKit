@@ -4,6 +4,8 @@ A one-time setup creates the *.<base> + <base> A records via a connected DNS
 provider and issues a wildcard cert, after which managed subdomain vhosts serve
 TLS from it.
 """
+import os
+
 from app.services import wordpress_bridge
 
 
@@ -90,6 +92,10 @@ def test_issue_wildcard_cert_route53(monkeypatch):
     def fake_run(cmd, **kw):
         captured['cmd'] = list(cmd)
         captured['kw'] = kw
+        for part in cmd:
+            if str(part).startswith('AWS_SHARED_CREDENTIALS_FILE='):
+                captured['file'] = part.split('=', 1)[1]
+                captured['keys'] = open(captured['file']).read()
         return FakeProc()
 
     # certbot writes /etc/letsencrypt as root — the privileged door is the
@@ -105,11 +111,14 @@ def test_issue_wildcard_cert_route53(monkeypatch):
     assert '--dns-route53' in cmd
     assert 'example.com' in cmd and '*.example.com' in cmd
     assert '--email' in cmd and 'ops@example.com' in cmd
-    # sudo's env_reset would strip a plain env= kwarg, so the AWS credentials
-    # travel as `env A=B` argv entries in front of certbot instead.
+    # sudo's env_reset would strip a plain env= kwarg, so the credentials file
+    # is named by an `env A=B` entry in front of certbot. The keys themselves
+    # are only in that file, which is gone afterwards.
     assert cmd[0] == 'env'
-    assert 'AWS_ACCESS_KEY_ID=AK' in cmd
-    assert 'AWS_SECRET_ACCESS_KEY=SK' in cmd
+    assert 'aws_access_key_id = AK\n' in captured['keys']
+    assert 'aws_secret_access_key = SK\n' in captured['keys']
+    assert not any('=AK' in part or '=SK' in part for part in cmd)
+    assert not os.path.exists(captured['file'])
     assert 'env' not in captured['kw']
 
 

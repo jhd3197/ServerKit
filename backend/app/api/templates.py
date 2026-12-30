@@ -20,6 +20,7 @@ from app.services.template_sync import template_sync
 from app.services.template_readiness import web_endpoint
 from app.services.repository_manifest_service import RepositoryManifestService
 from app.services.resource_grant_service import ResourceGrantService
+from app.services.workspace_service import WorkspaceService
 from app.utils.slug import app_name_clash_error, validate_app_name
 from app.exceptions import ValidationError, not_found, permission_denied
 from app.api._request import json_object
@@ -363,6 +364,13 @@ def install_template(template_id):
     return jsonify(result), 201 if status == 'succeeded' else 202
 
 
+def _require_target_server(server_id):
+    """404 unless the caller may use this install target (None and 'local' are this host)."""
+    if server_id and server_id != 'local' and not WorkspaceService.get_accessible_server(
+            get_current_user(), server_id):
+        raise not_found('server')
+
+
 @templates_bp.route('/<template_id>/capacity', methods=['GET'])
 @jwt_required()
 def template_capacity(template_id):
@@ -377,8 +385,11 @@ def template_capacity(template_id):
     if not result.get('success'):
         raise not_found('template')
 
+    server_id = request.args.get('server_id')
+    _require_target_server(server_id)
+
     from app.services.capacity_service import check_fit
-    return jsonify(check_fit(result['template'], request.args.get('server_id'))), 200
+    return jsonify(check_fit(result['template'], server_id)), 200
 
 
 @templates_bp.route('/validate-install', methods=['POST'])
@@ -394,6 +405,7 @@ def validate_installation():
     app_name = data.get('app_name')
     user_variables = data.get('variables', {})
     server_id = data.get('server_id') or data.get('target_server_id')
+    _require_target_server(server_id)
 
     errors = []
     capacity = None

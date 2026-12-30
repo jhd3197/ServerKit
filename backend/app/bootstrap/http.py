@@ -3,9 +3,63 @@ import os
 from flask import request, send_from_directory
 from werkzeug.exceptions import HTTPException
 
+# GitHub's own ceiling for a webhook payload.
+WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024
+# A form's worth of fields.
+SMALL_BODY_LIMIT = 64 * 1024
+MEDIUM_BODY_LIMIT = 1024 * 1024
+
+# What a route that answers without a sign-in will read. Anyone can call these, so
+# the 100 MB meant for uploads would let one request fill the worker's memory.
+# tests/test_public_limits.py fails when a public route is missing here.
+PUBLIC_BODY_LIMITS = {
+    'deploy.webhook': WEBHOOK_BODY_LIMIT,
+    'git.receive_webhook': WEBHOOK_BODY_LIMIT,
+    'preview_webhooks.receive_pull_request': WEBHOOK_BODY_LIMIT,
+    'secrets_webhooks.receive_webhook': WEBHOOK_BODY_LIMIT,
+    # Carries what the agent was asked for, such as a file or a log. The view
+    # checks the session token before it reads any of it.
+    'agent_poll.result': 32 * 1024 * 1024,
+    # The most an agent can send in one message over its websocket.
+    'agent_poll.poll': MEDIUM_BODY_LIMIT,
+    'notifications.inbound_email_webhook': MEDIUM_BODY_LIMIT,
+    'sso.saml_callback': MEDIUM_BODY_LIMIT,
+    **dict.fromkeys((
+        'agent_poll.connect',
+        'agent_poll.disconnect',
+        'agent_report.report',
+        'auth.connect_session',
+        'auth.login',
+        'auth.passkey_auth_options',
+        'auth.passkey_authenticate',
+        'auth.redeem_login_link',
+        'auth.register',
+        'ddns.update',
+        'error_logs.client_error_log',
+        'pairing.code_freeze',
+        'pairing.code_refresh',
+        'pairing.enroll',
+        'pairing.poll',
+        'servers.check_agent_version',
+        'servers.register_agent',
+        'sso.callback',
+        'two_factor.verify_2fa_code',
+    ), SMALL_BODY_LIMIT),
+}
+
+
 def register_http_handlers(app):
     # Request body size limit
     app.config['MAX_CONTENT_LENGTH'] = 100 * 1024 * 1024  # 100MB limit
+
+    @app.before_request
+    def bound_public_bodies():
+        # Set before anything reads the body; covers chunked requests too.
+        limit = PUBLIC_BODY_LIMITS.get(request.endpoint)
+        if limit is None and request.method in ('GET', 'HEAD', 'OPTIONS'):
+            limit = SMALL_BODY_LIMIT  # nothing here expects a body with these
+        if limit is not None:
+            request.max_content_length = limit
 
     # JWTManager's blocklist callback enforces session validity for every JWT
     # route. MFA verification alone decodes its body token explicitly, so no
@@ -31,14 +85,14 @@ def register_http_handlers(app):
     # Expected application failures. Services raise these typed errors and the
     # HTTP boundary owns their public shape and status-code mapping.
     from app.exceptions import ApplicationError
-    from app.middleware.request_id import get_request_id
+    from app.middleware.request_id import get_request_id, loggable_path
 
     @app.errorhandler(ApplicationError)
     def application_error(e):
         request_id = get_request_id(create=True)
         app.logger.info(
             'Application error %s on %s %s [request_id=%s]: %s',
-            e.code, request.method, request.path, request_id, e.message,
+            e.code, request.method, loggable_path(), request_id, e.message,
         )
         return e.to_dict(request_id=request_id), e.status_code
 
@@ -71,7 +125,7 @@ def register_http_handlers(app):
             request_id = get_request_id(create=True)
             app.logger.warning(
                 'HTTP %s on %s %s [request_id=%s]: %s',
-                e.code, request.method, request.path, request_id, e.description,
+                e.code, request.method, loggable_path(), request_id, e.description,
             )
             return {
                 'error': e.description or e.name,

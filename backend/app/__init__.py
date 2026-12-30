@@ -51,7 +51,7 @@ from app.bootstrap.logging import configure_logging as _configure_logging
 def create_app(config_name=None):
     """Assemble the panel in dependency order; retain public extension exports."""
     global socketio
-    from app.bootstrap.configuration import configure_application
+    from app.bootstrap.configuration import configure_application, report_configuration_problems
     from app.bootstrap.persistence import prepare_persistence
     from app.bootstrap.plugins import load_extensions
     from app.bootstrap.runtime import start_runtime
@@ -62,6 +62,7 @@ def create_app(config_name=None):
     app = Flask(__name__, static_folder=FRONTEND_DIST, static_url_path='')
     app.config.from_object(config[config_name])
     _configure_logging(app)
+    report_configuration_problems(app, config[config_name])
     configure_application(app, db, migrate, jwt, limiter)
 
     # Initialize SocketIO

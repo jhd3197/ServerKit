@@ -42,6 +42,7 @@ import tomllib
 from typing import Dict, List, Optional
 
 from app.services.cache_service import CacheService
+from app.utils.secret_files import is_inside, open_inside
 
 
 class BuildpackService:
@@ -85,7 +86,10 @@ class BuildpackService:
             return plan
 
         try:
-            files = set(os.listdir(repo_path))
+            # A link out of the repository counts as absent: its target is a
+            # file on this server, and what is read ends up in the plan.
+            files = {name for name in os.listdir(repo_path)
+                     if is_inside(repo_path, os.path.join(repo_path, name))}
         except OSError as exc:
             plan['notes'].append(f'Could not read repository: {exc}')
             return plan
@@ -134,7 +138,7 @@ class BuildpackService:
         if 'package.json' not in files:
             return False
 
-        pkg = cls._read_json(os.path.join(repo_path, 'package.json')) or {}
+        pkg = cls._read_json(repo_path, 'package.json') or {}
         scripts = pkg.get('scripts') or {}
         deps = {**(pkg.get('dependencies') or {}), **(pkg.get('devDependencies') or {})}
 
@@ -153,7 +157,7 @@ class BuildpackService:
             nvmrc = os.path.join(repo_path, '.nvmrc')
             if os.path.isfile(nvmrc):
                 try:
-                    with open(nvmrc, 'r', encoding='utf-8') as fh:
+                    with open_inside(repo_path, '.nvmrc') as fh:
                         m = re.search(r'(\d+)', fh.read())
                         if m:
                             node_version = m.group(1)
@@ -259,7 +263,7 @@ class BuildpackService:
         plan['port'] = 8080
         plan['build_command'] = 'composer install --no-dev --no-interaction --optimize-autoloader'
 
-        composer = cls._read_json(os.path.join(repo_path, 'composer.json')) or {}
+        composer = cls._read_json(repo_path, 'composer.json') or {}
         require = composer.get('require') or {}
         if 'laravel/framework' in require or 'artisan' in files:
             plan['framework'] = 'laravel'
@@ -296,8 +300,8 @@ class BuildpackService:
             return False
         plan['language'] = 'rust'
         try:
-            with open(os.path.join(repo_path, 'Cargo.toml'), 'rb') as manifest:
-                cargo = tomllib.load(manifest)
+            with open_inside(repo_path, 'Cargo.toml') as manifest:
+                cargo = tomllib.loads(manifest.read())
         except (OSError, ValueError):
             plan['notes'].append('Could not read Cargo.toml. Check the manifest or supply a Dockerfile.')
             return True
@@ -346,9 +350,9 @@ class BuildpackService:
     # Detection helpers
     # ------------------------------------------------------------------ #
     @staticmethod
-    def _read_json(path: str) -> Optional[Dict]:
+    def _read_json(repo_path: str, name: str) -> Optional[Dict]:
         try:
-            with open(path, 'r', encoding='utf-8') as fh:
+            with open_inside(repo_path, name) as fh:
                 return json.load(fh)
         except (OSError, json.JSONDecodeError):
             return None
@@ -376,7 +380,7 @@ class BuildpackService:
         pv = os.path.join(repo_path, '.python-version')
         if os.path.isfile(pv):
             try:
-                with open(pv, 'r', encoding='utf-8') as fh:
+                with open_inside(repo_path, '.python-version') as fh:
                     m = re.search(r'(\d+\.\d+)', fh.read())
                     if m:
                         return m.group(1)
@@ -385,7 +389,7 @@ class BuildpackService:
         # pyproject.toml requires-python (e.g. ">=3.11").
         if 'pyproject.toml' in files:
             try:
-                with open(os.path.join(repo_path, 'pyproject.toml'), 'r', encoding='utf-8') as fh:
+                with open_inside(repo_path, 'pyproject.toml') as fh:
                     m = re.search(r'requires-python\s*=\s*["\'][^0-9]*(\d+\.\d+)', fh.read())
                     if m:
                         return m.group(1)
@@ -401,7 +405,7 @@ class BuildpackService:
             fpath = os.path.join(repo_path, fname)
             if os.path.isfile(fpath):
                 try:
-                    with open(fpath, 'r', encoding='utf-8') as fh:
+                    with open_inside(repo_path, fname) as fh:
                         reqs += fh.read().lower()
                 except OSError:
                     pass
@@ -430,7 +434,7 @@ class BuildpackService:
     @classmethod
     def _go_version(cls, repo_path: str) -> str:
         try:
-            with open(os.path.join(repo_path, 'go.mod'), 'r', encoding='utf-8') as fh:
+            with open_inside(repo_path, 'go.mod') as fh:
                 m = re.search(r'^go\s+(\d+\.\d+)', fh.read(), re.MULTILINE)
                 if m:
                     return m.group(1)
@@ -447,7 +451,7 @@ class BuildpackService:
             return
         from app.services.worker_process_service import parse_procfile, worker_processes
         try:
-            with open(os.path.join(repo_path, 'Procfile'), 'r', encoding='utf-8') as fh:
+            with open_inside(repo_path, 'Procfile') as fh:
                 text = fh.read()
         except OSError:
             return

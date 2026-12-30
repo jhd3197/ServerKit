@@ -965,6 +965,7 @@ class ManifestApplyService:
         deploy pipeline builds `dockerfile_path` with the repo root as context."""
         import os
         from app import paths
+        from app.services.compose_access_service import ComposeAccessService
         from app.services.git_service import GitService
         from app.services.build_service import BuildService
 
@@ -979,8 +980,9 @@ class ManifestApplyService:
 
         # idempotent: a re-apply after a partial failure reuses the checkout
         if not os.path.isdir(os.path.join(app_path, '.git')):
-            cloned = GitService.clone_repository(app_path, source['repo_url'],
-                                                 source['branch'])
+            cloned = GitService.clone_repository(
+                app_path, source['repo_url'], source['branch'],
+                check_links=ComposeAccessService.others_can_change(app))
             if not cloned.get('success'):
                 raise RuntimeError(cloned.get('error') or 'clone failed')
 

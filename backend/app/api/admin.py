@@ -9,11 +9,12 @@ from sqlalchemy import func
 from app import db
 from app.models import User, AuditLog
 from app.middleware.rbac import admin_required, get_current_user
+from app.services import auth_account_service
 from app.services.audit_service import AuditService
 from app.services.settings_service import SettingsService
 from app.services.permission_service import PermissionService
 from app.utils.domain import detect_request_domain, canonical_origin, is_valid_canonical_domain
-from app.exceptions import not_found
+from app.exceptions import ValidationError, not_found
 from app.api._request import json_object
 
 admin_bp = Blueprint('admin', __name__)
@@ -53,6 +54,10 @@ def create_user():
 
     if role not in User.VALID_ROLES:
         return jsonify({'error': f'Invalid role. Must be one of: {", ".join(User.VALID_ROLES)}'}), 400
+
+    identity_error = auth_account_service.identity_error(username=username, email=email)
+    if identity_error:
+        raise ValidationError(identity_error)
 
     if User.query.filter(func.lower(User.email) == func.lower(email)).first():
         return jsonify({'error': 'Email already registered'}), 409
@@ -106,7 +111,8 @@ def get_user(user_id):
 def update_user(user_id):
     """Update a user."""
     data = json_object()
-    current_user_id = get_jwt_identity()
+    # The JWT identity is a string; the guards below compare it with user.id.
+    current_user_id = int(get_jwt_identity())
 
     user = User.query.get(user_id)
     if not user:
@@ -115,7 +121,10 @@ def update_user(user_id):
     changes = {}
 
     # Update email
-    if 'email' in data and data['email'].lower() != user.email.lower():
+    if 'email' in data and str(data['email']).lower() != user.email.lower():
+        identity_error = auth_account_service.identity_error(email=data['email'])
+        if identity_error:
+            raise ValidationError(identity_error)
         existing = User.query.filter(
             func.lower(User.email) == func.lower(data['email'])
         ).first()
@@ -126,6 +135,9 @@ def update_user(user_id):
 
     # Update username
     if 'username' in data and data['username'] != user.username:
+        identity_error = auth_account_service.identity_error(username=data['username'])
+        if identity_error:
+            raise ValidationError(identity_error)
         existing = User.query.filter_by(username=data['username']).first()
         if existing and existing.id != user.id:
             return jsonify({'error': 'Username already taken'}), 409
@@ -139,12 +151,16 @@ def update_user(user_id):
 
         # Prevent demoting the last admin
         if user.role == User.ROLE_ADMIN and data['role'] != User.ROLE_ADMIN:
-            admin_count = User.query.filter_by(role=User.ROLE_ADMIN).count()
-            if admin_count <= 1:
+            if auth_account_service.is_last_active_admin(user):
                 return jsonify({'error': 'Cannot demote the last admin'}), 400
+            # Sign-in links they made for other accounts go with the role.
+            auth_account_service.revoke_login_links_made_by(user)
 
         changes['role'] = {'old': user.role, 'new': data['role']}
         user.role = data['role']
+        # Custom permissions belonged to the old role; the request may set new
+        # ones below.
+        user.set_permissions(None)
 
     # Update password
     if 'password' in data and data['password']:
@@ -152,6 +168,9 @@ def update_user(user_id):
             return jsonify({'error': 'Password must be at least 8 characters'}), 400
         user.set_password(data['password'])
         changes['password'] = 'changed'
+        revoked = auth_account_service.revoke_standing_credentials(user)
+        if revoked:
+            changes['revoked'] = revoked
 
     # Update custom permissions (inline with user update)
     if 'permissions' in data and user.role != User.ROLE_ADMIN:
@@ -202,7 +221,7 @@ def update_user(user_id):
 @admin_required
 def delete_user(user_id):
     """Delete a user."""
-    current_user_id = get_jwt_identity()
+    current_user_id = int(get_jwt_identity())
 
     user = User.query.get(user_id)
     if not user:
@@ -213,10 +232,8 @@ def delete_user(user_id):
         return jsonify({'error': 'Cannot delete your own account'}), 400
 
     # Prevent deleting the last admin
-    if user.role == User.ROLE_ADMIN:
-        admin_count = User.query.filter_by(role=User.ROLE_ADMIN).count()
-        if admin_count <= 1:
-            return jsonify({'error': 'Cannot delete the last admin'}), 400
+    if auth_account_service.is_last_active_admin(user):
+        return jsonify({'error': 'Cannot delete the last admin'}), 400
 
     # Applications never ride a user delete — see applications_owned_by for
     # why tombstoned rows block too.

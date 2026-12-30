@@ -18,6 +18,7 @@ and overridden in tests.
 import math
 import threading
 import time
+from collections import OrderedDict
 
 from flask import current_app
 
@@ -27,6 +28,10 @@ _attempts = {}
 _blocks = {}
 _lock = threading.Lock()
 _last_sweep = 0.0
+
+# sign-in name -> stand-in User (see unknown_account), oldest use first
+_unknown_accounts = OrderedDict()
+_MAX_UNKNOWN_ACCOUNTS = 10_000
 
 # Fallbacks used only outside an app context (config is the real source).
 _DEFAULT_MAX_ATTEMPTS = 10
@@ -122,10 +127,28 @@ def reset(ip):
         _blocks.pop(ip, None)
 
 
+def unknown_account(name):
+    """A stand-in for a sign-in name nobody has, with a real account's lockout.
+
+    Only existing accounts used to lock, so "Account is locked" told an
+    outsider which names exist. The stand-in is never saved.
+    """
+    from app.models import User
+
+    key = name.lower()[:255]
+    with _lock:
+        account = _unknown_accounts.pop(key, None) or User(failed_login_count=0)
+        _unknown_accounts[key] = account
+        while len(_unknown_accounts) > _MAX_UNKNOWN_ACCOUNTS:
+            _unknown_accounts.popitem(last=False)
+    return account
+
+
 def reset_all():
     """Wipe all throttle state. For tests and clean shutdowns."""
     global _last_sweep
     with _lock:
         _attempts.clear()
         _blocks.clear()
+        _unknown_accounts.clear()
         _last_sweep = 0.0

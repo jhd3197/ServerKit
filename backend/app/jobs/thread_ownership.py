@@ -59,6 +59,14 @@ THREAD_OWNERSHIP = {
         'lifecycle': LIFECYCLE_PROCESS_LOOP,
         'rationale': 'Long-lived consumer for persisted webhook messages.',
     },
+    'app/services/compose_access_service.py:start_first_run:_run': {
+        'owner': 'compose access check',
+        'lifecycle': LIFECYCLE_BOUNDED_FANOUT,
+        'rationale': (
+            'One pass after an update that asks Docker about each installed service. '
+            'Services it has not reached stay unrecorded, so the next start repeats it.'
+        ),
+    },
     'app/services/agent_fleet_service.py:staged_rollout:self._run_staged_rollout': {
         'owner': 'agent fleet rollout',
         'lifecycle': LIFECYCLE_DURABLE_CANDIDATE,
