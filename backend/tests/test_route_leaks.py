@@ -287,8 +287,6 @@ def test_status_and_engine_lists_are_the_callers_own(client, monkeypatch, shop, 
     from app.services import database_engine_service as engines
     monkeypatch.setattr(engines, 'installed_template', lambda *a, **k: {
         'id': 'postgresql', 'name': 'PG', 'engine': {'port_var': 'P'}})
-    monkeypatch.setattr(engines.TemplateService, 'engine_metadata',
-                        classmethod(lambda *a, **k: {'port_var': 'P'}))
     for path in ('/api/v1/databases/engines?live=false', '/api/v1/status/apps'):
         assert 'shop' not in client.get(path, headers=headers_for(stranger)).get_data(as_text=True)
     assert 'shop' in client.get('/api/v1/databases/engines?live=false',
