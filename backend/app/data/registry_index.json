@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "updated": "2026-12-22",
+  "updated": "2026-12-30",
   "note": "Bundled fallback copy of the ServerKit extension registry index. The live index is fetched from SERVERKIT_REGISTRY_URL when configured; this file is used offline and in tests. It is a MIRROR of serverkit-extensions/index.json on main \u2014 do not hand-edit entries here, or it drifts from the artifacts it pins and installs fail checksum verification on exactly the panels that are already offline. Regenerate by copying that file's extensions array; tests/test_registry_bundled_index.py checks the two agree. Schema v3 adds optional per-entry `signature` + `publisher_key_id` (ed25519 minisign-style detached signature over the release zip, verified against the panel's pinned publisher keys at install \u2014 plan 55 D3). v1/v2 indexes without those fields remain valid; their entries are treated as unsigned.",
   "extensions": [
     {
@@ -299,7 +299,7 @@
       "slug": "serverkit-wordpress",
       "display_name": "WordPress",
       "description": "The full WordPress suite: one-click site provisioning, a curated plugin library, environments and promote pipelines, update runs, security hardening, vulnerability scanning, analytics and reports. Offered during onboarding; uninstall it to slim the panel.",
-      "version": "1.1.0",
+      "version": "1.2.0",
       "category": "integration",
       "author": "ServerKit",
       "first_party": true,
@@ -313,14 +313,14 @@
       ],
       "min_panel_version": "1.12.1",
       "max_panel_version": null,
-      "source": "https://github.com/jhd3197/serverkit-wordpress/releases/download/v1.1.0/serverkit-wordpress-1.1.0.zip",
-      "sha256": "56e7aeb960601f6c04dc88d1dc5ae7326e9fa067f6d0b24142adf4b66d158692",
+      "source": "https://github.com/jhd3197/serverkit-wordpress/releases/download/v1.2.0/serverkit-wordpress-1.2.0.zip",
+      "sha256": "44191d7038ef2784ce46c69615c3e1c903ea6136b72bb81ab67435a563c45fd6",
       "repo": "https://github.com/jhd3197/serverkit-wordpress",
       "homepage": "https://github.com/jhd3197/serverkit-wordpress",
       "featured": true,
       "feature_score": 80,
       "logo": "assets/serverkit-wordpress/logo.png",
-      "signature": "RUSisf2r8uF4yxoyjpxy7lP0s6zvRSt28P7PNsCkAlBczwoO7Vr0qsv9VqAYJ17zRf1YqKXS3goBVVdCNYQqzAGxHZVB1qZk9AY=",
+      "signature": "RUSisf2r8uF4yzP0JBwUL6QJMmyQVaWhZPRAvZPPqD29zae+q9Bm50kqofuJ8COzhl9Yr4K4e8eoz9SfAkM86n78efRZtjUSGAw=",
       "publisher_key_id": "serverkit-official"
     },
     {
@@ -353,7 +353,7 @@
       "slug": "serverkit-tramo",
       "display_name": "Automations",
       "description": "Node-based automation builder powered by tramo. Design workflows on a visual canvas (triggers, actions, branches, loops, approval gates) that react to panel events or run on a schedule, with 21 brand integration packs (Telegram, GitHub, Gmail, Discord, Notion, Stripe, Cloudflare, Postgres, Twilio and more). Enabled workflows deploy to a managed tramo container on the panel host that runs them headless, with run history, approvals, and inbound webhooks proxied through the panel. This replaces the older drag-and-drop Workflow Builder.",
-      "version": "1.0.4",
+      "version": "1.1.0",
       "category": "deployment",
       "author": "ServerKit",
       "first_party": true,
@@ -366,14 +366,14 @@
       ],
       "min_panel_version": "1.7.0",
       "max_panel_version": null,
-      "source": "https://github.com/jhd3197/serverkit-tramo/releases/download/v1.0.4/serverkit-tramo-1.0.4.zip",
-      "sha256": "dc575c301d217b8e063e632517673e6f34ba8476167f7a3759a1419535f708f5",
+      "source": "https://github.com/jhd3197/serverkit-tramo/releases/download/v1.1.0/serverkit-tramo-1.1.0.zip",
+      "sha256": "0c3afd0cc60ffdc0f2e67287db2b36555e58b80d9ce213fac40b0b53dca71d64",
       "repo": "https://github.com/jhd3197/serverkit-tramo",
       "homepage": "https://github.com/jhd3197/serverkit-tramo",
       "featured": true,
       "feature_score": 90,
       "logo": "assets/serverkit-tramo/logo.png",
-      "signature": "RUSisf2r8uF4y0hGYapwSn9kjlfmSQg52Parc6Z5xcUoY4uKqF1BpCdfvG4Lpc4zN02QmeMbAK30qlRv0dHZpGgM9v/G7Os+fAQ=",
+      "signature": "RUSisf2r8uF4yxIa22XIwyC3+SZYPUFms1JGjJJcQTdQZ+9aowmOzk4FfabP+sKGDgEbS8QCZx3s1MWOZAc1goFp6/DINDOm0Ag=",
       "publisher_key_id": "serverkit-official"
     },
     {
