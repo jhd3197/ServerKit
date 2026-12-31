@@ -23,6 +23,7 @@ from app.models.domain import Domain
 from app.models.environment import Environment
 from app.models.managed_database import ManagedDatabase
 from app.models.project import Project
+from app.services.env_reference_service import EnvReferenceResolver
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +261,7 @@ class ManifestApplyService:
             resolved['server'] = resolved.get('server') or default_server
             resolved_all.append(resolved)
             if resolved['kind'] == 'database':
-                steps.extend(cls._plan_db(resolved))
+                steps.extend(cls._plan_db(project, resolved))
             else:
                 steps.extend(cls._plan_app(project, env, resolved, issues))
 
@@ -283,11 +284,11 @@ class ManifestApplyService:
         }
 
     @classmethod
-    def _plan_db(cls, resolved: Dict[str, Any]) -> List[Dict[str, Any]]:
+    def _plan_db(cls, project: Project, resolved: Dict[str, Any]) -> List[Dict[str, Any]]:
         engine = resolved['db_engine']
         name = resolved['name']
         if engine in _ENGINE_TEMPLATE_TYPES:
-            if Application.query_active().filter_by(name=name).first() is not None:
+            if EnvReferenceResolver.find_app(cls._workspace(project), name) is not None:
                 return []   # already installed; fromService refs bind to it
             return [{
                 'type': 'provision_engine', 'service': name,
@@ -302,7 +303,7 @@ class ManifestApplyService:
                                f'managed by ServerKit yet — declared but not provisioned',
                 'payload': {},
             }]
-        existing = ManagedDatabase.query_active().filter_by(engine=engine, name=name).first()
+        existing = EnvReferenceResolver.find_database(cls._workspace(project), name, engine)
         steps: List[Dict[str, Any]] = []
         if not existing:
             steps.append({
@@ -405,12 +406,18 @@ class ManifestApplyService:
                 desired = {'kind': 'secret', 'secret': cls._generated_secret_name(name, key)}
                 live = live_vars.get(key)
                 # a generated secret is created once; leave it in place afterwards
-                if live is not None and (live.get_reference() or {}).get('kind') == 'secret':
+                live_ref = (live.get_reference() or {}) if live is not None else {}
+                if live_ref.get('kind') == 'secret' and (
+                        live_ref != desired or EnvReferenceResolver.find_secret(
+                            desired['secret'], EnvReferenceResolver.workspace_of(app), app)):
                     continue
                 steps.append(cls._set_env_ref_step(name, app, key, desired, generate=True))
             elif source == 'secret':
                 desired = {'kind': 'secret', 'secret': ref['secret_name']}
-                if not cls._secret_exists(ref['secret_name']):
+                if not cls._secret_exists(
+                        ref['secret_name'],
+                        EnvReferenceResolver.workspace_of(app) if app else cls._workspace(project),
+                        app):
                     issues.append({'service': name, 'key': key, 'kind': 'missing_secret',
                                    'secret': ref['secret_name']})
                 if cls._ref_changed(live_vars.get(key), desired):
@@ -900,6 +907,13 @@ class ManifestApplyService:
     @classmethod
     def _do_provision_db(cls, project, env, payload, user_id):
         from app.services.managed_database_service import ManagedDatabaseService
+        # Recording a database finds an existing row by name and moves it to the
+        # given workspace, so a name someone else uses must stop here.
+        taken = ManagedDatabase.query_active().filter_by(
+            engine=payload['engine'], name=payload['name'], host='localhost').first()
+        if taken is not None and (EnvReferenceResolver.database_workspace(taken)
+                                  != cls._workspace(project)):
+            raise RuntimeError(f'database name `{payload["name"]}` is already in use')
         managed = ManagedDatabaseService.record_provisioned(
             engine=payload['engine'], name=payload['name'],
             workspace_id=project.workspace_id,
@@ -921,7 +935,8 @@ class ManifestApplyService:
             raise RuntimeError(plan['error'])
         result = DeploymentJobService.install_template(
             template_id=payload['template_id'], app_name=plan['app_name'],
-            user_variables=plan['variables'], user_id=user_id)
+            user_variables=plan['variables'], user_id=user_id,
+            workspace_id=project.workspace_id)
         if not result.get('success'):
             raise RuntimeError(result.get('error') or 'engine install failed')
         return {'job_id': result.get('job_id'), 'app_name': plan['app_name']}
@@ -1065,7 +1080,10 @@ class ManifestApplyService:
         ref = payload['ref']
         if payload.get('generate'):
             secret_name = ref['secret']
-            cls._ensure_generated_secret(secret_name)
+            app = Application.query_active().filter_by(id=app_id).first()
+            cls._ensure_generated_secret(
+                secret_name,
+                EnvReferenceResolver.workspace_of(app) if app else cls._workspace(project))
             ref = {'kind': 'secret', 'secret': secret_name}
         _var, _created, err = EnvService.set_env_reference(app_id, payload['key'], ref, user_id)
         if err:
@@ -1137,8 +1155,8 @@ class ManifestApplyService:
                   'retention_count': payload['retain']}
         if payload['target'] == 'database':
             from app.services.managed_database_service import ManagedDatabaseService
-            managed = ManagedDatabase.query_active().filter_by(
-                engine=payload['engine'], name=payload['db_name']).first()
+            managed = EnvReferenceResolver.find_database(
+                cls._workspace(project), payload['db_name'], payload['engine'])
             if not managed:
                 raise RuntimeError('managed database not found for backup policy')
             ManagedDatabaseService.protect(managed, fields=fields)
@@ -1297,9 +1315,13 @@ class ManifestApplyService:
         return current != desired
 
     @staticmethod
-    def _secret_exists(name: str) -> bool:
-        from app.services.env_reference_service import EnvReferenceResolver
-        return EnvReferenceResolver.secret_exists(name)
+    def _workspace(project: Project) -> Optional[int]:
+        from app.services.workspace_service import WorkspaceService
+        return WorkspaceService.home_id(project.workspace_id)
+
+    @staticmethod
+    def _secret_exists(name: str, workspace_id: Optional[int], app=None) -> bool:
+        return EnvReferenceResolver.secret_exists(name, workspace_id, app)
 
     @staticmethod
     def _generated_secret_name(service: str, key: str) -> str:
@@ -1307,17 +1329,25 @@ class ManifestApplyService:
         return re.sub(r'[^a-z0-9]+', '_', f'{service}_{key}'.lower()).strip('_')
 
     @staticmethod
-    def _ensure_generated_secret(secret_name: str):
-        """Get-or-create a random vault secret in the `manifest` vault."""
+    def _ensure_generated_secret(secret_name: str, workspace_id: Optional[int]):
+        """Get-or-create a random secret in the workspace's `manifest` vault. Two
+        workspaces can each have an `api` service, so they never share one."""
         import secrets as _secrets
         from app.models.secret_vault import SecretVault, Secret
         from app.utils.crypto import encrypt_secret
-        existing = Secret.query.filter_by(name=secret_name).first()
+        from app.services.workspace_service import WorkspaceService
+        from app.utils.slug import unique_slug
+        existing = EnvReferenceResolver.find_secret(secret_name, workspace_id)
         if existing:
             return existing
-        vault = SecretVault.query.filter_by(slug='manifest').first()
+        # Vaults people make record who made them; this one has no author.
+        vault = next((v for v in SecretVault.query.filter(
+            SecretVault.slug.like('manifest%'), SecretVault.created_by.is_(None))
+            if WorkspaceService.home_id(v.workspace_id) == workspace_id), None)
         if not vault:
-            vault = SecretVault(name='Manifest', slug='manifest',
+            slug = unique_slug('manifest', lambda s: SecretVault.query.filter(db.or_(
+                SecretVault.slug == s, db.func.lower(SecretVault.name) == s)).first() is not None)
+            vault = SecretVault(name=slug.capitalize(), slug=slug, workspace_id=workspace_id,
                                 description='Auto-generated manifest secrets')
             db.session.add(vault)
             db.session.flush()

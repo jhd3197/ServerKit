@@ -41,6 +41,16 @@ class WorkspaceService:
         return ws
 
     @staticmethod
+    def home_id(workspace_id):
+        """The workspace a stored ``workspace_id`` means. Rows without one belong
+        to Default, like the migrations that introduced the column decided.
+        Read-only: None while the Default workspace does not exist yet."""
+        if workspace_id is not None:
+            return workspace_id
+        ws = Workspace.query.filter_by(slug=WorkspaceService.DEFAULT_WORKSPACE_SLUG).first()
+        return ws.id if ws else None
+
+    @staticmethod
     def visible_workspace_ids(user, workspace_id=None):
         """Workspace ids whose resources ``user`` may see: just ``workspace_id``
         when a context is active, otherwise every workspace the user belongs
