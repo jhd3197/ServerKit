@@ -374,7 +374,8 @@ class FrameworkScaffoldService:
         log(f'Installing {fw["database"]["engine_label"]} as {planned["app_name"]}')
         result = DeploymentJobService.install_template(
             template_id=fw['database']['template'], app_name=planned['app_name'],
-            user_variables=planned['variables'], user_id=user_id, wait=True)
+            user_variables=planned['variables'], user_id=user_id, wait=True,
+            workspace_id=app.workspace_id)
         if not result.get('success'):
             raise RuntimeError(result.get('error') or 'Database install failed')
 

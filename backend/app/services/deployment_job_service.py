@@ -42,8 +42,11 @@ class DeploymentJobService:
         auto_domain: Optional[bool] = None,
         job_id: Optional[str] = None,
         expected_template_digest: Optional[str] = None,
+        workspace_id: Optional[int] = None,
     ) -> Dict:
-        """Create a template installation job and optionally run it synchronously."""
+        """Create a template installation job and optionally run it synchronously.
+
+        ``workspace_id`` is the workspace the installed service will belong to."""
         normalized_server_id = cls._normalize_server_id(server_id)
 
         # Deliberately NOT query_active: a soft-deleted app keeps reserving its
@@ -99,7 +102,10 @@ class DeploymentJobService:
             trigger='manual',
             correlation_id=generate_correlation_id(),
         )
-        job.set_plan(plan_result['plan'])
+        plan = plan_result['plan']
+        if workspace_id is not None:
+            plan = {**plan, 'workspace_id': workspace_id}
+        job.set_plan(plan)
         db.session.add(job)
         db.session.commit()
 
@@ -427,6 +433,7 @@ class DeploymentJobService:
             port=app_port,
             healthcheck_path=probe.get('path') if probe.get('protocol') == 'http' else None,
             server_id=job.target_server_id,
+            workspace_id=plan.get('workspace_id'),
         )
         db.session.add(app)
         db.session.flush()

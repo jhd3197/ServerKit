@@ -33,6 +33,7 @@ These changes take something away that worked before. Check them if other people
 - Self-registration creates accounts with the `viewer` role. Sign-in through an outside provider creates an account only if the provider confirms the email address.
 - Adding an API key, an email address or two-factor to an account asks for the password again if you signed in more than five minutes ago. Scripts that create API keys must send `current_password`.
 - Database dumps of the panel itself move to `/var/backups/serverkit/panel-db`.
+- `fromSecret` and `fromService` in a `serverkit.yaml` find only what belongs to the service's own workspace. Anything without a workspace counts as Default. If a service in another workspace uses a vault, database or service that is not in that workspace, its variable is empty at the next deploy, and the log says `Env reference ... unresolved`. Before you update, move the service it uses on the workspace's page or attach it, add the secret to a vault in that workspace, and track the database again with that workspace selected. Secrets from `generate: true` and databases the panel installed for a manifest or framework are carried over.
 - The log shows an error at each start while `SECRET_KEY` or `JWT_SECRET_KEY` is a published default or too short.
 
 ### Added
@@ -57,6 +58,7 @@ These changes take something away that worked before. Check them if other people
 - Lists now show only the workspaces an account belongs to, with or without an active workspace. This covers vaults, webhook endpoints, managed databases, container registries, system events and search. Resource tags, domain checks and server template assignments follow the resource they describe.
 - System events no longer include the audit trail for anyone but admins. Other accounts see their workspaces' events and the ones they caused.
 - Reading container details, logs, service logs and files on a paired server now needs write access in its workspace. The `viewer` role, globally or in that workspace, still sees the server. Command history shows parameters and results to admins only.
+- References in a `serverkit.yaml` stay inside the service's workspace, for databases, vault secrets, generated secrets, services and backup policies. A manifest cannot take over a database record of another workspace.
 - Host logs under `/var/log`, nginx site configuration and nginx logs are for admins only, in the file manager too. The nginx log type accepts only `access` or `error`.
 - File downloads send the session in a header instead of the address, so it no longer reaches access logs. If other people can read this server's nginx logs, end the sessions that were open before you upgraded.
 - Agent plugin settings, background job payloads and the recycle bin list are for admins only.
