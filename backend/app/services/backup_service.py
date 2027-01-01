@@ -259,6 +259,9 @@ class BackupService:
                     return {'success': False, 'error': 'pg_dump not installed'}
 
                 cmd = cls._db_tool_cmd('pg_dump', container, 'PGPASSWORD', config.get('password'))
+                # The dump drops what it recreates, so it can be restored over
+                # the database it was taken from.
+                cmd.extend(['--clean', '--if-exists'])
                 if config.get('user'):
                     cmd.extend(['-U', config['user']])
                 if not container:
@@ -559,6 +562,9 @@ class BackupService:
                     return {'success': False, 'error': 'psql client not installed'}
 
                 cmd = cls._db_tool_cmd('psql', container, 'PGPASSWORD', password, stdin=True)
+                # psql exits 0 after failed statements unless told to stop. One
+                # transaction: a failed restore leaves the database as it was.
+                cmd.extend(['-v', 'ON_ERROR_STOP=1', '--single-transaction'])
                 if user:
                     cmd.extend(['-U', user])
                 if not container:
