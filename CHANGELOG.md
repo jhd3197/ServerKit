@@ -42,6 +42,7 @@ These changes take something away that worked before. Check them if other people
 ### Fixed
 
 - A managed database that runs in a Docker container (`host_kind` `docker`) is now backed up and restored inside its container with `docker exec`. It no longer needs a published port or a `pg_dump` / `mysqldump` on the host that matches the server version. Scheduled backups, pre-deploy snapshots and their restores all use it.
+- Restoring a PostgreSQL backup over the database it came from now brings its data back. Before, the existing tables made its statements fail, and the restore still reported success. A restore that hits an error now fails, says why and leaves the database as it was. Backups made before this version have no drop statements: restore them into an empty database.
 - Local Docker Compose deployments and bootstrap commands now use app-wide panel variables for `${VAR}` and build secrets. Panel values take precedence over `.env`. Variables targeted at one service stay in that service's container.
 - Multi-site imports now require an explicit site and database selection. Same-folder aliases stay together. Separate nested sites, unrelated database users and account-wide scheduled jobs stay out of the copy.
 - The wizard shows staged files, checks restored tables and preserves the selected resources on retry. A completed import no longer promises a running service for every domain.

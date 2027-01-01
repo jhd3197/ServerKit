@@ -175,3 +175,47 @@ def test_container_database_backup_and_restore_through_docker_exec(engine, tmp_p
         assert execute('demo_source', read).stdout.strip() == 'after-backup'
     finally:
         _docker('stop', '--time', '5', container, check=False)
+
+
+def test_postgres_restore_replaces_the_database_it_was_taken_from(tmp_path, monkeypatch):
+    """Restoring over a database that still has its tables brings the backup's
+    rows back, and a restore that can't finish fails and changes nothing."""
+    container, user, execute = _start_database('postgresql')
+    try:
+        execute('demo_source', 'CREATE TABLE parent (id INTEGER PRIMARY KEY, label VARCHAR(30))')
+        execute('demo_source', 'CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent)')
+        execute('demo_source', "INSERT INTO parent VALUES (1, 'before-backup'), (2, 'deleted-later')")
+        execute('demo_source', 'INSERT INTO child VALUES (1, 1)')
+
+        monkeypatch.setattr(backup_service.TelemetryService, 'emit', lambda **kwargs: None)
+        monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path))
+        monkeypatch.setattr(BackupService, '_auto_upload', lambda *_: None)
+        monkeypatch.setattr(BackupService, 'get_config', lambda: {'encrypt_backups': False})
+
+        result = BackupService.backup_database(
+            'postgresql', 'demo_source', user=user, password=PASSWORD, container=container)
+        assert result['success'], result.get('error')
+
+        def restore():
+            return BackupService.restore_database(
+                result['backup']['path'], 'postgresql', 'demo_source', user=user,
+                password=PASSWORD, container=container)
+
+        execute('demo_source', "UPDATE parent SET label = 'after-backup' WHERE id = 1")
+        execute('demo_source', 'DELETE FROM parent WHERE id = 2')
+        execute('demo_source', "INSERT INTO parent VALUES (3, 'added-later')")
+        read = 'SELECT id, label FROM parent ORDER BY id'
+
+        restored = restore()
+        assert restored['success'], restored.get('error')
+        assert execute('demo_source', read).stdout.split() == ['1|before-backup', '2|deleted-later']
+
+        # A table made after the backup still points at parent, so parent can't be dropped.
+        execute('demo_source', 'CREATE TABLE newer (parent_id INTEGER REFERENCES parent)')
+        execute('demo_source', "UPDATE parent SET label = 'after-backup' WHERE id = 1")
+        failed = restore()
+        assert not failed['success']
+        assert 'parent' in failed['error']
+        assert execute('demo_source', read).stdout.split() == ['1|after-backup', '2|deleted-later']
+    finally:
+        _docker('stop', '--time', '5', container, check=False)
