@@ -361,14 +361,15 @@ def run_to_gzip(cmd: List[str], dest: str, *, env: Optional[dict] = None,
 
 
 def run_from_gzip(cmd: List[str], src: str, *, env: Optional[dict] = None,
-                  timeout: Optional[int] = None) -> dict:
-    """Run *cmd* with the decompressed contents of *src* on its stdin."""
+                  timeout: Optional[int] = None, copy=shutil.copyfileobj) -> dict:
+    """Run *cmd* with the decompressed contents of *src* on its stdin.
+    *copy(source, target, chunk)* moves the bytes and may adjust them."""
     import gzip
 
     def pump(proc):
         try:
             with gzip.open(src, 'rb') as data:
-                shutil.copyfileobj(data, proc.stdin, _CHUNK)
+                copy(data, proc.stdin, _CHUNK)
         finally:
             proc.stdin.close()
 

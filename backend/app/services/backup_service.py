@@ -16,6 +16,7 @@ from app import paths
 from app.utils import backup_crypto
 from app.utils.config_store import load_json_config, save_json_config
 from app.utils.formatting import format_bytes
+from app.utils.postgres_dump import copy_for_restore
 from app.utils.system import (
     is_command_available, run_checked, run_from_gzip, run_to_gzip, secret_env,
 )
@@ -259,6 +260,9 @@ class BackupService:
                     return {'success': False, 'error': 'pg_dump not installed'}
 
                 cmd = cls._db_tool_cmd('pg_dump', container, 'PGPASSWORD', config.get('password'))
+                # The dump drops what it recreates, so it can be restored over
+                # the database it was taken from.
+                cmd.extend(['--clean', '--if-exists'])
                 if config.get('user'):
                     cmd.extend(['-U', config['user']])
                 if not container:
@@ -559,6 +563,9 @@ class BackupService:
                     return {'success': False, 'error': 'psql client not installed'}
 
                 cmd = cls._db_tool_cmd('psql', container, 'PGPASSWORD', password, stdin=True)
+                # psql exits 0 after failed statements unless told to stop. One
+                # transaction: a failed restore leaves the database as it was.
+                cmd.extend(['-v', 'ON_ERROR_STOP=1', '--single-transaction'])
                 if user:
                     cmd.extend(['-U', user])
                 if not container:
@@ -568,7 +575,8 @@ class BackupService:
                         cmd.extend(['-p', str(int(port))])
                 cmd.extend(['-d', db_name])
 
-                result = run_from_gzip(cmd, backup_path, env=secret_env(PGPASSWORD=password))
+                result = run_from_gzip(cmd, backup_path, env=secret_env(PGPASSWORD=password),
+                                       copy=copy_for_restore)
 
             else:
                 return {'success': False, 'error': f'Unknown database type: {db_type}'}

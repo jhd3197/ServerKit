@@ -4,6 +4,7 @@ and postgres:16-alpine images. No published ports, host mounts, or image pulls.
 Run the real backup service and gzip transport. Docker exec only places the
 vendor clients on the same isolated loopback as the disposable database.
 """
+import gzip
 import os
 from pathlib import Path
 import subprocess
@@ -71,10 +72,10 @@ def test_database_backup_reload_restore_and_read(engine, tmp_path, monkeypatch):
         execute('demo_source', "INSERT INTO sample VALUES (17, 'before-backup')")
 
         def in_container(stream):
-            def transfer(command, filename, *, env):
+            def transfer(command, filename, *, env, **kwargs):
                 assert env[password_var] == PASSWORD
                 return stream(['docker', 'exec', '-i', '-e', password_var, container, *command],
-                              filename, env=env, timeout=60)
+                              filename, env=env, timeout=60, **kwargs)
             return transfer
 
         monkeypatch.setattr(backup_service, 'is_command_available', lambda _: True)
@@ -173,5 +174,95 @@ def test_container_database_backup_and_restore_through_docker_exec(engine, tmp_p
         read = 'SELECT label FROM sample WHERE id = 17'
         assert execute('demo_scratch', read).stdout.strip() == 'before-backup'
         assert execute('demo_source', read).stdout.strip() == 'after-backup'
+    finally:
+        _docker('stop', '--time', '5', container, check=False)
+
+
+def test_postgres_restore_replaces_the_database_it_was_taken_from(tmp_path, monkeypatch):
+    """Restoring over a database that still has its tables brings the backup's
+    rows back, and a restore that can't finish fails and changes nothing."""
+    container, user, execute = _start_database('postgresql')
+    try:
+        execute('demo_source', 'CREATE TABLE parent (id INTEGER PRIMARY KEY, label VARCHAR(30))')
+        execute('demo_source', 'CREATE TABLE child (id INTEGER PRIMARY KEY, parent_id INTEGER REFERENCES parent)')
+        execute('demo_source', "INSERT INTO parent VALUES (1, 'before-backup'), (2, 'deleted-later')")
+        execute('demo_source', 'INSERT INTO child VALUES (1, 1)')
+
+        monkeypatch.setattr(backup_service.TelemetryService, 'emit', lambda **kwargs: None)
+        monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path))
+        monkeypatch.setattr(BackupService, '_auto_upload', lambda *_: None)
+        monkeypatch.setattr(BackupService, 'get_config', lambda: {'encrypt_backups': False})
+
+        result = BackupService.backup_database(
+            'postgresql', 'demo_source', user=user, password=PASSWORD, container=container)
+        assert result['success'], result.get('error')
+
+        def restore():
+            return BackupService.restore_database(
+                result['backup']['path'], 'postgresql', 'demo_source', user=user,
+                password=PASSWORD, container=container)
+
+        execute('demo_source', "UPDATE parent SET label = 'after-backup' WHERE id = 1")
+        execute('demo_source', 'DELETE FROM parent WHERE id = 2')
+        execute('demo_source', "INSERT INTO parent VALUES (3, 'added-later')")
+        read = 'SELECT id, label FROM parent ORDER BY id'
+
+        restored = restore()
+        assert restored['success'], restored.get('error')
+        assert execute('demo_source', read).stdout.split() == ['1|before-backup', '2|deleted-later']
+
+        # A table made after the backup still points at parent, so parent can't be dropped.
+        execute('demo_source', 'CREATE TABLE newer (parent_id INTEGER REFERENCES parent)')
+        execute('demo_source', "UPDATE parent SET label = 'after-backup' WHERE id = 1")
+        failed = restore()
+        assert not failed['success']
+        assert 'parent' in failed['error']
+        assert execute('demo_source', read).stdout.split() == ['1|after-backup', '2|deleted-later']
+    finally:
+        _docker('stop', '--time', '5', container, check=False)
+
+
+def test_postgres_restore_as_a_user_who_does_not_own_the_extension(tmp_path, monkeypatch):
+    """The app's user can restore when a superuser installed an extension, and
+    a dump from pg_dump 17+ goes into this PostgreSQL 16."""
+    container, user, execute = _start_database('postgresql')
+    try:
+        execute('demo_source', 'CREATE ROLE app_user LOGIN')
+        execute('demo_source', 'CREATE DATABASE app_source OWNER app_user')
+        execute('demo_source', 'CREATE DATABASE app_empty OWNER app_user')
+        for database in ('app_source', 'app_empty'):
+            execute(database, 'CREATE EXTENSION pgcrypto')
+        execute('app_source', 'CREATE TABLE sample (id INTEGER PRIMARY KEY, label VARCHAR(40))')
+        execute('app_source', 'ALTER TABLE sample OWNER TO app_user')
+        execute('app_source', "INSERT INTO sample VALUES (1, 'SET transaction_timeout = 0;')")
+
+        monkeypatch.setattr(backup_service.TelemetryService, 'emit', lambda **kwargs: None)
+        monkeypatch.setattr(BackupService, 'BACKUP_BASE_DIR', str(tmp_path))
+        monkeypatch.setattr(BackupService, '_auto_upload', lambda *_: None)
+        monkeypatch.setattr(BackupService, 'get_config', lambda: {'encrypt_backups': False})
+
+        result = BackupService.backup_database(
+            'postgresql', 'app_source', user='app_user', password=PASSWORD, container=container)
+        assert result['success'], result.get('error')
+        path = result['backup']['path']
+        # PostgreSQL 16's pg_dump doesn't write this line; 17 and newer do.
+        with gzip.open(path, 'rb') as dump:
+            sql = dump.read()
+        sql = sql.replace(b'SET lock_timeout = 0;\n',
+                          b'SET lock_timeout = 0;\nSET transaction_timeout = 0;\n', 1)
+        assert sql.count(b'\nSET transaction_timeout = 0;\n') == 1
+        with gzip.open(path, 'wb') as dump:
+            dump.write(sql)
+
+        execute('app_source', "UPDATE sample SET label = 'after-backup'")
+        for database in ('app_source', 'app_empty'):
+            restored = BackupService.restore_database(
+                path, 'postgresql', database, user='app_user', password=PASSWORD,
+                container=container)
+            assert restored['success'], restored.get('error')
+            assert execute(database, 'SELECT label FROM sample').stdout.strip() == (
+                'SET transaction_timeout = 0;')
+            assert execute(database, "SELECT count(*) FROM pg_extension WHERE extname = 'pgcrypto'"
+                           ).stdout.strip() == '1'
     finally:
         _docker('stop', '--time', '5', container, check=False)
