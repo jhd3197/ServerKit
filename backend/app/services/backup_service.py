@@ -16,6 +16,7 @@ from app import paths
 from app.utils import backup_crypto
 from app.utils.config_store import load_json_config, save_json_config
 from app.utils.formatting import format_bytes
+from app.utils.postgres_dump import copy_for_restore
 from app.utils.system import (
     is_command_available, run_checked, run_from_gzip, run_to_gzip, secret_env,
 )
@@ -574,7 +575,8 @@ class BackupService:
                         cmd.extend(['-p', str(int(port))])
                 cmd.extend(['-d', db_name])
 
-                result = run_from_gzip(cmd, backup_path, env=secret_env(PGPASSWORD=password))
+                result = run_from_gzip(cmd, backup_path, env=secret_env(PGPASSWORD=password),
+                                       copy=copy_for_restore)
 
             else:
                 return {'success': False, 'error': f'Unknown database type: {db_type}'}
